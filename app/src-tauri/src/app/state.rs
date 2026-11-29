@@ -2,6 +2,7 @@ use crate::app::info::{
     AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo,
 };
 use crate::core::{
+    diff::{FileStatusCounts, FolderStatus, FolderStatusCounts, TreeDiff, WarningSeverity},
     hash_manager::HashAlgorithm,
     io::bulk_hash_error::BulkHashError,
     scan_control::{ScanControl, ScanControlState},
@@ -75,6 +76,27 @@ pub struct LoadedSnapshotSummary {
     pub was_migrated: bool,
     /// Hex SHA-256 digest of the snapshot's plaintext `tree.json` payload.
     pub tree_hash: String,
+}
+
+/// Serializable summary of a [`TreeDiff`] session currently held in [`AppState`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LoadedDiffSummary {
+    pub diff_id: u64,
+    pub created_at_utc: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_label: Option<String>,
+    pub left_root_name: String,
+    pub right_root_name: String,
+    pub is_live_comparison: bool,
+    pub is_identical: bool,
+    pub truncated: bool,
+    pub root_status: FolderStatus,
+    pub file_counts: FileStatusCounts,
+    pub directory_counts: FolderStatusCounts,
+    pub warning_count: usize,
+    pub critical_warning_count: usize,
 }
 
 #[derive(Debug)]
@@ -154,6 +176,58 @@ impl SnapshotStore {
     const fn new() -> Self {
         Self {
             next_snapshot_id: 1,
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct LoadedDiffRecord {
+    diff_id: u64,
+    created_at_utc: DateTime<Utc>,
+    left_label: Option<String>,
+    right_label: Option<String>,
+    is_live_comparison: bool,
+    diff: Arc<TreeDiff>,
+}
+
+impl LoadedDiffRecord {
+    fn summary(&self) -> LoadedDiffSummary {
+        let warnings = self.diff.warnings();
+        let critical_warning_count = warnings
+            .iter()
+            .filter(|warning| warning.severity == WarningSeverity::Critical)
+            .count();
+
+        LoadedDiffSummary {
+            diff_id: self.diff_id,
+            created_at_utc: self.created_at_utc,
+            left_label: self.left_label.clone(),
+            right_label: self.right_label.clone(),
+            left_root_name: self.diff.left_info().root_name.clone(),
+            right_root_name: self.diff.right_info().root_name.clone(),
+            is_live_comparison: self.is_live_comparison,
+            is_identical: self.diff.is_identical(),
+            truncated: self.diff.is_truncated(),
+            root_status: self.diff.root_status(),
+            file_counts: self.diff.status_counts(),
+            directory_counts: self.diff.directory_status_counts(),
+            warning_count: warnings.len(),
+            critical_warning_count,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct DiffStore {
+    next_diff_id: u64,
+    entries: BTreeMap<u64, LoadedDiffRecord>,
+}
+
+impl DiffStore {
+    const fn new() -> Self {
+        Self {
+            next_diff_id: 1,
             entries: BTreeMap::new(),
         }
     }
@@ -247,6 +321,7 @@ pub struct AppState {
     metadata: RwLock<AppRuntimeMetadata>,
     scans: Arc<Mutex<ScanRegistry>>,
     snapshots: Mutex<SnapshotStore>,
+    diffs: Mutex<DiffStore>,
     pending_startup_paths: Mutex<Vec<PathBuf>>,
 }
 
@@ -266,6 +341,7 @@ impl AppState {
             metadata: RwLock::new(AppRuntimeMetadata::new()),
             scans: Arc::new(Mutex::new(ScanRegistry::new())),
             snapshots: Mutex::new(SnapshotStore::new()),
+            diffs: Mutex::new(DiffStore::new()),
             pending_startup_paths: Mutex::new(Vec::new()),
         }
     }
@@ -288,6 +364,10 @@ impl AppState {
         self.snapshots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_diffs(&self) -> MutexGuard<'_, DiffStore> {
+        self.diffs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_startup_paths(&self) -> MutexGuard<'_, Vec<PathBuf>> {
@@ -357,6 +437,8 @@ impl AppState {
             .count();
         let loaded_snapshots = self.list_snapshots();
         let loaded_snapshot_count = loaded_snapshots.len();
+        let loaded_diffs = self.list_diffs();
+        let loaded_diff_count = loaded_diffs.len();
         let pending_startup_paths_count = self.pending_startup_paths_count();
 
         AppStatus {
@@ -368,6 +450,8 @@ impl AppState {
             active_scans,
             loaded_snapshot_count,
             loaded_snapshots,
+            loaded_diff_count,
+            loaded_diffs,
             pending_startup_paths_count,
         }
     }
@@ -597,6 +681,26 @@ impl AppState {
             .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))
     }
 
+    /// Updates the recorded on-disk `source_path` of a loaded snapshot (for example, after saving
+    /// an in-memory scan to disk) and returns its updated summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::SnapshotNotFound`] if no loaded snapshot matches `snapshot_id`.
+    pub fn set_snapshot_source_path(
+        &self,
+        snapshot_id: u64,
+        source_path: Option<PathBuf>,
+    ) -> Result<LoadedSnapshotSummary, BulkHashError> {
+        let mut store = self.lock_snapshots();
+        let entry = store
+            .entries
+            .get_mut(&snapshot_id)
+            .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
+        entry.source_path = source_path;
+        Ok(entry.summary())
+    }
+
     /// Removes a loaded snapshot from session memory by `snapshot_id`.
     ///
     /// # Errors
@@ -633,6 +737,120 @@ impl AppState {
             .entries
             .values()
             .map(LoadedSnapshotRecord::summary)
+            .collect()
+    }
+
+    /// Stores a computed [`TreeDiff`] in session memory and returns its assigned handle ID.
+    #[must_use]
+    pub fn insert_diff(
+        &self,
+        left_label: Option<String>,
+        right_label: Option<String>,
+        is_live_comparison: bool,
+        diff: TreeDiff,
+    ) -> u64 {
+        let mut store = self.lock_diffs();
+        let diff_id = store.next_diff_id;
+        store.next_diff_id = store.next_diff_id.saturating_add(1);
+
+        store.entries.insert(
+            diff_id,
+            LoadedDiffRecord {
+                diff_id,
+                created_at_utc: Utc::now(),
+                left_label,
+                right_label,
+                is_live_comparison,
+                diff: Arc::new(diff),
+            },
+        );
+        diff_id
+    }
+
+    /// Retrieves a shared reference to a loaded [`TreeDiff`] by `diff_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn get_diff(&self, diff_id: u64) -> Result<Arc<TreeDiff>, BulkHashError> {
+        let store = self.lock_diffs();
+        store
+            .entries
+            .get(&diff_id)
+            .map(|entry| Arc::clone(&entry.diff))
+            .ok_or(BulkHashError::DiffNotFound(diff_id))
+    }
+
+    /// Retrieves metadata summary information for a loaded [`TreeDiff`] by `diff_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn get_diff_summary(&self, diff_id: u64) -> Result<LoadedDiffSummary, BulkHashError> {
+        let store = self.lock_diffs();
+        store
+            .entries
+            .get(&diff_id)
+            .map(LoadedDiffRecord::summary)
+            .ok_or(BulkHashError::DiffNotFound(diff_id))
+    }
+
+    /// Replaces the stored [`TreeDiff`] for an existing `diff_id` (for example, after status
+    /// reclassification) while preserving its session metadata and returning the updated summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn replace_diff(
+        &self,
+        diff_id: u64,
+        diff: TreeDiff,
+    ) -> Result<LoadedDiffSummary, BulkHashError> {
+        let mut store = self.lock_diffs();
+        let entry = store
+            .entries
+            .get_mut(&diff_id)
+            .ok_or(BulkHashError::DiffNotFound(diff_id))?;
+        entry.diff = Arc::new(diff);
+        Ok(entry.summary())
+    }
+
+    /// Removes a loaded [`TreeDiff`] from session memory by `diff_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn remove_diff(&self, diff_id: u64) -> Result<(), BulkHashError> {
+        let mut store = self.lock_diffs();
+        if store.entries.remove(&diff_id).is_some() {
+            Ok(())
+        } else {
+            Err(BulkHashError::DiffNotFound(diff_id))
+        }
+    }
+
+    /// Clears all loaded [`TreeDiff`] sessions from memory and returns how many were removed.
+    pub fn clear_diffs(&self) -> usize {
+        let mut store = self.lock_diffs();
+        let count = store.entries.len();
+        store.entries.clear();
+        count
+    }
+
+    /// Returns the number of [`TreeDiff`] sessions currently held in memory.
+    #[must_use]
+    pub fn diff_count(&self) -> usize {
+        self.lock_diffs().entries.len()
+    }
+
+    /// Returns summaries of all loaded [`TreeDiff`] sessions ordered by `diff_id`.
+    #[must_use]
+    pub fn list_diffs(&self) -> Vec<LoadedDiffSummary> {
+        let store = self.lock_diffs();
+        store
+            .entries
+            .values()
+            .map(LoadedDiffRecord::summary)
             .collect()
     }
 

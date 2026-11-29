@@ -1,4 +1,4 @@
-use crate::app::state::{ActiveScanSummary, LoadedSnapshotSummary};
+use crate::app::state::{ActiveScanSummary, LoadedDiffSummary, LoadedSnapshotSummary};
 use crate::core::{
     hash_manager::HashAlgorithm,
     io::{
@@ -310,5 +310,9 @@ pub struct AppStatus {
     pub active_scans: Vec<ActiveScanSummary>,
     pub loaded_snapshot_count: usize,
     pub loaded_snapshots: Vec<LoadedSnapshotSummary>,
+    #[serde(default)]
+    pub loaded_diff_count: usize,
+    #[serde(default)]
+    pub loaded_diffs: Vec<LoadedDiffSummary>,
     pub pending_startup_paths_count: usize,
 }

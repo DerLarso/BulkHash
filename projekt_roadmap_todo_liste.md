@@ -42,7 +42,7 @@ Backend - Diff-Engine & Analyse:
 
 Backend - Tauri, IPC & System-Integration:
 	[#] Tauri-App-Setup: Grundgerüst der Desktop-App (temporäre CLI-Testfunktion muss noch ersetzt werden) ; Rust
-	[X] Tauri-Commands (IPC): Schnittstellen-Funktionen für Scan, Datei-Laden und Diff-Vergleich ; Rust
+	[#] Tauri-Commands (IPC): Schnittstellen-Funktionen für Scan, Datei-Laden und Diff-Vergleich ; Rust
 	[X] Live-Fortschritts-Events: Senden von aktueller Datei, Prozentstand und MB/s an das Frontend ; Rust
 	[X] Native Dateidialoge: Öffnen des System-Explorers zur Ordner- und Dateiauswahl ; Rust / TypeScript
 	[X] OS-Benachrichtigungen: Desktop-Notification, wenn ein großer Scan im Hintergrund fertig ist ; Rust / TypeScript

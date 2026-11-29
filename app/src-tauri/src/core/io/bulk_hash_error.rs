@@ -38,6 +38,8 @@ pub enum BulkHashError {
     AppShuttingDown,
     ScanJobNotFound(u64),
     SnapshotNotFound(u64),
+    DiffNotFound(u64),
+    InvalidArgument(String),
     Io {
         path: Option<String>,
         source: io::Error,
@@ -86,6 +88,8 @@ impl BulkHashError {
             Self::AppShuttingDown => "AppShuttingDown",
             Self::ScanJobNotFound(_) => "ScanJobNotFound",
             Self::SnapshotNotFound(_) => "SnapshotNotFound",
+            Self::DiffNotFound(_) => "DiffNotFound",
+            Self::InvalidArgument(_) => "InvalidArgument",
             Self::Io { .. } => "Io",
             Self::JsonError(_) => "JsonError",
             Self::ZipError(_) => "ZipError",
@@ -165,6 +169,8 @@ impl fmt::Display for BulkHashError {
             Self::AppShuttingDown => write!(f, "Application is shutting down"),
             Self::ScanJobNotFound(id) => write!(f, "Scan job not found: {id}"),
             Self::SnapshotNotFound(id) => write!(f, "Loaded snapshot not found: {id}"),
+            Self::DiffNotFound(id) => write!(f, "Loaded diff not found: {id}"),
+            Self::InvalidArgument(reason) => write!(f, "Invalid argument: {reason}"),
             Self::Io {
                 path: Some(path),
                 source,

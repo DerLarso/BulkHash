@@ -8,7 +8,8 @@ pub use info::{
     PlatformInfo, SNAPSHOT_FILE_EXTENSION, WEBKIT_DMABUF_ENV_VAR,
 };
 pub use state::{
-    ActiveScanGuard, ActiveScanSummary, AppState, LoadedSnapshotSummary, ScanJobKind,
+    ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
+    ScanJobKind,
 };
 
 use crate::core::io::bulk_hash_error::BulkHashError;
@@ -82,9 +83,56 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
         .setup(move |app| setup_app(app, options))
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
+            // App & runtime
             commands::ping,
             commands::get_app_info,
             commands::get_app_status,
+            commands::take_startup_paths,
+            // Scan & scan control
+            commands::scan::scan_directory,
+            commands::scan::hash_single_file,
+            commands::scan::list_active_scans,
+            commands::scan::pause_scan,
+            commands::scan::resume_scan,
+            commands::scan::toggle_pause_scan,
+            commands::scan::cancel_scan,
+            commands::scan::cancel_all_scans,
+            // Snapshot I/O, browsing, session management & archive maintenance
+            commands::snapshot::inspect_snapshot,
+            commands::snapshot::load_snapshot,
+            commands::snapshot::save_snapshot,
+            commands::snapshot::list_loaded_snapshots,
+            commands::snapshot::get_snapshot_details,
+            commands::snapshot::get_snapshot_tree,
+            commands::snapshot::get_snapshot_directory,
+            commands::snapshot::get_snapshot_file,
+            commands::snapshot::search_snapshot_files,
+            commands::snapshot::close_snapshot,
+            commands::snapshot::clear_snapshots,
+            commands::snapshot::encrypt_snapshot_file,
+            commands::snapshot::decrypt_snapshot_file,
+            commands::snapshot::reencrypt_snapshot_file,
+            commands::snapshot::recompress_snapshot_file,
+            commands::snapshot::migrate_snapshot_file,
+            // Diff engine, live compare, duplicates & integrity verification
+            commands::diff::precheck_diff,
+            commands::diff::compare_snapshots,
+            commands::diff::precheck_live_compare,
+            commands::diff::compare_live_folder,
+            commands::diff::list_loaded_diffs,
+            commands::diff::get_diff_summary,
+            commands::diff::get_diff_tree,
+            commands::diff::get_diff_directory,
+            commands::diff::get_diff_file_detail,
+            commands::diff::query_diff_files,
+            commands::diff::get_diff_statistics,
+            commands::diff::get_diff_folder_storage_stats,
+            commands::diff::reclassify_diff,
+            commands::diff::close_diff,
+            commands::diff::clear_diffs,
+            commands::diff::find_duplicates,
+            commands::diff::check_integrity,
+            commands::diff::check_live_integrity,
         ])
 }
 

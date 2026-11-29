@@ -1,0 +1,1058 @@
+use crate::app::state::{LoadedDiffSummary, LoadedSnapshotSummary};
+use crate::core::{
+    diff::{
+        ComparisonOptions, ComparisonWarning, DiffDirectoryNode, DiffDuplicateScope, DiffFileEntry,
+        DiffStatistics, DuplicateOptions, DuplicateReport, EntryPresence, FileStatusDetail,
+        FileStatusFilter, FileStatusPolicy, FolderDuplicateSummary, FolderIntegritySummary,
+        FolderStatus, FolderStatusFilter, FolderStatusSummary, IntegrityCheckOptions,
+        IntegrityReport, LiveComparisonOptions, TreeSideInfo,
+    },
+    hash_manager::HashAlgorithm,
+    hidden_filter::HiddenFileFilter,
+    ignore_list::IgnoreList,
+    io::{
+        bulk_hash_error::BulkHashError,
+        compression::{ArchiveCompressionStats, CompressionLevel},
+        directory_node::{DirectoryNode, FileEntry},
+        encryption::{EncryptionOptions, KdfParams, PayloadCompression},
+        file_manager::{ArchiveMetadataInfo, SaveOptions},
+        meta_data::MetaData,
+        migration::{ArchiveVersionInfo, MigrationReport},
+    },
+    scan_control::ScanControl,
+    structs::single_file_hash::SingleFileHash,
+};
+use serde::{Deserialize, Deserializer};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+pub(crate) const fn default_true() -> bool {
+    true
+}
+
+/// Zeroizing password wrapper for Tauri IPC requests.
+///
+/// Redacts its contents in [`fmt::Debug`], never trims whitespace (so passphrases with leading or
+/// trailing spaces work verbatim), and scrubs the underlying heap allocation on drop.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretString(Zeroizing<String>);
+
+impl SecretString {
+    /// Wraps a password string inside a zeroizing buffer.
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(Zeroizing::new(value.into()))
+    }
+
+    /// Returns the raw password slice.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    /// Returns `true` if the password string is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretString {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(Self::new(raw))
+    }
+}
+
+/// Named Argon2id cost presets selectable from the desktop frontend when encrypting snapshots.
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KdfPreset {
+    /// Standard interactive desktop preset (64 MiB, 3 iterations, 4 lanes).
+    #[default]
+    Standard,
+    /// Lighter interactive preset for low-RAM devices (19 MiB, 2 iterations, 1 lane).
+    Interactive,
+    /// High-security archival preset (128 MiB, 4 iterations, 4 lanes).
+    High,
+}
+
+impl KdfPreset {
+    /// Converts this preset into validated Argon2id [`KdfParams`].
+    #[must_use]
+    pub const fn to_kdf_params(self) -> KdfParams {
+        match self {
+            Self::Standard => KdfParams::standard(),
+            Self::Interactive => KdfParams::interactive(),
+            Self::High => KdfParams::high(),
+        }
+    }
+}
+
+/// IPC payload configuring AES-256-GCM + Argon2id encryption when saving or encrypting a `.hashed`
+/// snapshot.
+#[derive(Clone, serde::Deserialize)]
+pub struct EncryptionRequest {
+    pub password: SecretString,
+    #[serde(default)]
+    pub kdf_preset: Option<KdfPreset>,
+    #[serde(default)]
+    pub kdf_params: Option<KdfParams>,
+    #[serde(default)]
+    pub payload_compression: Option<PayloadCompression>,
+}
+
+impl fmt::Debug for EncryptionRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionRequest")
+            .field("password", &"[REDACTED]")
+            .field("kdf_preset", &self.kdf_preset)
+            .field("kdf_params", &self.kdf_params)
+            .field("payload_compression", &self.payload_compression)
+            .finish()
+    }
+}
+
+impl EncryptionRequest {
+    /// Validates and converts this IPC request into core [`EncryptionOptions`].
+    ///
+    /// Explicit `kdf_params` take precedence over `kdf_preset` if both are supplied.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::EmptyPassword`] or [`BulkHashError::InvalidEncryptionParameters`].
+    pub fn to_encryption_options(&self) -> Result<EncryptionOptions, BulkHashError> {
+        let mut options = EncryptionOptions::new(self.password.as_str())?;
+        if let Some(params) = self.kdf_params {
+            options = options.with_kdf_params(params)?;
+        } else if let Some(preset) = self.kdf_preset {
+            options = options.with_kdf_params(preset.to_kdf_params())?;
+        }
+        if let Some(payload_compression) = self.payload_compression {
+            options = options.with_payload_compression(payload_compression);
+        }
+        options.validate()?;
+        Ok(options)
+    }
+}
+
+/// IPC payload configuring gitignore-style patterns and optional ignore files for scans.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IgnoreConfigRequest {
+    #[serde(default)]
+    pub patterns: Vec<String>,
+    #[serde(default)]
+    pub ignore_files: Vec<String>,
+    #[serde(default)]
+    pub case_insensitive: bool,
+}
+
+impl IgnoreConfigRequest {
+    /// Compiles and validates all configured ignore files and inline patterns into an
+    /// [`IgnoreList`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::InvalidArgument`] for blank ignore file paths,
+    /// [`BulkHashError::FileNotFound`] / [`BulkHashError::Io`] if an ignore file cannot be read,
+    /// or [`BulkHashError::InvalidIgnorePattern`] if any pattern has invalid syntax.
+    pub fn build_ignore_list(&self) -> Result<IgnoreList, BulkHashError> {
+        let mut list = IgnoreList::new().with_case_insensitive(self.case_insensitive);
+        for file_path in &self.ignore_files {
+            let trimmed = file_path.trim();
+            if trimmed.is_empty() {
+                return Err(BulkHashError::InvalidArgument(String::from(
+                    "ignore_files entry must not be empty",
+                )));
+            }
+            list.add_from_file(trimmed)?;
+        }
+        list.add_patterns(&self.patterns)?;
+        Ok(list)
+    }
+}
+
+/// Identifies a snapshot input as either an in-memory session handle or a `.hashed` file on disk.
+#[derive(Clone, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SnapshotInput {
+    /// Reference an already loaded snapshot stored in [`crate::app::AppState`].
+    Loaded { snapshot_id: u64 },
+    /// Reference a `.hashed` archive file on disk (with optional decryption password).
+    File {
+        path: String,
+        #[serde(default)]
+        password: Option<SecretString>,
+    },
+}
+
+impl fmt::Debug for SnapshotInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Loaded { snapshot_id } => f
+                .debug_struct("SnapshotInput::Loaded")
+                .field("snapshot_id", snapshot_id)
+                .finish(),
+            Self::File { path, password } => f
+                .debug_struct("SnapshotInput::File")
+                .field("path", path)
+                .field("has_password", &password.is_some())
+                .finish(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scan & Single-File Hashing DTOs
+// ---------------------------------------------------------------------------
+
+/// Request payload for `scan_directory`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ScanDirectoryRequest {
+    /// Directory or single-file path on disk to scan.
+    pub path: String,
+    /// Hash algorithm to use (default: [`HashAlgorithm::Blake3`]).
+    #[serde(default)]
+    pub algorithm: Option<HashAlgorithm>,
+    /// Optional worker thread count override (`None` or `0` = all Rayon worker threads).
+    #[serde(default)]
+    pub thread_count: Option<usize>,
+    /// Optional gitignore-style patterns and/or ignore files.
+    #[serde(default)]
+    pub ignore: Option<IgnoreConfigRequest>,
+    /// Optional hidden/system file exclusion filter (default: include all).
+    #[serde(default)]
+    pub hidden_filter: Option<HiddenFileFilter>,
+    /// Whether to keep the resulting snapshot loaded in [`crate::app::AppState`] (default: `true`).
+    #[serde(default = "default_true")]
+    pub store_in_session: bool,
+    /// Whether to include the full [`DirectoryNode`] tree inline in the response (default: `false`).
+    #[serde(default)]
+    pub include_tree: bool,
+    /// Optional destination folder to auto-save the `.hashed` snapshot (`<os>-<timestamp>.hashed`).
+    #[serde(default)]
+    pub save_to_folder: Option<String>,
+    /// Optional exact `.hashed` file path for atomic save (mutually exclusive with
+    /// `save_to_folder`).
+    #[serde(default)]
+    pub save_to_path: Option<String>,
+    /// Optional ZIP/payload compression level applied when saving (default: balanced / level `6`).
+    #[serde(default)]
+    pub compression_level: Option<CompressionLevel>,
+    /// Optional AES-256-GCM + Argon2id encryption configuration applied when saving.
+    #[serde(default)]
+    pub encryption: Option<EncryptionRequest>,
+}
+
+/// Response payload returned by `scan_directory`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ScanDirectoryResponse {
+    pub job_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<LoadedSnapshotSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_path: Option<String>,
+    pub root_name: String,
+    pub meta: MetaData,
+    pub tree_hash: String,
+    pub file_count: usize,
+    pub hashed_file_count: usize,
+    pub error_count: usize,
+    pub total_size: u64,
+    pub ignored_count: usize,
+    pub hidden_skipped_count: usize,
+    pub paused_time: Duration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<DirectoryNode>,
+}
+
+/// Request payload for `hash_single_file`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct HashSingleFileRequest {
+    /// Regular file path on disk to hash.
+    pub path: String,
+    /// Hash algorithm to use (default: [`HashAlgorithm::Blake3`]).
+    #[serde(default)]
+    pub algorithm: Option<HashAlgorithm>,
+    /// Optional expected hex digest to verify against (case-insensitive, trimmed).
+    #[serde(default)]
+    pub expected_hash: Option<String>,
+}
+
+/// Response payload returned by `hash_single_file`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HashSingleFileResponse {
+    pub job_id: u64,
+    pub file: SingleFileHash,
+    /// `Some(true)` if `expected_hash` matched, `Some(false)` if it did not match, or `None` if
+    /// no `expected_hash` was supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+}
+
+// ---------------------------------------------------------------------------
+// Snapshot Loading, Inspection, Browsing, Saving & Maintenance DTOs
+// ---------------------------------------------------------------------------
+
+/// Lightweight, passwordless inspection report returned by `inspect_snapshot`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotInspectionResponse {
+    pub path: String,
+    pub version_info: ArchiveVersionInfo,
+    pub compression_stats: ArchiveCompressionStats,
+    pub space_savings_percent: f64,
+    /// Populated when the archive format version is supported by this build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<ArchiveMetadataInfo>,
+}
+
+/// Request payload for `load_snapshot`.
+#[derive(Clone, serde::Deserialize)]
+pub struct LoadSnapshotRequest {
+    pub path: String,
+    #[serde(default)]
+    pub password: Option<SecretString>,
+    /// Whether to include the full [`DirectoryNode`] tree inline in the response (default: `false`).
+    #[serde(default)]
+    pub include_tree: bool,
+}
+
+impl fmt::Debug for LoadSnapshotRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoadSnapshotRequest")
+            .field("path", &self.path)
+            .field("has_password", &self.password.is_some())
+            .field("include_tree", &self.include_tree)
+            .finish()
+    }
+}
+
+/// Response payload returned by `load_snapshot`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LoadSnapshotResponse {
+    pub snapshot_id: u64,
+    pub summary: LoadedSnapshotSummary,
+    pub meta: MetaData,
+    pub root_name: String,
+    pub file_count: usize,
+    pub hashed_file_count: usize,
+    pub error_count: usize,
+    pub total_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migration: Option<MigrationReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<DirectoryNode>,
+}
+
+/// Metadata and structural counts for a loaded snapshot returned by `get_snapshot_details`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotDetailsResponse {
+    pub snapshot_id: u64,
+    pub summary: LoadedSnapshotSummary,
+    pub meta: MetaData,
+    pub root_name: String,
+    pub file_count: usize,
+    pub hashed_file_count: usize,
+    pub error_count: usize,
+    pub total_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migration: Option<MigrationReport>,
+}
+
+/// Request payload for `save_snapshot`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SaveSnapshotRequest {
+    pub snapshot_id: u64,
+    /// Destination directory where an auto-named `.hashed` archive is created.
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    /// Exact `.hashed` file destination path for atomic save/overwrite (mutually exclusive with
+    /// `folder_path`).
+    #[serde(default)]
+    pub destination_path: Option<String>,
+    /// ZIP/payload compression level (`0..=9` or preset name; default: balanced / `6`).
+    #[serde(default)]
+    pub compression_level: Option<CompressionLevel>,
+    /// Optional AES-256-GCM + Argon2id encryption configuration.
+    #[serde(default)]
+    pub encryption: Option<EncryptionRequest>,
+    /// Whether to update the loaded snapshot's recorded `source_path` in session state
+    /// (default: `true`).
+    #[serde(default = "default_true")]
+    pub update_source_path: bool,
+}
+
+impl SaveSnapshotRequest {
+    /// Builds validated [`SaveOptions`] from compression and encryption fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns encryption validation errors if encryption options are invalid.
+    pub fn build_save_options(&self) -> Result<SaveOptions, BulkHashError> {
+        let mut options =
+            SaveOptions::new().with_compression(self.compression_level.unwrap_or_default());
+        if let Some(enc) = &self.encryption {
+            options = options.with_encryption(enc.to_encryption_options()?);
+        }
+        options.validate()?;
+        Ok(options)
+    }
+}
+
+/// Response payload returned by `save_snapshot`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SaveSnapshotResponse {
+    pub snapshot_id: u64,
+    pub saved_path: String,
+    pub encrypted: bool,
+    pub compression_level: CompressionLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_file_size: Option<u64>,
+    pub summary: LoadedSnapshotSummary,
+}
+
+/// Request payload for `get_snapshot_directory`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotDirectoryRequest {
+    pub snapshot_id: u64,
+    /// Canonical relative path (`""`, `"."`, or `"/"` for root).
+    #[serde(default)]
+    pub relative_path: String,
+}
+
+/// Single file entry row inside a loaded snapshot directory view or search result.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotFileRow {
+    pub name: String,
+    pub relative_path: String,
+    pub parent_path: String,
+    pub entry: FileEntry,
+}
+
+/// Lightweight subdirectory summary row inside a loaded snapshot directory view.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotSubdirectoryRow {
+    pub name: String,
+    pub relative_path: String,
+    pub direct_file_count: usize,
+    pub direct_subdir_count: usize,
+    pub total_file_count: usize,
+    pub error_count: usize,
+    pub total_size: u64,
+}
+
+/// Single-level directory view for lazy tree exploration of a loaded snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotDirectoryView {
+    pub snapshot_id: u64,
+    pub name: String,
+    pub relative_path: String,
+    pub files: Vec<SnapshotFileRow>,
+    pub sub_directories: Vec<SnapshotSubdirectoryRow>,
+}
+
+/// Request payload for `get_snapshot_file`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SnapshotFileRequest {
+    pub snapshot_id: u64,
+    pub relative_path: String,
+}
+
+/// Request payload for `search_snapshot_files`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchSnapshotFilesRequest {
+    pub snapshot_id: u64,
+    /// Optional case-insensitive substring matched against relative path or filename.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Optional file extension filter (with or without leading `.`, case-insensitive).
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// When `true`, returns only file entries that recorded a scan/hashing error.
+    #[serde(default)]
+    pub errors_only: bool,
+    /// Pagination start offset (default: `0`).
+    #[serde(default)]
+    pub offset: usize,
+    /// Optional maximum number of matched rows to return.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Paginated search response returned by `search_snapshot_files`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchSnapshotFilesResponse {
+    pub snapshot_id: u64,
+    pub total_matched: usize,
+    pub offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    pub has_more: bool,
+    pub items: Vec<SnapshotFileRow>,
+}
+
+/// Request payload for `encrypt_snapshot_file`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct EncryptSnapshotFileRequest {
+    pub source_path: String,
+    pub destination_path: String,
+    pub encryption: EncryptionRequest,
+}
+
+/// Request payload for `decrypt_snapshot_file`.
+#[derive(Clone, serde::Deserialize)]
+pub struct DecryptSnapshotFileRequest {
+    pub source_path: String,
+    pub destination_path: String,
+    pub password: SecretString,
+}
+
+impl fmt::Debug for DecryptSnapshotFileRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DecryptSnapshotFileRequest")
+            .field("source_path", &self.source_path)
+            .field("destination_path", &self.destination_path)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Request payload for `reencrypt_snapshot_file`.
+#[derive(Clone, serde::Deserialize)]
+pub struct ReencryptSnapshotFileRequest {
+    pub source_path: String,
+    pub destination_path: String,
+    pub current_password: SecretString,
+    pub new_encryption: EncryptionRequest,
+}
+
+impl fmt::Debug for ReencryptSnapshotFileRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReencryptSnapshotFileRequest")
+            .field("source_path", &self.source_path)
+            .field("destination_path", &self.destination_path)
+            .field("current_password", &"[REDACTED]")
+            .field("new_encryption", &self.new_encryption)
+            .finish()
+    }
+}
+
+/// Request payload for `recompress_snapshot_file`.
+#[derive(Clone, serde::Deserialize)]
+pub struct RecompressSnapshotFileRequest {
+    pub source_path: String,
+    pub destination_path: String,
+    pub compression_level: CompressionLevel,
+    #[serde(default)]
+    pub password: Option<SecretString>,
+}
+
+impl fmt::Debug for RecompressSnapshotFileRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecompressSnapshotFileRequest")
+            .field("source_path", &self.source_path)
+            .field("destination_path", &self.destination_path)
+            .field("compression_level", &self.compression_level)
+            .field("has_password", &self.password.is_some())
+            .finish()
+    }
+}
+
+/// Request payload for `migrate_snapshot_file`.
+#[derive(Clone, serde::Deserialize)]
+pub struct MigrateSnapshotFileRequest {
+    pub source_path: String,
+    /// Target `.hashed` path when migrating to a new file (required when `in_place` is `false`).
+    #[serde(default)]
+    pub destination_path: Option<String>,
+    /// When `true`, migrates `source_path` atomically in place (mutually exclusive with
+    /// `destination_path`).
+    #[serde(default)]
+    pub in_place: bool,
+    /// When `in_place` is `true`, creates a `.v<N>.bak` backup before replacing the original file
+    /// (default: `true`).
+    #[serde(default = "default_true")]
+    pub create_backup: bool,
+    #[serde(default)]
+    pub password: Option<SecretString>,
+}
+
+impl fmt::Debug for MigrateSnapshotFileRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MigrateSnapshotFileRequest")
+            .field("source_path", &self.source_path)
+            .field("destination_path", &self.destination_path)
+            .field("in_place", &self.in_place)
+            .field("create_backup", &self.create_backup)
+            .field("has_password", &self.password.is_some())
+            .finish()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Diff, Live Comparison, Duplicates & Integrity DTOs
+// ---------------------------------------------------------------------------
+
+/// Request payload for `precheck_diff`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PrecheckDiffRequest {
+    pub left: SnapshotInput,
+    pub right: SnapshotInput,
+}
+
+/// Request payload for `compare_snapshots`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CompareSnapshotsRequest {
+    pub left: SnapshotInput,
+    pub right: SnapshotInput,
+    #[serde(default)]
+    pub options: ComparisonOptions,
+    /// Whether to keep the resulting [`crate::core::diff::TreeDiff`] in [`crate::app::AppState`]
+    /// (default: `true`).
+    #[serde(default = "default_true")]
+    pub store_in_session: bool,
+    /// Whether to include the full aligned [`DiffDirectoryNode`] root inline in the response
+    /// (default: `false`).
+    #[serde(default)]
+    pub include_tree: bool,
+}
+
+/// Response payload returned by `compare_snapshots` and embedded in live-comparison responses.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CompareSnapshotsResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<LoadedDiffSummary>,
+    pub options: ComparisonOptions,
+    pub left_info: TreeSideInfo,
+    pub right_info: TreeSideInfo,
+    pub statistics: DiffStatistics,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<ComparisonWarning>,
+    pub truncated: bool,
+    pub is_identical: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<DiffDirectoryNode>,
+}
+
+/// Serializable IPC counterpart to [`LiveComparisonOptions`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LiveComparisonRequestOptions {
+    #[serde(default)]
+    pub algorithm_override: Option<HashAlgorithm>,
+    #[serde(default)]
+    pub fallback_algorithm: Option<HashAlgorithm>,
+    #[serde(default = "default_true")]
+    pub inherit_ignore_list: bool,
+    #[serde(default)]
+    pub ignore_override: Option<IgnoreConfigRequest>,
+    #[serde(default = "default_true")]
+    pub inherit_hidden_filter: bool,
+    #[serde(default)]
+    pub hidden_filter_override: Option<HiddenFileFilter>,
+    #[serde(default)]
+    pub thread_count: Option<usize>,
+    #[serde(default)]
+    pub comparison: ComparisonOptions,
+}
+
+impl Default for LiveComparisonRequestOptions {
+    fn default() -> Self {
+        Self {
+            algorithm_override: None,
+            fallback_algorithm: None,
+            inherit_ignore_list: true,
+            ignore_override: None,
+            inherit_hidden_filter: true,
+            hidden_filter_override: None,
+            thread_count: None,
+            comparison: ComparisonOptions::new(),
+        }
+    }
+}
+
+impl LiveComparisonRequestOptions {
+    /// Builds core [`LiveComparisonOptions`] with an optional attached [`ScanControl`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates ignore-list compilation or file loading errors if `ignore_override` is invalid.
+    pub fn to_live_options(
+        &self,
+        control: Option<ScanControl>,
+    ) -> Result<LiveComparisonOptions, BulkHashError> {
+        let mut opts = LiveComparisonOptions::new()
+            .with_inherit_ignore_list(self.inherit_ignore_list)
+            .with_inherit_hidden_filter(self.inherit_hidden_filter)
+            .with_comparison_options(self.comparison.clone());
+
+        if let Some(algo) = self.algorithm_override {
+            opts = opts.with_algorithm(algo);
+        }
+        if let Some(fallback) = self.fallback_algorithm {
+            opts = opts.with_fallback_algorithm(fallback);
+        }
+        if let Some(ignore_cfg) = &self.ignore_override {
+            opts = opts.with_ignore_list(ignore_cfg.build_ignore_list()?);
+        }
+        if let Some(hidden) = self.hidden_filter_override {
+            opts = opts.with_hidden_filter(hidden);
+        }
+        if let Some(threads) = self.thread_count {
+            opts = opts.with_thread_count(threads);
+        }
+        if let Some(ctrl) = control {
+            opts = opts.with_control(ctrl);
+        }
+        Ok(opts)
+    }
+}
+
+/// Request payload for `precheck_live_compare`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PrecheckLiveCompareRequest {
+    pub baseline: SnapshotInput,
+    pub target_path: String,
+    #[serde(default)]
+    pub options: LiveComparisonRequestOptions,
+}
+
+/// Request payload for `compare_live_folder`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CompareLiveFolderRequest {
+    pub baseline: SnapshotInput,
+    pub target_path: String,
+    #[serde(default)]
+    pub options: LiveComparisonRequestOptions,
+    /// Whether to keep the resulting diff in [`crate::app::AppState`] (default: `true`).
+    #[serde(default = "default_true")]
+    pub store_in_session: bool,
+    /// Whether to include the full aligned [`DiffDirectoryNode`] root inline (default: `false`).
+    #[serde(default)]
+    pub include_tree: bool,
+}
+
+/// Live-scan execution metadata included in live comparison and live integrity responses.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LiveScanInfo {
+    pub target_path: String,
+    pub live_meta: MetaData,
+    pub effective_algorithm: HashAlgorithm,
+    pub inherited_algorithm: bool,
+    pub inherited_ignore_list: bool,
+    pub inherited_hidden_filter: bool,
+    pub live_ignored_count: usize,
+    pub live_hidden_skipped_count: usize,
+    pub live_paused_time: Duration,
+}
+
+/// Response payload returned by `compare_live_folder`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CompareLiveFolderResponse {
+    pub job_id: u64,
+    pub live_scan: LiveScanInfo,
+    pub comparison: CompareSnapshotsResponse,
+}
+
+/// Request payload for `get_diff_directory`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffDirectoryRequest {
+    pub diff_id: u64,
+    /// Canonical relative path (`""`, `"."`, or `"/"` for root).
+    #[serde(default)]
+    pub relative_path: String,
+    /// Optional status filter applied to direct files in this directory.
+    #[serde(default)]
+    pub file_status_filter: Option<FileStatusFilter>,
+    /// Optional status filter applied to direct subdirectories in this directory.
+    #[serde(default)]
+    pub folder_status_filter: Option<FolderStatusFilter>,
+    /// Convenience toggle equivalent to hiding `unchanged` files and folders when explicit filters
+    /// are not provided (or intersecting with them when provided).
+    #[serde(default)]
+    pub changes_only: bool,
+}
+
+/// Lightweight subdirectory summary row returned inside a [`DiffDirectoryView`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffSubdirectoryRow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_name: Option<String>,
+    pub relative_path: String,
+    pub depth: usize,
+    pub presence: EntryPresence,
+    pub status: FolderStatus,
+    pub status_summary: FolderStatusSummary,
+    pub direct_file_count: usize,
+    pub direct_subdir_count: usize,
+    pub name_case_differs: bool,
+    pub type_conflict: bool,
+}
+
+/// Single-level directory view for lazy tree rendering of a loaded [`crate::core::diff::TreeDiff`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffDirectoryView {
+    pub diff_id: u64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_name: Option<String>,
+    pub relative_path: String,
+    pub depth: usize,
+    pub presence: EntryPresence,
+    pub status: FolderStatus,
+    pub status_summary: FolderStatusSummary,
+    pub name_case_differs: bool,
+    pub type_conflict: bool,
+    pub files: Vec<DiffFileEntry>,
+    pub sub_directories: Vec<DiffSubdirectoryRow>,
+}
+
+/// Request payload for `get_diff_file_detail`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffFileDetailRequest {
+    pub diff_id: u64,
+    pub relative_path: String,
+}
+
+/// Rich file detail payload returned by `get_diff_file_detail` for the file inspector sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffFileDetailResponse {
+    pub diff_id: u64,
+    pub entry: DiffFileEntry,
+    pub status_detail: FileStatusDetail,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_delta: Option<i128>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_changed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hashes_equal: Option<bool>,
+}
+
+/// Request payload for `query_diff_files`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QueryDiffFilesRequest {
+    pub diff_id: u64,
+    /// Optional explicit set of [`crate::core::diff::FileStatus`] values to include.
+    #[serde(default)]
+    pub status_filter: Option<FileStatusFilter>,
+    /// When `true`, excludes [`crate::core::diff::FileStatus::Unchanged`] entries.
+    #[serde(default)]
+    pub changes_only: bool,
+    /// Optional case-insensitive substring matched against `relative_path`, `name`, or `left_name`.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Optional file extension filter (with or without leading `.`, case-insensitive).
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// Pagination start offset (default: `0`).
+    #[serde(default)]
+    pub offset: usize,
+    /// Optional maximum number of matched rows to return.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Paginated response returned by `query_diff_files`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct QueryDiffFilesResponse {
+    pub diff_id: u64,
+    pub total_matched: usize,
+    pub offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    pub has_more: bool,
+    pub items: Vec<DiffFileEntry>,
+}
+
+/// Request payload for `get_diff_statistics`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffStatisticsRequest {
+    pub diff_id: u64,
+    /// Optional subtree relative path (`None`, `""`, `"."`, or `"/"` for the entire diff).
+    #[serde(default)]
+    pub relative_path: Option<String>,
+}
+
+/// Query mode for `get_diff_folder_storage_stats`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum FolderStorageQueryMode {
+    /// Return direct and recursive storage statistics for every directory in pre-order.
+    #[default]
+    All,
+    /// Return immediate child subdirectories of `parent_relative_path`, sorted by absolute
+    /// recursive delta descending.
+    Children {
+        #[serde(default)]
+        parent_relative_path: String,
+    },
+    /// Return up to `limit` directories with non-zero direct storage delta, ordered by absolute
+    /// direct delta descending.
+    TopChanges { limit: usize },
+}
+
+/// Request payload for `get_diff_folder_storage_stats`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffFolderStorageRequest {
+    pub diff_id: u64,
+    #[serde(flatten)]
+    pub query: FolderStorageQueryMode,
+}
+
+/// Request payload for `reclassify_diff`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReclassifyDiffRequest {
+    pub diff_id: u64,
+    pub policy: FileStatusPolicy,
+}
+
+/// Refreshed summary and statistics returned by `reclassify_diff`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReclassifyDiffResponse {
+    pub diff_id: u64,
+    pub summary: LoadedDiffSummary,
+    pub options: ComparisonOptions,
+    pub statistics: DiffStatistics,
+}
+
+/// Target source for `find_duplicates`.
+#[derive(Clone, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DuplicateTarget {
+    /// Scan a snapshot already loaded in [`crate::app::AppState`].
+    Snapshot { snapshot_id: u64 },
+    /// Open a `.hashed` archive on disk (with optional password) and scan it for duplicates.
+    Archive {
+        path: String,
+        #[serde(default)]
+        password: Option<SecretString>,
+    },
+    /// Scan an already-computed diff stored in [`crate::app::AppState`].
+    Diff {
+        diff_id: u64,
+        #[serde(default)]
+        scope: DiffDuplicateScope,
+    },
+}
+
+impl fmt::Debug for DuplicateTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Snapshot { snapshot_id } => f
+                .debug_struct("DuplicateTarget::Snapshot")
+                .field("snapshot_id", snapshot_id)
+                .finish(),
+            Self::Archive { path, password } => f
+                .debug_struct("DuplicateTarget::Archive")
+                .field("path", path)
+                .field("has_password", &password.is_some())
+                .finish(),
+            Self::Diff { diff_id, scope } => f
+                .debug_struct("DuplicateTarget::Diff")
+                .field("diff_id", diff_id)
+                .field("scope", scope)
+                .finish(),
+        }
+    }
+}
+
+/// Request payload for `find_duplicates`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct FindDuplicatesRequest {
+    pub target: DuplicateTarget,
+    #[serde(default)]
+    pub options: DuplicateOptions,
+    /// When `true`, computes bottom-up per-folder duplicate overlay summaries.
+    #[serde(default)]
+    pub include_folder_summaries: bool,
+}
+
+/// Response payload returned by `find_duplicates`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DuplicateReportResponse {
+    pub report: DuplicateReport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_summaries: Option<BTreeMap<String, FolderDuplicateSummary>>,
+}
+
+/// Target source for `check_integrity`.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IntegrityTarget {
+    /// Analyze an already-computed diff stored in [`crate::app::AppState`].
+    Diff { diff_id: u64 },
+    /// Compare two snapshots/archives and run bitrot & integrity verification on the diff.
+    Snapshots {
+        left: SnapshotInput,
+        right: SnapshotInput,
+        #[serde(default)]
+        comparison_options: ComparisonOptions,
+    },
+}
+
+/// Request payload for `check_integrity`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CheckIntegrityRequest {
+    pub target: IntegrityTarget,
+    #[serde(default)]
+    pub options: IntegrityCheckOptions,
+    /// When `true`, computes bottom-up per-folder integrity overlay summaries.
+    #[serde(default)]
+    pub include_folder_summaries: bool,
+}
+
+/// Response payload returned by `check_integrity`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IntegrityReportResponse {
+    pub report: IntegrityReport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_summaries: Option<BTreeMap<String, FolderIntegritySummary>>,
+}
+
+/// Request payload for `check_live_integrity`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CheckLiveIntegrityRequest {
+    pub baseline: SnapshotInput,
+    pub target_path: String,
+    #[serde(default)]
+    pub live_options: LiveComparisonRequestOptions,
+    #[serde(default)]
+    pub integrity_options: IntegrityCheckOptions,
+    /// Whether to keep the resulting live diff in [`crate::app::AppState`] (default: `true`).
+    #[serde(default = "default_true")]
+    pub store_diff_in_session: bool,
+    /// Whether to include the full aligned [`DiffDirectoryNode`] root inline (default: `false`).
+    #[serde(default)]
+    pub include_tree: bool,
+    /// When `true`, computes bottom-up per-folder integrity overlay summaries.
+    #[serde(default)]
+    pub include_folder_summaries: bool,
+}
+
+/// Response payload returned by `check_live_integrity`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LiveIntegrityReportResponse {
+    pub job_id: u64,
+    pub live_scan: LiveScanInfo,
+    pub comparison: CompareSnapshotsResponse,
+    pub integrity: IntegrityReport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_summaries: Option<BTreeMap<String, FolderIntegritySummary>>,
+}
