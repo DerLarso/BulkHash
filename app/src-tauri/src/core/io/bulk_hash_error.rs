@@ -120,7 +120,9 @@ impl fmt::Display for BulkHashError {
             Self::NotADirectory(path) => write!(f, "Path is not a directory: {path}"),
             Self::NotAFile(path) => write!(f, "Path is not a file: {path}"),
             Self::PermissionDenied(path) => write!(f, "Permission denied: {path}"),
-            Self::InvalidEnding(ending) => write!(f, "Invalid file extension: {ending}"),
+            Self::InvalidEnding(ending) => {
+                write!(f, "Invalid file extension (expected '.hashed'): {ending}")
+            }
             Self::HashMismatch { expected, actual } => {
                 write!(f, "Hash mismatch: expected '{expected}', got '{actual}'")
             }

@@ -1,4 +1,4 @@
-use crate::core::diff::tree_diff::{DiffFileEntry, EntryPresence};
+use crate::core::diff::tree_diff::{DiffFileEntry, EntryPresence, FileComparisonOutcome};
 use crate::core::io::directory_node::FileEntry;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
 use std::fmt;
@@ -560,6 +560,10 @@ impl FileStatusCounts {
     }
 }
 
+pub(crate) fn non_empty_hash(entry: &FileEntry) -> Option<&str> {
+    entry.hash().filter(|h| !h.trim().is_empty())
+}
+
 /// Classifies a raw `(left, right)` [`FileEntry`] pair into a [`FileStatus`] according to `policy`
 /// and whether metadata comparison is enabled (`compare_metadata`).
 #[must_use]
@@ -571,20 +575,20 @@ pub fn classify_pair(
 ) -> FileStatus {
     match (left, right) {
         (Some(l), None) => {
-            if policy.classify_single_side_errors_as_error && l.is_err() {
+            if policy.classify_single_side_errors_as_error && (l.is_err() || non_empty_hash(l).is_none()) {
                 FileStatus::Error
             } else {
                 FileStatus::Removed
             }
         }
         (None, Some(r)) => {
-            if policy.classify_single_side_errors_as_error && r.is_err() {
+            if policy.classify_single_side_errors_as_error && (r.is_err() || non_empty_hash(r).is_none()) {
                 FileStatus::Error
             } else {
                 FileStatus::Added
             }
         }
-        (Some(l), Some(r)) => match (l.hash(), r.hash()) {
+        (Some(l), Some(r)) => match (non_empty_hash(l), non_empty_hash(r)) {
             (Some(lh), Some(rh)) => {
                 if !lh.eq_ignore_ascii_case(rh) {
                     return FileStatus::Modified;
@@ -611,7 +615,8 @@ pub fn classify_pair(
 /// according to `policy.classify_single_side_errors_as_error`.
 #[must_use]
 pub fn classify_file_entry(entry: &DiffFileEntry, policy: FileStatusPolicy) -> FileStatus {
-    classify_file_entry_internal(entry, true, policy).status
+    let compare_metadata = !matches!(entry.outcome(), FileComparisonOutcome::Identical);
+    classify_file_entry_internal(entry, compare_metadata, policy).status
 }
 
 /// Classifies a [`DiffFileEntry`] into both its [`FileStatus`] and rich [`FileStatusDetail`].
@@ -620,7 +625,8 @@ pub fn classify_file_entry_detailed(
     entry: &DiffFileEntry,
     policy: FileStatusPolicy,
 ) -> FileStatusInfo {
-    classify_file_entry_internal(entry, true, policy)
+    let compare_metadata = !matches!(entry.outcome(), FileComparisonOutcome::Identical);
+    classify_file_entry_internal(entry, compare_metadata, policy)
 }
 
 pub(crate) fn classify_entry_with_options(
@@ -638,7 +644,8 @@ fn classify_file_entry_internal(
 ) -> FileStatusInfo {
     let detail = match (entry.left(), entry.right()) {
         (Some(l), None) => {
-            if policy.classify_single_side_errors_as_error && l.is_err() {
+            let l_err = l.is_err() || non_empty_hash(l).is_none();
+            if policy.classify_single_side_errors_as_error && l_err {
                 FileStatusDetail::Error {
                     presence: EntryPresence::OnlyLeft,
                     left_error: l.error().map(ToString::to_string),
@@ -647,12 +654,13 @@ fn classify_file_entry_internal(
             } else {
                 FileStatusDetail::Removed {
                     type_conflict: entry.has_type_conflict(),
-                    has_error: l.is_err(),
+                    has_error: l_err,
                 }
             }
         }
         (None, Some(r)) => {
-            if policy.classify_single_side_errors_as_error && r.is_err() {
+            let r_err = r.is_err() || non_empty_hash(r).is_none();
+            if policy.classify_single_side_errors_as_error && r_err {
                 FileStatusDetail::Error {
                     presence: EntryPresence::OnlyRight,
                     left_error: None,
@@ -661,11 +669,11 @@ fn classify_file_entry_internal(
             } else {
                 FileStatusDetail::Added {
                     type_conflict: entry.has_type_conflict(),
-                    has_error: r.is_err(),
+                    has_error: r_err,
                 }
             }
         }
-        (Some(l), Some(r)) => match (l.hash(), r.hash()) {
+        (Some(l), Some(r)) => match (non_empty_hash(l), non_empty_hash(r)) {
             (Some(lh), Some(rh)) => {
                 let size_changed = match (l.size, r.size) {
                     (Some(ls), Some(rs)) => Some(ls != rs),
@@ -675,7 +683,8 @@ fn classify_file_entry_internal(
                     (Some(lm), Some(rm)) => Some(lm != rm),
                     _ => None,
                 };
-                let metadata_differs = size_changed == Some(true) || modified_changed == Some(true);
+                let metadata_differs =
+                    compare_metadata && (size_changed == Some(true) || modified_changed == Some(true));
 
                 if !lh.eq_ignore_ascii_case(rh) {
                     FileStatusDetail::Modified {

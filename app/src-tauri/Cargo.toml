@@ -1,9 +1,12 @@
 [package]
 name = "BulkHash"
 version = "0.1.0"
-description = "Hashing :D"
+description = "High-performance directory snapshot hashing, integrity verification, and visual diff tool"
 authors = ["DerLarso"]
 edition = "2024"
+
+[lints]
+workspace = true
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -36,6 +39,9 @@ base64 = "0.22"
 flate2 = "1.1"
 getrandom = "0.4"
 zeroize = "1.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

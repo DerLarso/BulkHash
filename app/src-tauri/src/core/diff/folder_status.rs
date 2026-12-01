@@ -325,7 +325,7 @@ impl FolderStatusSummary {
         }
         let has_added = self.files.added > 0 || self.directories.added > 0;
         let has_removed = self.files.removed > 0 || self.directories.removed > 0;
-        let has_modified = self.files.modified > 0 || self.directories.modified > 0;
+        let has_modified = self.files.modified > 0;
 
         if has_added && !has_removed && !has_modified {
             Some(FileStatus::Added)
@@ -510,8 +510,9 @@ pub const fn derive_folder_status(
 /// Safe for arbitrarily deep directory trees without recursion or cloning entries.
 pub fn propagate_folder_statuses(root: &mut DiffDirectoryNode) {
     struct PostOrderFrame {
+        key: String,
         node: DiffDirectoryNode,
-        pending_children: Vec<DiffDirectoryNode>,
+        pending_children: Vec<(String, DiffDirectoryNode)>,
     }
 
     let placeholder = DiffDirectoryNode {
@@ -529,20 +530,22 @@ pub fn propagate_folder_statuses(root: &mut DiffDirectoryNode) {
     };
 
     let mut root_owned = mem::replace(root, placeholder);
-    let root_children: Vec<DiffDirectoryNode> = mem::take(&mut root_owned.sub_directories)
-        .into_values()
-        .collect();
+    let root_children: Vec<(String, DiffDirectoryNode)> =
+        mem::take(&mut root_owned.sub_directories)
+            .into_iter()
+            .collect();
     let mut stack = vec![PostOrderFrame {
+        key: String::new(),
         node: root_owned,
         pending_children: root_children,
     }];
 
     while let Some(top) = stack.last_mut() {
-        if let Some(mut child) = top.pending_children.pop() {
-            let grand_children: Vec<DiffDirectoryNode> = mem::take(&mut child.sub_directories)
-                .into_values()
-                .collect();
+        if let Some((child_key, mut child)) = top.pending_children.pop() {
+            let grand_children: Vec<(String, DiffDirectoryNode)> =
+                mem::take(&mut child.sub_directories).into_iter().collect();
             stack.push(PostOrderFrame {
+                key: child_key,
                 node: child,
                 pending_children: grand_children,
             });
@@ -564,7 +567,7 @@ pub fn propagate_folder_statuses(root: &mut DiffDirectoryNode) {
             parent
                 .node
                 .sub_directories
-                .insert(completed.node.name.clone(), completed.node);
+                .insert(completed.key, completed.node);
         } else {
             *root = completed.node;
             return;

@@ -1,6 +1,6 @@
+use crate::core::hash_manager::open_regular_file;
 use crate::core::io::bulk_hash_error::BulkHashError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
 use std::str::FromStr;
@@ -61,14 +61,18 @@ struct CompiledRule {
     negated: bool,
     dir_only: bool,
     anchored: bool,
+    case_insensitive_override: Option<bool>,
     segments: Vec<Segment>,
 }
 
 impl CompiledRule {
-    fn matches(&self, segments: PathSegments<'_>, is_dir: bool, case_insensitive: bool) -> bool {
+    fn matches(&self, segments: PathSegments<'_>, is_dir: bool, default_case_insensitive: bool) -> bool {
         if self.dir_only && !is_dir {
             return false;
         }
+        let case_insensitive = self
+            .case_insensitive_override
+            .unwrap_or(default_case_insensitive);
 
         if self.anchored {
             match_segments(&self.segments, segments, case_insensitive)
@@ -285,20 +289,7 @@ impl IgnoreList {
         let path_ref = path.as_ref();
         let path_display = path_ref.to_string_lossy().into_owned();
 
-        let exists = path_ref
-            .try_exists()
-            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
-
-        if !exists {
-            return Err(BulkHashError::FileNotFound(path_display));
-        }
-
-        if !path_ref.is_file() {
-            return Err(BulkHashError::NotAFile(path_display));
-        }
-
-        let file = File::open(path_ref)
-            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
+        let (file, _) = open_regular_file(path_ref, &path_display, true)?;
         let mut buf = Vec::new();
         file.take(MAX_IGNORE_FILE_BYTES.saturating_add(1))
             .read_to_end(&mut buf)
@@ -327,7 +318,14 @@ impl IgnoreList {
     /// Appends all rules from another ignore list to this one.
     pub fn extend_from(&mut self, other: &Self) {
         self.patterns.extend(other.patterns.iter().cloned());
-        self.rules.extend(other.rules.iter().cloned());
+        let needs_override = self.case_insensitive != other.case_insensitive;
+        self.rules.extend(other.rules.iter().map(|rule| {
+            let mut cloned = rule.clone();
+            if needs_override && cloned.case_insensitive_override.is_none() {
+                cloned.case_insensitive_override = Some(other.case_insensitive);
+            }
+            cloned
+        }));
     }
 
     /// Removes all configured patterns from the ignore list.
@@ -402,8 +400,15 @@ impl IgnoreList {
         is_dir: bool,
     ) -> bool {
         let full = full_path.as_ref();
-        let relative = full.strip_prefix(root.as_ref()).unwrap_or(full);
-        self.is_ignored(relative, is_dir)
+        if let Ok(relative) = full.strip_prefix(root.as_ref()) {
+            self.is_ignored(relative, is_dir)
+        } else if full.is_relative() {
+            self.is_ignored(full, is_dir)
+        } else if let Some(name) = full.file_name() {
+            self.is_ignored(Path::new(name), is_dir)
+        } else {
+            false
+        }
     }
 
     /// Evaluates a single child entry under an already-unignored parent directory path.
@@ -429,17 +434,14 @@ impl IgnoreList {
     }
 
     fn matches_path_segments(&self, segments: PathSegments<'_>, is_dir: bool) -> bool {
-        let mut ignored = false;
-        for rule in &self.rules {
-            if rule.negated != ignored {
-                continue;
-            }
+        // Gitignore semantics: the last matching rule wins, so scanning in reverse order can
+        // return immediately on the first match.
+        for rule in self.rules.iter().rev() {
             if rule.matches(segments, is_dir, self.case_insensitive) {
-                ignored = !rule.negated;
+                return !rule.negated;
             }
         }
-
-        ignored
+        false
     }
 }
 
@@ -539,7 +541,7 @@ fn compile_rule(raw_line: &str) -> Result<Option<(String, CompiledRule)>, BulkHa
 
     let mut segments: Vec<Segment> = Vec::new();
     for raw_seg in rest.split('/') {
-        if raw_seg.is_empty() {
+        if raw_seg.is_empty() || raw_seg == "." {
             continue;
         }
         let segment = if raw_seg == "**" {
@@ -577,6 +579,7 @@ fn compile_rule(raw_line: &str) -> Result<Option<(String, CompiledRule)>, BulkHa
             negated,
             dir_only,
             anchored,
+            case_insensitive_override: None,
             segments,
         },
     )))
@@ -822,8 +825,11 @@ fn char_class_item_matches(item: &CharClassItem, ch: char, case_insensitive: boo
             if !case_insensitive {
                 return false;
             }
-            single_folded_char(ch.to_lowercase()).is_some_and(|c| c >= *start && c <= *end)
-                || single_folded_char(ch.to_uppercase()).is_some_and(|c| c >= *start && c <= *end)
+            let start_low = single_folded_char(start.to_lowercase()).unwrap_or(*start);
+            let end_low = single_folded_char(end.to_lowercase()).unwrap_or(*end);
+            single_folded_char(ch.to_lowercase()).is_some_and(|c| {
+                (c >= *start && c <= *end) || (start_low <= end_low && c >= start_low && c <= end_low)
+            }) || single_folded_char(ch.to_uppercase()).is_some_and(|c| c >= *start && c <= *end)
         }
     }
 }

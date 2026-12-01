@@ -5,6 +5,7 @@ use crate::core::diff::duplicates::{
 use crate::core::diff::file_status::{
     FileStatus, FileStatusCounts, FileStatusDetail, FileStatusFilter, FileStatusPolicy,
     classify_entry_with_options, classify_file_entry, classify_file_entry_detailed, classify_pair,
+    non_empty_hash,
 };
 use crate::core::diff::folder_status::{
     FolderStatus, FolderStatusCounts, FolderStatusFilter, FolderStatusSummary,
@@ -358,11 +359,12 @@ impl DiffFileEntry {
     /// Returns structured [`FileStatusDetail`] explaining [`Self::status`].
     #[must_use]
     pub fn status_detail(&self) -> FileStatusDetail {
+        let compare_metadata = !matches!(self.outcome, FileComparisonOutcome::Identical);
         let policy = FileStatusPolicy {
             treat_metadata_only_as_modified: matches!(self.status, FileStatus::Modified),
             classify_single_side_errors_as_error: matches!(self.status, FileStatus::Error),
         };
-        classify_entry_with_options(self, true, policy).detail
+        classify_entry_with_options(self, compare_metadata, policy).detail
     }
 
     /// Evaluates what [`FileStatus`] this entry would receive under an arbitrary
@@ -394,13 +396,13 @@ impl DiffFileEntry {
     /// Returns the left hash string, if present and hashed without error.
     #[must_use]
     pub fn left_hash(&self) -> Option<&str> {
-        self.left.as_ref().and_then(FileEntry::hash)
+        self.left.as_ref().and_then(non_empty_hash)
     }
 
     /// Returns the right hash string, if present and hashed without error.
     #[must_use]
     pub fn right_hash(&self) -> Option<&str> {
-        self.right.as_ref().and_then(FileEntry::hash)
+        self.right.as_ref().and_then(non_empty_hash)
     }
 
     /// Returns the left error message, if present and errored during scanning.
@@ -429,20 +431,25 @@ impl DiffFileEntry {
     /// Returns `true` if either side recorded a scan/hashing error.
     #[must_use]
     pub fn has_error(&self) -> bool {
-        self.left.as_ref().is_some_and(FileEntry::is_err)
-            || self.right.as_ref().is_some_and(FileEntry::is_err)
+        self.left
+            .as_ref()
+            .is_some_and(|e| e.is_err() || non_empty_hash(e).is_none())
+            || self
+                .right
+                .as_ref()
+                .is_some_and(|e| e.is_err() || non_empty_hash(e).is_none())
     }
 
-    /// Returns `true` if this file is identical across both trees.
+    /// Returns `true` if this file is classified as unchanged across both trees.
     #[must_use]
     pub const fn is_identical(&self) -> bool {
-        self.outcome.is_identical()
+        self.status.is_unchanged()
     }
 
-    /// Returns `true` if this file differs or errored between the two trees.
+    /// Returns `true` if this file is classified as changed or errored between the two trees.
     #[must_use]
     pub const fn is_changed(&self) -> bool {
-        self.outcome.is_difference()
+        self.status.is_changed()
     }
 
     /// Returns the signed byte-size delta (`right - left`) when size metadata is available for
@@ -617,10 +624,26 @@ impl DiffDirectoryNode {
     /// Looks up a compared file by relative path (accepting both `/` and `\` separators).
     #[must_use]
     pub fn find_file(&self, relative_path: &str) -> Option<&DiffFileEntry> {
-        let parts: Vec<&str> = split_relative_path(relative_path).collect();
-        let (&file_name, dirs) = parts.split_last()?;
+        if let Some(entry) = self.find_file_with_sep(relative_path, false) {
+            return Some(entry);
+        }
+        if relative_path.contains('\\') {
+            return self.find_file_with_sep(relative_path, true);
+        }
+        None
+    }
+
+    fn find_file_with_sep(
+        &self,
+        relative_path: &str,
+        split_backslash: bool,
+    ) -> Option<&DiffFileEntry> {
+        let mut iter = relative_path
+            .split(|c| c == '/' || (split_backslash && c == '\\'))
+            .filter(|segment| !segment.is_empty() && *segment != ".");
+        let file_name = iter.next_back()?;
         let mut current = self;
-        for &dir in dirs {
+        for dir in iter {
             current = current.sub_directories.get(dir)?;
         }
         current.files.get(file_name)
@@ -630,8 +653,21 @@ impl DiffDirectoryNode {
     /// Returns `Some(self)` for `""`, `"."`, or `"/"`.
     #[must_use]
     pub fn find_directory(&self, relative_path: &str) -> Option<&Self> {
+        if let Some(dir) = self.find_directory_with_sep(relative_path, false) {
+            return Some(dir);
+        }
+        if relative_path.contains('\\') {
+            return self.find_directory_with_sep(relative_path, true);
+        }
+        None
+    }
+
+    fn find_directory_with_sep(&self, relative_path: &str, split_backslash: bool) -> Option<&Self> {
         let mut current = self;
-        for dir in split_relative_path(relative_path) {
+        for dir in relative_path
+            .split(|c| c == '/' || (split_backslash && c == '\\'))
+            .filter(|segment| !segment.is_empty() && *segment != ".")
+        {
             current = current.sub_directories.get(dir)?;
         }
         Some(current)
@@ -657,18 +693,11 @@ impl DiffDirectoryNode {
     }
 
     /// Returns `true` if this directory or any descendant differs between left and right
-    /// (including single-side empty directories, changed/unpaired files, or errored files).
+    /// (including single-side empty directories, changed/unpaired files, or errored files) in
+    /// $O(1)$ time using the propagated [`FolderStatus`].
     #[must_use]
-    pub fn has_any_difference(&self) -> bool {
-        for dir in self.iter_directories() {
-            if !dir.presence.is_both() {
-                return true;
-            }
-            if dir.files.values().any(DiffFileEntry::is_changed) {
-                return true;
-            }
-        }
-        false
+    pub const fn has_any_difference(&self) -> bool {
+        !self.status.is_unchanged()
     }
 
     /// Returns the total number of compared file positions in this subtree in $O(1)$ time.
@@ -945,6 +974,18 @@ impl TreeDiff {
     #[must_use]
     pub fn find_file(&self, relative_path: &str) -> Option<&DiffFileEntry> {
         self.root.find_file(relative_path)
+    }
+
+    /// Evaluates structured [`FileStatusDetail`] for `entry` using this diff's active
+    /// [`ComparisonOptions::compare_metadata`] and [`ComparisonOptions::status_policy`].
+    #[must_use]
+    pub fn file_status_detail(&self, entry: &DiffFileEntry) -> FileStatusDetail {
+        classify_entry_with_options(
+            entry,
+            self.options.compare_metadata,
+            self.options.status_policy,
+        )
+        .detail
     }
 
     /// Looks up a compared directory by relative path (accepting both `/` and `\` separators).
@@ -1282,6 +1323,27 @@ impl TreeComparer {
             right_meta,
             None,
             right_meta.and_then(MetaData::get_migrated_from),
+        )
+    }
+
+    pub(crate) fn compare_trees_with_migration(
+        &self,
+        left_tree: &DirectoryNode,
+        left_meta: Option<&MetaData>,
+        left_migrated_from: Option<usize>,
+        right_tree: &DirectoryNode,
+        right_meta: Option<&MetaData>,
+        right_migrated_from: Option<usize>,
+    ) -> TreeDiff {
+        self.compare_internal(
+            left_tree,
+            left_meta,
+            None,
+            left_migrated_from.or_else(|| left_meta.and_then(MetaData::get_migrated_from)),
+            right_tree,
+            right_meta,
+            None,
+            right_migrated_from.or_else(|| right_meta.and_then(MetaData::get_migrated_from)),
         )
     }
 
@@ -1844,7 +1906,7 @@ fn record_file_diagnostics(entry: &FileEntry, side: Side, diag: &mut ComparisonD
     match side {
         Side::Left => {
             diag.left_files = diag.left_files.saturating_add(1);
-            match entry.hash() {
+            match non_empty_hash(entry) {
                 Some(hash) => {
                     diag.left_hashed_files = diag.left_hashed_files.saturating_add(1);
                     diag.left_hash_lengths.insert(hash.len());
@@ -1862,7 +1924,7 @@ fn record_file_diagnostics(entry: &FileEntry, side: Side, diag: &mut ComparisonD
         }
         Side::Right => {
             diag.right_files = diag.right_files.saturating_add(1);
-            match entry.hash() {
+            match non_empty_hash(entry) {
                 Some(hash) => {
                     diag.right_hashed_files = diag.right_hashed_files.saturating_add(1);
                     diag.right_hash_lengths.insert(hash.len());
@@ -1903,11 +1965,68 @@ impl<'a> TypeConflictLookup<'a> {
     ) -> Self {
         let (left_files_folded, right_files_folded, left_dirs_folded, right_dirs_folded) =
             if matches!(mode, NameMatchingMode::CaseInsensitive) {
+                let mut left_files_set: HashSet<String> = if left_dirs.is_empty() && right_dirs.is_empty() {
+                    HashSet::new()
+                } else {
+                    left_files.keys().map(|k| k.to_lowercase()).collect()
+                };
+                let mut right_files_set: HashSet<String> = if left_dirs.is_empty() && right_dirs.is_empty() {
+                    HashSet::new()
+                } else {
+                    right_files.keys().map(|k| k.to_lowercase()).collect()
+                };
+                let mut left_dirs_set: HashSet<String> = if right_files.is_empty() && left_files.is_empty() {
+                    HashSet::new()
+                } else {
+                    left_dirs.keys().map(|k| k.to_lowercase()).collect()
+                };
+                let mut right_dirs_set: HashSet<String> = if left_files.is_empty() && right_files.is_empty() {
+                    HashSet::new()
+                } else {
+                    right_dirs.keys().map(|k| k.to_lowercase()).collect()
+                };
+
+                // Exclude folded names that already exist as paired files or paired directories so
+                // case-colliding siblings don't trigger asymmetric conflicts against paired entries.
+                if !left_files_set.is_empty() && !right_files_set.is_empty() {
+                    let paired_files: Vec<String> = left_files_set
+                        .intersection(&right_files_set)
+                        .cloned()
+                        .collect();
+                    for k in &paired_files {
+                        left_files_set.remove(k);
+                        right_files_set.remove(k);
+                    }
+                }
+                if !left_dirs_set.is_empty() && !right_dirs_set.is_empty() {
+                    let paired_dirs: Vec<String> = left_dirs_set
+                        .intersection(&right_dirs_set)
+                        .cloned()
+                        .collect();
+                    for k in &paired_dirs {
+                        left_dirs_set.remove(k);
+                        right_dirs_set.remove(k);
+                    }
+                }
+
+                if left_dirs.is_empty() {
+                    right_files_set.clear();
+                }
+                if right_dirs.is_empty() {
+                    left_files_set.clear();
+                }
+                if left_files.is_empty() {
+                    right_dirs_set.clear();
+                }
+                if right_files.is_empty() {
+                    left_dirs_set.clear();
+                }
+
                 (
-                    left_files.keys().map(|k| k.to_lowercase()).collect(),
-                    right_files.keys().map(|k| k.to_lowercase()).collect(),
-                    left_dirs.keys().map(|k| k.to_lowercase()).collect(),
-                    right_dirs.keys().map(|k| k.to_lowercase()).collect(),
+                    left_files_set,
+                    right_files_set,
+                    left_dirs_set,
+                    right_dirs_set,
                 )
             } else {
                 (
@@ -1934,16 +2053,18 @@ impl<'a> TypeConflictLookup<'a> {
     fn file_conflicts_with_opposite_dir(&self, presence: EntryPresence, name: &str) -> bool {
         match (self.mode, presence) {
             (NameMatchingMode::Exact, EntryPresence::OnlyLeft) => {
-                self.right_dirs_exact.contains_key(name)
+                self.right_dirs_exact.contains_key(name) && !self.left_dirs_exact.contains_key(name)
             }
             (NameMatchingMode::Exact, EntryPresence::OnlyRight) => {
-                self.left_dirs_exact.contains_key(name)
+                self.left_dirs_exact.contains_key(name) && !self.right_dirs_exact.contains_key(name)
             }
             (NameMatchingMode::CaseInsensitive, EntryPresence::OnlyLeft) => {
-                self.right_dirs_folded.contains(&name.to_lowercase())
+                !self.right_dirs_folded.is_empty()
+                    && self.right_dirs_folded.contains(&name.to_lowercase())
             }
             (NameMatchingMode::CaseInsensitive, EntryPresence::OnlyRight) => {
-                self.left_dirs_folded.contains(&name.to_lowercase())
+                !self.left_dirs_folded.is_empty()
+                    && self.left_dirs_folded.contains(&name.to_lowercase())
             }
             (_, EntryPresence::Both) => false,
         }
@@ -1953,15 +2074,19 @@ impl<'a> TypeConflictLookup<'a> {
         match (self.mode, presence) {
             (NameMatchingMode::Exact, EntryPresence::OnlyLeft) => {
                 self.right_files_exact.contains_key(name)
+                    && !self.left_files_exact.contains_key(name)
             }
             (NameMatchingMode::Exact, EntryPresence::OnlyRight) => {
                 self.left_files_exact.contains_key(name)
+                    && !self.right_files_exact.contains_key(name)
             }
             (NameMatchingMode::CaseInsensitive, EntryPresence::OnlyLeft) => {
-                self.right_files_folded.contains(&name.to_lowercase())
+                !self.right_files_folded.is_empty()
+                    && self.right_files_folded.contains(&name.to_lowercase())
             }
             (NameMatchingMode::CaseInsensitive, EntryPresence::OnlyRight) => {
-                self.left_files_folded.contains(&name.to_lowercase())
+                !self.left_files_folded.is_empty()
+                    && self.left_files_folded.contains(&name.to_lowercase())
             }
             (_, EntryPresence::Both) => false,
         }
@@ -2131,9 +2256,15 @@ fn evaluate_file_outcome(
     compare_metadata: bool,
 ) -> FileComparisonOutcome {
     match (left, right) {
-        (Some(_), None) => FileComparisonOutcome::OnlyLeft,
+        (Some(l), None) => {
+            if l.is_err() || non_empty_hash(l).is_none() {
+                FileComparisonOutcome::OnlyLeft
+            } else {
+                FileComparisonOutcome::OnlyLeft
+            }
+        }
         (None, Some(_)) => FileComparisonOutcome::OnlyRight,
-        (Some(l), Some(r)) => match (l.hash(), r.hash()) {
+        (Some(l), Some(r)) => match (non_empty_hash(l), non_empty_hash(r)) {
             (Some(lh), Some(rh)) => {
                 if !lh.eq_ignore_ascii_case(rh) {
                     return FileComparisonOutcome::ContentChanged;
@@ -2565,9 +2696,4 @@ fn join_rel_path(parent: &str, child: &str) -> String {
         combined.push_str(child);
         combined
     }
-}
-
-fn split_relative_path(path: &str) -> impl Iterator<Item = &str> {
-    path.split(['/', '\\'])
-        .filter(|segment| !segment.is_empty() && *segment != ".")
 }

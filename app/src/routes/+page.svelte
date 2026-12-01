@@ -2,6 +2,13 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
 
+  interface AppDirectories {
+    config_dir: string | null;
+    data_dir: string | null;
+    cache_dir: string | null;
+    log_dir: string | null;
+  }
+
   interface AppInfo {
     identity: {
       name: string;
@@ -12,6 +19,7 @@
     platform: {
       os: string;
       arch: string;
+      wayland_detected: boolean;
       available_parallelism: number;
       default_rayon_threads: number;
     };
@@ -24,10 +32,17 @@
       supported_algorithms: Array<{
         id: string;
         name: string;
+        hex_length: number;
         cryptographic: boolean;
         is_default: boolean;
       }>;
+      compression_presets: Array<{
+        id: string;
+        level: number;
+        is_default: boolean;
+      }>;
     };
+    directories: AppDirectories;
     initialized: boolean;
   }
 
@@ -36,27 +51,50 @@
     shutting_down: boolean;
     uptime_ms: number;
     active_scan_count: number;
+    paused_scan_count: number;
     loaded_snapshot_count: number;
+    loaded_diff_count: number;
+    pending_startup_paths_count: number;
+  }
+
+  function formatIpcError(err: unknown): string {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "message" in err &&
+      typeof (err as { message?: unknown }).message === "string"
+    ) {
+      return (err as { message: string }).message;
+    }
+    if (err instanceof Error) {
+      return err.message;
+    }
+    return String(err);
   }
 
   let appInfo = $state<AppInfo | null>(null);
   let appStatus = $state<AppStatus | null>(null);
+  let startupPaths = $state<string[]>([]);
   let pingResult = $state<string | null>(null);
   let errorMsg = $state<string | null>(null);
 
   async function refreshBackendState() {
     errorMsg = null;
     try {
-      const [pong, info, status] = await Promise.all([
+      const [pong, info, status, initialPaths] = await Promise.all([
         invoke<string>("ping"),
         invoke<AppInfo>("get_app_info"),
         invoke<AppStatus>("get_app_status"),
+        invoke<string[]>("take_startup_paths"),
       ]);
       pingResult = pong;
       appInfo = info;
       appStatus = status;
+      if (initialPaths.length > 0) {
+        startupPaths = [...startupPaths, ...initialPaths];
+      }
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : String(err);
+      errorMsg = formatIpcError(err);
     }
   }
 
@@ -117,7 +155,7 @@
 </main>
 
 <style>
-  :root {
+  :global(:root) {
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     color: #0f172a;
     background-color: #f8fafc;
@@ -179,7 +217,7 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :root {
+    :global(:root) {
       color: #f1f5f9;
       background-color: #0f172a;
     }

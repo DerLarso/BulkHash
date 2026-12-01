@@ -6,7 +6,7 @@ use crate::core::io::{
     migration::MigrationReport,
 };
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BulkHashFileStruct {
     meta: MetaData,
     tree: DirectoryNode,
@@ -84,5 +84,14 @@ impl BulkHashFileStruct {
     #[must_use]
     pub const fn get_compression_level(&self) -> Option<CompressionLevel> {
         self.meta.get_compression_level()
+    }
+
+    pub(crate) fn set_meta(&mut self, meta: MetaData) {
+        self.meta = meta;
+    }
+
+    #[must_use]
+    pub fn into_parts(self) -> (MetaData, DirectoryNode, String, Option<MigrationReport>) {
+        (self.meta, self.tree, self.hash, self.migration)
     }
 }

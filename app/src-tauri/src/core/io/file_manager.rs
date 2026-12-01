@@ -1,8 +1,12 @@
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -22,13 +26,13 @@ use crate::core::{
         directory_node::DirectoryNode,
         encryption::{
             ENCRYPTED_TREE_ENTRY, EncryptionOptions, PayloadCompression, build_tree_aad,
-            decrypt_tree_payload, encrypt_json_tree_with_compression, parse_encryption_metadata,
-            prepare_encryption_metadata_with_compression,
+            decrypt_owned_tree_payload, encrypt_directory_tree_with_compression,
+            parse_encryption_metadata, prepare_encryption_metadata_with_compression,
         },
         meta_data::MetaData,
         migration::{
-            ArchiveVersionInfo, CURRENT_FORMAT_VERSION, FORMAT_VERSION_V3, MigrationRegistry,
-            MigrationReport, SnapshotPayload, extract_format_version,
+            ArchiveVersionInfo, CURRENT_FORMAT_VERSION, FORMAT_VERSION_V2, FORMAT_VERSION_V3,
+            MigrationRegistry, MigrationReport, SnapshotPayload, extract_format_version,
             required_entries_for_archive,
         },
     },
@@ -42,9 +46,13 @@ const MAX_TREE_BYTES: u64 = 512 * 1024 * 1024; // 512 MiB
 const MAX_ENCRYPTED_TREE_BYTES: u64 = MAX_TREE_BYTES + (1024 * 1024); // 513 MiB
 /// Upper bound on pre-allocation derived from untrusted ZIP central directory entry sizes.
 const MAX_ENTRY_PREALLOC_BYTES: u64 = 8 * 1024 * 1024; // 8 MiB
+const MAX_ARCHIVE_ENTRIES: usize = 64;
 const MAX_UNIQUE_PATH_ATTEMPTS: usize = 10_000;
+const STREAM_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static BUILTIN_MIGRATION_REGISTRY: LazyLock<MigrationRegistry> =
+    LazyLock::new(MigrationRegistry::with_builtin_migrations);
 
 /// Streaming `Write` adapter that feeds every written byte into a `Sha256` digest while
 /// forwarding to the underlying writer (e.g., `ZipWriter`), avoiding buffering the full
@@ -106,6 +114,24 @@ pub struct ArchiveMetadataInfo {
     pub encrypted: bool,
     /// Whether opening this archive will migrate it to [`CURRENT_FORMAT_VERSION`].
     pub needs_migration: bool,
+}
+
+/// Complete output metadata returned when saving a `.hashed` archive to disk, including the
+/// effective [`MetaData`] written into `meta.json` (with populated encryption and compression
+/// headers) and the hex SHA-256 digest of the plaintext `tree.json` payload.
+#[derive(Debug, Clone)]
+pub struct SavedSnapshotArchive {
+    pub path: PathBuf,
+    pub meta: MetaData,
+    pub tree_hash: String,
+}
+
+/// Combined single-open inspection report returned by [`FileManager::inspect_archive`].
+#[derive(Debug, Clone)]
+pub struct InspectedArchive {
+    pub version_info: ArchiveVersionInfo,
+    pub compression_stats: ArchiveCompressionStats,
+    pub metadata: Option<ArchiveMetadataInfo>,
 }
 
 /// Builder-style configuration for saving `.hashed` snapshot archives.
@@ -281,8 +307,20 @@ impl FileManager {
         meta: &MetaData,
         options: &SaveOptions,
     ) -> Result<PathBuf, BulkHashError> {
+        Ok(Self::save_snapshot_with_options(folder, json, meta, options)?.path)
+    }
+
+    /// Saves a snapshot into `folder` using [`SaveOptions`] and returns the written path, the
+    /// effective [`MetaData`] persisted in `meta.json`, and the plaintext `tree.json` SHA-256
+    /// digest without re-serializing the tree.
+    pub fn save_snapshot_with_options(
+        folder: impl AsRef<Path>,
+        json: &DirectoryNode,
+        meta: &MetaData,
+        options: &SaveOptions,
+    ) -> Result<SavedSnapshotArchive, BulkHashError> {
         options.validate()?;
-        Self::save_file_internal(
+        Self::save_snapshot_internal(
             folder.as_ref(),
             json,
             meta,
@@ -331,6 +369,18 @@ impl FileManager {
         meta: &MetaData,
         options: &SaveOptions,
     ) -> Result<PathBuf, BulkHashError> {
+        Ok(Self::save_snapshot_to_path_with_options(destination, json, meta, options)?.path)
+    }
+
+    /// Saves a snapshot atomically to `destination` using [`SaveOptions`] and returns the written
+    /// path, effective [`MetaData`] persisted in `meta.json`, and plaintext `tree.json` SHA-256
+    /// digest without re-serializing the tree.
+    pub fn save_snapshot_to_path_with_options(
+        destination: impl AsRef<Path>,
+        json: &DirectoryNode,
+        meta: &MetaData,
+        options: &SaveOptions,
+    ) -> Result<SavedSnapshotArchive, BulkHashError> {
         options.validate()?;
         if meta.get_version() != CURRENT_FORMAT_VERSION {
             return Err(BulkHashError::UnsupportedVersion(meta.get_version()));
@@ -339,7 +389,7 @@ impl FileManager {
         let dest_ref = destination.as_ref();
         let (dest_parent, dest_display) = Self::validate_destination_path(dest_ref)?;
 
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, effective_meta, tree_hash) = Self::write_archive_staged(
             dest_parent,
             json,
             meta,
@@ -351,7 +401,11 @@ impl FileManager {
             return Err(err);
         }
 
-        Ok(dest_ref.to_path_buf())
+        Ok(SavedSnapshotArchive {
+            path: dest_ref.to_path_buf(),
+            meta: effective_meta,
+            tree_hash,
+        })
     }
 
     fn save_file_internal(
@@ -361,6 +415,16 @@ impl FileManager {
         compression: CompressionLevel,
         encryption: Option<&EncryptionOptions>,
     ) -> Result<PathBuf, BulkHashError> {
+        Ok(Self::save_snapshot_internal(folder_path, json, meta, compression, encryption)?.path)
+    }
+
+    fn save_snapshot_internal(
+        folder_path: &Path,
+        json: &DirectoryNode,
+        meta: &MetaData,
+        compression: CompressionLevel,
+        encryption: Option<&EncryptionOptions>,
+    ) -> Result<SavedSnapshotArchive, BulkHashError> {
         let folder_display = folder_path.to_string_lossy().into_owned();
 
         let exists = folder_path
@@ -383,7 +447,7 @@ impl FileManager {
             opts.validate()?;
         }
 
-        let staged_path =
+        let (staged_path, effective_meta, tree_hash) =
             Self::write_archive_staged(folder_path, json, meta, compression, encryption)?;
         let base_stem = format!(
             "{}-{}",
@@ -392,7 +456,11 @@ impl FileManager {
         );
 
         match Self::place_staged_archive_unique(folder_path, &base_stem, &staged_path) {
-            Ok(output_path) => Ok(output_path),
+            Ok(output_path) => Ok(SavedSnapshotArchive {
+                path: output_path,
+                meta: effective_meta,
+                tree_hash,
+            }),
             Err(err) => {
                 let _ = fs::remove_file(&staged_path);
                 Err(err)
@@ -410,7 +478,32 @@ impl FileManager {
     /// parameters in a supported format version.
     pub fn inspect_version(path: impl AsRef<Path>) -> Result<ArchiveVersionInfo, BulkHashError> {
         let probed = Self::open_and_probe_archive(path.as_ref())?;
-        let registry = MigrationRegistry::with_builtin_migrations();
+        Self::build_version_info(&probed, &BUILTIN_MIGRATION_REGISTRY)
+    }
+
+    /// Probes version compatibility, ZIP compression statistics, and (when supported) parsed
+    /// `meta.json` + `hash.sha256` metadata in a **single** archive open pass.
+    pub fn inspect_archive(path: impl AsRef<Path>) -> Result<InspectedArchive, BulkHashError> {
+        let mut probed = Self::open_and_probe_archive(path.as_ref())?;
+        let registry = &*BUILTIN_MIGRATION_REGISTRY;
+        let version_info = Self::build_version_info(&probed, registry)?;
+        let compression_stats = Self::build_compression_stats(&mut probed, registry)?;
+        let metadata = if version_info.is_supported() {
+            Some(Self::build_metadata_info(probed, registry)?)
+        } else {
+            None
+        };
+        Ok(InspectedArchive {
+            version_info,
+            compression_stats,
+            metadata,
+        })
+    }
+
+    fn build_version_info(
+        probed: &ProbedArchive,
+        registry: &MigrationRegistry,
+    ) -> Result<ArchiveVersionInfo, BulkHashError> {
         let compatibility = registry.check_compatibility(probed.version);
 
         let encryption = if probed.encrypted {
@@ -448,7 +541,7 @@ impl FileManager {
             encrypted: probed.encrypted,
             encryption,
             compression,
-            entries: probed.entries,
+            entries: probed.entries.clone(),
         })
     }
 
@@ -466,7 +559,13 @@ impl FileManager {
         path: impl AsRef<Path>,
     ) -> Result<ArchiveCompressionStats, BulkHashError> {
         let mut probed = Self::open_and_probe_archive(path.as_ref())?;
-        let registry = MigrationRegistry::with_builtin_migrations();
+        Self::build_compression_stats(&mut probed, &BUILTIN_MIGRATION_REGISTRY)
+    }
+
+    fn build_compression_stats(
+        probed: &mut ProbedArchive,
+        registry: &MigrationRegistry,
+    ) -> Result<ArchiveCompressionStats, BulkHashError> {
         let compatibility = registry.check_compatibility(probed.version);
         let declared =
             Self::extract_compression_metadata(&probed.meta_value, compatibility.is_supported())?;
@@ -531,9 +630,14 @@ impl FileManager {
     /// supported range, [`BulkHashError::FileIsCorrupted`] if required archive entries are missing
     /// or malformed, or I/O / ZIP / JSON errors.
     pub fn inspect_metadata(path: impl AsRef<Path>) -> Result<ArchiveMetadataInfo, BulkHashError> {
-        let mut probed = Self::open_and_probe_archive(path.as_ref())?;
-        let registry = MigrationRegistry::with_builtin_migrations();
+        let probed = Self::open_and_probe_archive(path.as_ref())?;
+        Self::build_metadata_info(probed, &BUILTIN_MIGRATION_REGISTRY)
+    }
 
+    fn validate_supported_archive_structure(
+        probed: &ProbedArchive,
+        registry: &MigrationRegistry,
+    ) -> Result<(), BulkHashError> {
         if probed.version < registry.min_supported_version()
             || probed.version > registry.target_version()
         {
@@ -563,20 +667,11 @@ impl FileManager {
         }
 
         let _ = Self::extract_compression_metadata(&probed.meta_value, true)?;
-        if probed.encrypted {
-            let enc_val = probed.meta_value.get("encryption").ok_or_else(|| {
-                BulkHashError::InvalidEncryptionParameters(format!(
-                    "{}: encrypted snapshot is missing 'encryption' metadata",
-                    probed.path_display
-                ))
-            })?;
-            let _ = parse_encryption_metadata(enc_val)?;
-        }
+        Ok(())
+    }
 
-        let archive_hash = Self::read_expected_hash(&mut probed.archive, &probed.path_display)?;
-
-        // Normalize minimal legacy v1 metadata where `local_time` may be omitted or null.
-        if let Some(meta_obj) = probed.meta_value.as_object_mut() {
+    fn normalize_missing_local_time(meta_value: &mut Value) {
+        if let Some(meta_obj) = meta_value.as_object_mut() {
             let needs_local_time = meta_obj
                 .get("local_time")
                 .is_none_or(|val| val.is_null() || val.as_str().is_some_and(str::is_empty));
@@ -591,6 +686,26 @@ impl FileManager {
                 meta_obj.insert(String::from("local_time"), Value::String(derived));
             }
         }
+    }
+
+    fn build_metadata_info(
+        mut probed: ProbedArchive,
+        registry: &MigrationRegistry,
+    ) -> Result<ArchiveMetadataInfo, BulkHashError> {
+        Self::validate_supported_archive_structure(&probed, registry)?;
+
+        if probed.encrypted {
+            let enc_val = probed.meta_value.get("encryption").ok_or_else(|| {
+                BulkHashError::InvalidEncryptionParameters(format!(
+                    "{}: encrypted snapshot is missing 'encryption' metadata",
+                    probed.path_display
+                ))
+            })?;
+            let _ = parse_encryption_metadata(enc_val)?;
+        }
+
+        let archive_hash = Self::read_expected_hash(&mut probed.archive, &probed.path_display)?;
+        Self::normalize_missing_local_time(&mut probed.meta_value);
 
         let meta: MetaData = serde_json::from_value(probed.meta_value)?;
         let needs_migration = probed.version < CURRENT_FORMAT_VERSION;
@@ -630,6 +745,9 @@ impl FileManager {
         path: impl AsRef<Path>,
         password: &str,
     ) -> Result<BulkHashFileStruct, BulkHashError> {
+        if password.is_empty() {
+            return Err(BulkHashError::EmptyPassword);
+        }
         Self::open_file_internal(path.as_ref(), Some(password))
     }
 
@@ -663,7 +781,7 @@ impl FileManager {
         let compression =
             Self::resolve_compression_for_encryption(loaded.get_compression_level(), options);
 
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, _, _) = Self::write_archive_staged(
             dest_parent,
             loaded.get_tree(),
             loaded.get_meta(),
@@ -709,7 +827,7 @@ impl FileManager {
             .unwrap_or_else(|| MigrationReport::up_to_date(CURRENT_FORMAT_VERSION));
         let compression = loaded.get_compression_level().unwrap_or_default();
 
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, _, _) = Self::write_archive_staged(
             dest_parent,
             loaded.get_tree(),
             loaded.get_meta(),
@@ -760,7 +878,7 @@ impl FileManager {
         let compression =
             Self::resolve_compression_for_encryption(loaded.get_compression_level(), new_options);
 
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, _, _) = Self::write_archive_staged(
             dest_parent,
             loaded.get_tree(),
             loaded.get_meta(),
@@ -841,7 +959,7 @@ impl FileManager {
             None
         };
 
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, _, _) = Self::write_archive_staged(
             dest_parent,
             loaded.get_tree(),
             loaded.get_meta(),
@@ -903,7 +1021,7 @@ impl FileManager {
 
         let preserved_encryption = Self::preserve_encryption_options(&loaded, password)?;
         let preserved_compression = loaded.get_compression_level().unwrap_or_default();
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, _, _) = Self::write_archive_staged(
             dest_parent,
             loaded.get_tree(),
             loaded.get_meta(),
@@ -958,7 +1076,7 @@ impl FileManager {
         let parent_dir = Self::resolve_parent_dir(path_ref);
         let preserved_encryption = Self::preserve_encryption_options(&loaded, password)?;
         let preserved_compression = loaded.get_compression_level().unwrap_or_default();
-        let staged_path = Self::write_archive_staged(
+        let (staged_path, _, _) = Self::write_archive_staged(
             parent_dir,
             loaded.get_tree(),
             loaded.get_meta(),
@@ -980,6 +1098,9 @@ impl FileManager {
 
         if let Err(err) = Self::replace_file_from_staged(&staged_path, path_ref, &path_display) {
             let _ = fs::remove_file(&staged_path);
+            if let Some(ref backup) = backup_path {
+                let _ = fs::remove_file(backup);
+            }
             return Err(err);
         }
 
@@ -994,39 +1115,9 @@ impl FileManager {
         password: Option<&str>,
     ) -> Result<BulkHashFileStruct, BulkHashError> {
         let mut probed = Self::open_and_probe_archive(path_ref)?;
-        let registry = MigrationRegistry::with_builtin_migrations();
+        let registry = &*BUILTIN_MIGRATION_REGISTRY;
 
-        // Check format version BEFORE checking version-specific entries or latest-schema fields
-        // so future format versions always report `UnsupportedVersion` cleanly.
-        if probed.version < registry.min_supported_version()
-            || probed.version > registry.target_version()
-        {
-            return Err(BulkHashError::UnsupportedVersion(probed.version));
-        }
-
-        let required_entries =
-            required_entries_for_archive(probed.version, probed.encrypted).ok_or_else(|| {
-                    BulkHashError::FileIsCorrupted(format!(
-                        "{}: encryption is not supported in format version {}",
-                        probed.path_display, probed.version
-                    ))
-                })?;
-        Self::validate_required_entries(&probed.entries, required_entries, &probed.path_display)?;
-
-        if probed.encrypted && probed.entries.iter().any(|name| name == "tree.json") {
-            return Err(BulkHashError::FileIsCorrupted(format!(
-                "{}: encrypted archive must not contain plaintext 'tree.json'",
-                probed.path_display
-            )));
-        }
-        if !probed.encrypted && probed.entries.iter().any(|name| name == ENCRYPTED_TREE_ENTRY) {
-            return Err(BulkHashError::FileIsCorrupted(format!(
-                "{}: unencrypted archive must not contain '{ENCRYPTED_TREE_ENTRY}'",
-                probed.path_display
-            )));
-        }
-
-        let _ = Self::extract_compression_metadata(&probed.meta_value, true)?;
+        Self::validate_supported_archive_structure(&probed, registry)?;
 
         if probed.encrypted {
             let enc_val = probed.meta_value.get("encryption").ok_or_else(|| {
@@ -1052,6 +1143,7 @@ impl FileManager {
                 MAX_ENCRYPTED_TREE_BYTES,
                 &probed.path_display,
             )?;
+            drop(probed.archive);
 
             // Verify ciphertext digest BEFORE Argon2id so on-disk corruption fails fast and
             // reports `HashMismatch` rather than misleadingly blaming the password.
@@ -1064,16 +1156,15 @@ impl FileManager {
             }
 
             let aad = build_tree_aad(probed.version, &probed.meta_bytes);
-            let tree_bytes = decrypt_tree_payload(
-                &ciphertext,
+            drop(probed.meta_bytes);
+            let tree_bytes = decrypt_owned_tree_payload(
+                ciphertext,
                 pwd,
                 &enc_meta,
                 &aad,
                 MAX_TREE_BYTES,
                 &probed.path_display,
             )?;
-            // Free ciphertext and AAD buffers before deserializing the full directory tree.
-            drop(ciphertext);
             drop(aad);
             let plaintext_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
 
@@ -1082,7 +1173,7 @@ impl FileManager {
                 probed.meta_value,
                 &tree_bytes,
                 plaintext_hash,
-                &registry,
+                registry,
             )
         } else {
             let expected_hash =
@@ -1093,6 +1184,8 @@ impl FileManager {
                 MAX_TREE_BYTES,
                 &probed.path_display,
             )?;
+            drop(probed.archive);
+            drop(probed.meta_bytes);
 
             let actual_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
             if !expected_hash.eq_ignore_ascii_case(&actual_hash) {
@@ -1107,46 +1200,111 @@ impl FileManager {
                 probed.meta_value,
                 &tree_bytes,
                 actual_hash,
-                &registry,
+                registry,
             )
         }
     }
 
     fn finalize_loaded_snapshot(
         version: usize,
-        meta_value: Value,
+        mut meta_value: Value,
         tree_bytes: &[u8],
         tree_hash: String,
         registry: &MigrationRegistry,
     ) -> Result<BulkHashFileStruct, BulkHashError> {
-        // Fast path: archive is already at the latest format version — avoid parsing `tree.json`
-        // into a generic `serde_json::Value` DOM so large snapshots load with minimal RAM.
+        Self::normalize_missing_local_time(&mut meta_value);
+
+        // Fast path: archive is already at the latest format version — parse `DirectoryNode`
+        // iteratively with zero `serde_json::Value` DOM allocation and no 128-level recursion cap.
         if version == CURRENT_FORMAT_VERSION {
             let meta: MetaData = serde_json::from_value(meta_value)?;
-            let tree: DirectoryNode = serde_json::from_slice(tree_bytes)?;
+            let tree = DirectoryNode::from_json_slice(tree_bytes)?;
             return Ok(BulkHashFileStruct::new(meta, tree, tree_hash));
         }
 
-        // Migration path: parse raw tree JSON and run registered sequential migrations.
-        let tree_value: Value = serde_json::from_slice(tree_bytes)?;
-        let mut payload = SnapshotPayload::new(version, meta_value, tree_value);
-        let report = registry.migrate(&mut payload)?;
-
-        let meta: MetaData = serde_json::from_value(payload.meta)?;
-        let tree: DirectoryNode = serde_json::from_value(payload.tree)?;
-        if meta.get_version() != CURRENT_FORMAT_VERSION {
-            return Err(BulkHashError::MigrationFailed {
-                from_version: version,
-                to_version: CURRENT_FORMAT_VERSION,
-                reason: format!(
-                    "post-migration metadata version is {} instead of {}",
-                    meta.get_version(),
-                    CURRENT_FORMAT_VERSION
-                ),
+        // Fast path for v2 -> v3: `V2ToV3Migration` does not rewrite `tree.json` entries, so we
+        // can parse `DirectoryNode` iteratively and run metadata migration on a lightweight stub
+        // tree object without allocating a multi-GiB `serde_json::Value` DOM!
+        if version == FORMAT_VERSION_V2 {
+            let tree = DirectoryNode::from_json_slice(tree_bytes)?;
+            let stub_tree = serde_json::json!({
+                "name": tree.name.as_str(),
+                "files": {},
+                "sub_directories": {}
             });
+            let mut payload = SnapshotPayload::new(version, meta_value, stub_tree);
+            let report = registry.migrate(&mut payload)?;
+            let meta: MetaData = serde_json::from_value(payload.meta)?;
+            return Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report));
         }
 
-        Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report))
+        // Migration path for v1 (or custom versions): parse `Value` DOM, falling back to iterative
+        // `DirectoryNode::from_json_slice` if a deep v1 tree (>= 64 levels) hits `serde_json`'s
+        // recursion cap.
+        match serde_json::from_slice::<Value>(tree_bytes) {
+            Ok(tree_value) => {
+                let mut payload = SnapshotPayload::new(version, meta_value, tree_value);
+                let report = registry.migrate(&mut payload)?;
+                let meta: MetaData = serde_json::from_value(payload.meta)?;
+                let tree: DirectoryNode = serde_json::from_value(payload.tree)?;
+                if meta.get_version() != CURRENT_FORMAT_VERSION {
+                    return Err(BulkHashError::MigrationFailed {
+                        from_version: version,
+                        to_version: CURRENT_FORMAT_VERSION,
+                        reason: format!(
+                            "post-migration metadata version is {} instead of {}",
+                            meta.get_version(),
+                            CURRENT_FORMAT_VERSION
+                        ),
+                    });
+                }
+                Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report))
+            }
+            Err(err) if err.to_string().contains("recursion limit exceeded") => {
+                let tree = DirectoryNode::from_json_slice(tree_bytes).map_err(|parse_err| {
+                    BulkHashError::MigrationFailed {
+                        from_version: version,
+                        to_version: CURRENT_FORMAT_VERSION,
+                        reason: parse_err.to_string(),
+                    }
+                })?;
+                let counts = tree.summary_counts();
+                if counts.hashed_file_count > 0 {
+                    // Check whether every hashed file in the deep tree carries a known size so
+                    // `total_size` backfill matches `V1ToV2Migration` semantics.
+                    let mut all_hashed_have_size = true;
+                    let mut stack = vec![&tree];
+                    while let Some(node) = stack.pop() {
+                        if node
+                            .files
+                            .values()
+                            .any(|entry| entry.is_ok() && entry.size().is_none())
+                        {
+                            all_hashed_have_size = false;
+                            break;
+                        }
+                        stack.extend(node.sub_directories.values());
+                    }
+                    if all_hashed_have_size
+                        && let Some(obj) = meta_value.as_object_mut()
+                        && obj.get("total_size").is_none_or(Value::is_null)
+                    {
+                        obj.insert(String::from("total_size"), Value::from(counts.hashed_size));
+                    }
+                }
+
+                let stub_tree = serde_json::json!({
+                    "name": tree.name.as_str(),
+                    "files": {},
+                    "sub_directories": {}
+                });
+                let mut payload = SnapshotPayload::new(version, meta_value, stub_tree);
+                let report = registry.migrate(&mut payload)?;
+                let meta: MetaData = serde_json::from_value(payload.meta)?;
+                Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report))
+            }
+            Err(err) => Err(BulkHashError::JsonError(err)),
+        }
     }
 
     fn read_expected_hash(
@@ -1272,10 +1430,24 @@ impl FileManager {
         let reader = BufReader::new(file);
 
         let mut archive = ZipArchive::new(reader)?;
-        let entries: Vec<String> = archive
-            .file_names()
-            .map(|res| res.map(std::borrow::Cow::into_owned))
-            .collect::<Result<Vec<_>, _>>()?;
+        if archive.len() > MAX_ARCHIVE_ENTRIES {
+            return Err(BulkHashError::FileIsCorrupted(format!(
+                "{path_display}: archive contains too many entries ({}, max {MAX_ARCHIVE_ENTRIES})",
+                archive.len()
+            )));
+        }
+
+        let mut seen_names = HashSet::with_capacity(archive.len());
+        let mut entries = Vec::with_capacity(archive.len());
+        for raw_name in archive.file_names() {
+            let owned_name = raw_name?.into_owned();
+            if !seen_names.insert(owned_name.clone()) {
+                return Err(BulkHashError::FileIsCorrupted(format!(
+                    "{path_display}: archive contains duplicate entry '{owned_name}'"
+                )));
+            }
+            entries.push(owned_name);
+        }
 
         if !entries.iter().any(|name| name == "meta.json") {
             return Err(BulkHashError::FileIsCorrupted(format!(
@@ -1377,17 +1549,28 @@ impl FileManager {
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(_) => {
                     // Fallback for filesystems without hard-link support (e.g. FAT32/exFAT/FUSE):
-                    // verify the target does not exist before renaming into place.
+                    // atomically reserve `candidate` via `create_new(true)` so concurrent saves
+                    // or dangling symlinks can never clobber an existing entry.
                     let candidate_display = candidate.to_string_lossy().into_owned();
-                    let exists = candidate
-                        .try_exists()
-                        .map_err(|err| BulkHashError::from_io(err, candidate_display.clone()))?;
-                    if exists {
+                    if fs::symlink_metadata(&candidate).is_ok() {
                         continue;
                     }
-                    fs::rename(staged_path, &candidate)
-                        .map_err(|err| BulkHashError::from_io(err, candidate_display))?;
-                    return Ok(candidate);
+                    match OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&candidate)
+                    {
+                        Ok(reserved_file) => {
+                            drop(reserved_file);
+                            if let Err(err) = fs::rename(staged_path, &candidate) {
+                                let _ = fs::remove_file(&candidate);
+                                return Err(BulkHashError::from_io(err, candidate_display));
+                            }
+                            return Ok(candidate);
+                        }
+                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(err) => return Err(BulkHashError::from_io(err, candidate_display)),
+                    }
                 }
             }
         }
@@ -1407,18 +1590,18 @@ impl FileManager {
         meta: &MetaData,
         compression: CompressionLevel,
         encryption: Option<&EncryptionOptions>,
-    ) -> Result<PathBuf, BulkHashError> {
+    ) -> Result<(PathBuf, MetaData, String), BulkHashError> {
         let (temp_path, file) = Self::create_unique_temp_file(parent_dir)?;
         let temp_display = temp_path.to_string_lossy().into_owned();
 
-        if let Err(err) =
-            Self::write_archive_to_file(file, json, meta, compression, encryption, &temp_display)
+        match Self::write_archive_to_file(file, json, meta, compression, encryption, &temp_display)
         {
-            let _ = fs::remove_file(&temp_path);
-            return Err(err);
+            Ok((effective_meta, tree_hash)) => Ok((temp_path, effective_meta, tree_hash)),
+            Err(err) => {
+                let _ = fs::remove_file(&temp_path);
+                Err(err)
+            }
         }
-
-        Ok(temp_path)
     }
 
     fn write_archive_to_file(
@@ -1428,14 +1611,14 @@ impl FileManager {
         compression: CompressionLevel,
         encryption: Option<&EncryptionOptions>,
         output_display: &str,
-    ) -> Result<(), BulkHashError> {
+    ) -> Result<(MetaData, String), BulkHashError> {
         let writer = BufWriter::new(file);
         let mut zip = ZipWriter::new(writer);
 
         let entry_options = compression.to_zip_file_options();
         let compression_meta = Some(compression.to_metadata());
 
-        if let Some(enc_options) = encryption {
+        let (effective_meta, plaintext_tree_hash) = if let Some(enc_options) = encryption {
             let enc_meta = prepare_encryption_metadata_with_compression(enc_options, compression)?;
             let effective_meta = meta
                 .clone()
@@ -1444,7 +1627,7 @@ impl FileManager {
             let meta_bytes = serde_json::to_vec(&effective_meta)?;
 
             let aad = build_tree_aad(effective_meta.get_version(), &meta_bytes);
-            let ciphertext = encrypt_json_tree_with_compression(
+            let (ciphertext, plaintext_hash) = encrypt_directory_tree_with_compression(
                 json,
                 enc_options,
                 &enc_meta,
@@ -1470,6 +1653,8 @@ impl FileManager {
             zip.start_file("hash.sha256", entry_options)?;
             zip.write_all(ciphertext_hash.as_bytes())
                 .map_err(|err| BulkHashError::from_io(err, output_display))?;
+
+            (effective_meta, plaintext_hash)
         } else {
             let clean_meta = meta
                 .clone()
@@ -1484,23 +1669,32 @@ impl FileManager {
                 }
             })?;
 
-            // Stream `tree.json` straight into the ZIP compressor while computing SHA-256 in a
-            // single pass so large snapshots avoid allocating a full intermediate JSON buffer.
+            // Stream `tree.json` iteratively through a 64 KiB `BufWriter` into the hashing ZIP
+            // compressor so millions of small JSON tokens are coalesced before CRC32/DEFLATE/SHA256.
             zip.start_file("tree.json", entry_options)?;
             let mut hashing_zip = Sha256HashingWriter::new(&mut zip);
-            serde_json::to_writer(&mut hashing_zip, json).map_err(|err| {
-                if err.is_io() {
-                    BulkHashError::from_io(err.into(), output_display)
-                } else {
-                    BulkHashError::JsonError(err)
-                }
-            })?;
+            {
+                let mut buffered_tree =
+                    BufWriter::with_capacity(STREAM_WRITE_BUFFER_BYTES, &mut hashing_zip);
+                json.write_json_to(&mut buffered_tree).map_err(|err| {
+                    if err.is_io() {
+                        BulkHashError::from_io(err.into(), output_display)
+                    } else {
+                        BulkHashError::JsonError(err)
+                    }
+                })?;
+                buffered_tree
+                    .flush()
+                    .map_err(|err| BulkHashError::from_io(err, output_display))?;
+            }
             let hash = hashing_zip.finalize_hex();
 
             zip.start_file("hash.sha256", entry_options)?;
             zip.write_all(hash.as_bytes())
                 .map_err(|err| BulkHashError::from_io(err, output_display))?;
-        }
+
+            (clean_meta, hash)
+        };
 
         let mut writer = zip.finish()?;
         writer
@@ -1512,7 +1706,7 @@ impl FileManager {
         file.sync_all()
             .map_err(|err| BulkHashError::from_io(err, output_display))?;
 
-        Ok(())
+        Ok((effective_meta, plaintext_tree_hash))
     }
 
     fn create_unique_temp_file(parent_dir: &Path) -> Result<(PathBuf, File), BulkHashError> {
@@ -1616,37 +1810,11 @@ impl FileManager {
         destination: &Path,
         destination_display: &str,
     ) -> Result<(), BulkHashError> {
-        #[cfg(unix)]
-        {
-            fs::rename(staged_path, destination)
-                .map_err(|err| BulkHashError::from_io(err, destination_display))?;
-            Ok(())
-        }
-
-        #[cfg(not(unix))]
-        {
-            match fs::rename(staged_path, destination) {
-                Ok(()) => Ok(()),
-                Err(_) if destination.exists() => {
-                    let parent = Self::resolve_parent_dir(destination);
-                    let (rollback_path, rollback_file) = Self::create_unique_temp_file(parent)?;
-                    drop(rollback_file);
-                    let _ = fs::remove_file(&rollback_path);
-
-                    fs::rename(destination, &rollback_path)
-                        .map_err(|err| BulkHashError::from_io(err, destination_display))?;
-
-                    if let Err(err) = fs::rename(staged_path, destination) {
-                        let _ = fs::rename(&rollback_path, destination);
-                        return Err(BulkHashError::from_io(err, destination_display));
-                    }
-
-                    let _ = fs::remove_file(&rollback_path);
-                    Ok(())
-                }
-                Err(err) => Err(BulkHashError::from_io(err, destination_display)),
-            }
-        }
+        // `std::fs::rename` uses atomic `rename(2)` on Unix and `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)`
+        // on Windows, never stranding `destination` at a temporary rollback path if `staged_path` is locked.
+        fs::rename(staged_path, destination)
+            .map_err(|err| BulkHashError::from_io(err, destination_display))?;
+        Ok(())
     }
 
     fn resolve_parent_dir(path: &Path) -> &Path {

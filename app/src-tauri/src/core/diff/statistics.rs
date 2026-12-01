@@ -60,6 +60,10 @@ impl StorageStatistics {
             }
         }
 
+        if let Some(delta) = entry.size_delta() {
+            self.net_delta_bytes = self.net_delta_bytes.saturating_add(delta);
+        }
+
         match entry.status() {
             FileStatus::Added => {
                 if let Some(size) = entry.right().and_then(FileEntry::size) {
@@ -102,7 +106,7 @@ impl StorageStatistics {
             FileStatus::Error => {}
         }
 
-        self.recompute_deltas();
+        self.recompute_modified_delta();
     }
 
     /// Merges another [`StorageStatistics`] accumulator into `self` in $O(1)$ time.
@@ -111,6 +115,7 @@ impl StorageStatistics {
         self.right_total_bytes = self
             .right_total_bytes
             .saturating_add(other.right_total_bytes);
+        self.net_delta_bytes = self.net_delta_bytes.saturating_add(other.net_delta_bytes);
         self.added_bytes = self.added_bytes.saturating_add(other.added_bytes);
         self.removed_bytes = self.removed_bytes.saturating_add(other.removed_bytes);
         self.modified_before_bytes = self
@@ -132,14 +137,12 @@ impl StorageStatistics {
         self.right_unknown_size_files = self
             .right_unknown_size_files
             .saturating_add(other.right_unknown_size_files);
-        self.recompute_deltas();
+        self.recompute_modified_delta();
     }
 
-    const fn recompute_deltas(&mut self) {
-        self.net_delta_bytes =
-            (self.right_total_bytes as i128) - (self.left_total_bytes as i128);
+    const fn recompute_modified_delta(&mut self) {
         self.modified_net_delta_bytes =
-            (self.modified_after_bytes as i128) - (self.modified_before_bytes as i128);
+            (self.modified_growth_bytes as i128) - (self.modified_shrink_bytes as i128);
     }
 
     /// Returns `true` if every file on both sides had known byte-size metadata.
@@ -443,7 +446,7 @@ pub fn compute_folder_storage_stats(root: &DiffDirectoryNode) -> Vec<FolderStora
 /// absolute direct byte delta descending, then by relative path ascending, without allocating
 /// folder name/path strings for unchanged or out-of-range directories.
 #[must_use]
-pub(crate) fn compute_top_folder_storage_changes(
+pub fn compute_top_folder_storage_changes(
     root: &DiffDirectoryNode,
     limit: usize,
 ) -> Vec<FolderStorageStats> {
@@ -464,7 +467,6 @@ pub(crate) fn compute_top_folder_storage_changes(
 
     let mut direct_files_vec: Vec<FileStatusCounts> = Vec::with_capacity(nodes.len());
     let mut direct_storage_vec: Vec<StorageStatistics> = Vec::with_capacity(nodes.len());
-    let mut recursive_storage_vec: Vec<StorageStatistics> = Vec::with_capacity(nodes.len());
 
     for &(dir, _) in &nodes {
         let mut direct_files = FileStatusCounts::default();
@@ -475,26 +477,36 @@ pub(crate) fn compute_top_folder_storage_changes(
         }
         direct_files_vec.push(direct_files);
         direct_storage_vec.push(direct_storage);
-        recursive_storage_vec.push(direct_storage);
     }
 
+    let mut changed_indices: Vec<usize> = (0..nodes.len())
+        .filter(|&idx| direct_storage_vec[idx].net_delta_bytes != 0)
+        .collect();
+    if changed_indices.is_empty() {
+        return Vec::new();
+    }
+
+    let cmp_indices = |&a: &usize, &b: &usize| {
+        direct_storage_vec[b]
+            .abs_net_delta_bytes()
+            .cmp(&direct_storage_vec[a].abs_net_delta_bytes())
+            .then_with(|| nodes[a].0.relative_path().cmp(nodes[b].0.relative_path()))
+    };
+    if changed_indices.len() > limit {
+        let (top, _, _) = changed_indices.select_nth_unstable_by(limit, cmp_indices);
+        top.sort_by(cmp_indices);
+        changed_indices.truncate(limit);
+    } else {
+        changed_indices.sort_by(cmp_indices);
+    }
+
+    let mut recursive_storage_vec = direct_storage_vec.clone();
     for idx in (0..nodes.len()).rev() {
         if let Some(parent_idx) = nodes[idx].1 {
             let child_storage = recursive_storage_vec[idx];
             recursive_storage_vec[parent_idx].merge(&child_storage);
         }
     }
-
-    let mut changed_indices: Vec<usize> = (0..nodes.len())
-        .filter(|&idx| direct_storage_vec[idx].net_delta_bytes != 0)
-        .collect();
-    changed_indices.sort_by(|&a, &b| {
-        direct_storage_vec[b]
-            .abs_net_delta_bytes()
-            .cmp(&direct_storage_vec[a].abs_net_delta_bytes())
-            .then_with(|| nodes[a].0.relative_path().cmp(nodes[b].0.relative_path()))
-    });
-    changed_indices.truncate(limit);
 
     changed_indices
         .into_iter()
@@ -543,6 +555,10 @@ fn format_bytes_u128(bytes: u128) -> String {
     let mut value = bytes as f64;
     let mut unit_idx = 0usize;
     while value >= 1024.0 && unit_idx + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit_idx += 1;
+    }
+    if (value * 100.0).round() >= 102_400.0 && unit_idx + 1 < UNITS.len() {
         value /= 1024.0;
         unit_idx += 1;
     }

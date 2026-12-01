@@ -9,11 +9,15 @@ pub use app::{
 
 /// Desktop and mobile Tauri application entry point.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run() -> std::process::ExitCode {
     prepare_runtime_environment();
 
     if let Err(err) = run_app() {
         eprintln!("BulkHash failed to start: {err}");
-        std::process::exit(1);
+        let log_path = std::env::temp_dir().join("bulkhash-startup-error.log");
+        let _ = std::fs::write(&log_path, format!("BulkHash failed to start: {err}\n"));
+        return std::process::ExitCode::FAILURE;
     }
+
+    std::process::ExitCode::SUCCESS
 }

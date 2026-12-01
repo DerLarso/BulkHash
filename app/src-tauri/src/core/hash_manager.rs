@@ -59,6 +59,19 @@ impl ExecutionControl<'_> {
             Self::Full(control) => control.checkpoint(),
         }
     }
+    #[inline]
+    fn record_bytes(self, bytes: u64) {
+        if let Self::Full(control) = self {
+            control.add_bytes_hashed(bytes);
+        }
+    }
+
+    #[inline]
+    fn record_file_completed(self) {
+        if let Self::Full(control) = self {
+            control.inc_files_completed();
+        }
+    }
 }
 
 pub struct HashManager {
@@ -66,6 +79,7 @@ pub struct HashManager {
     bytes_hashed: u64,
     algorithm: HashAlgorithm,
     buffer: Vec<u8>,
+    thread_pool: Option<(usize, rayon::ThreadPool)>,
 }
 
 #[derive(
@@ -89,7 +103,33 @@ impl HashManager {
             bytes_hashed: 0,
             algorithm,
             buffer: vec![0u8; HASH_BUFFER_SIZE],
+            thread_pool: None,
         }
+    }
+
+    fn ensure_thread_pool(
+        &mut self,
+        requested_threads: Option<usize>,
+    ) -> Result<&rayon::ThreadPool, BulkHashError> {
+        let desired = requested_threads
+            .filter(|&count| count > 0)
+            .unwrap_or_else(|| rayon::current_num_threads().max(1));
+
+        let needs_rebuild = self
+            .thread_pool
+            .as_ref()
+            .is_none_or(|(cached_threads, _)| *cached_threads != desired);
+
+        if needs_rebuild {
+            let pool = ThreadPoolBuilder::new().num_threads(desired).build()?;
+            self.thread_pool = Some((desired, pool));
+        }
+
+        Ok(&self
+            .thread_pool
+            .as_ref()
+            .expect("thread pool initialized above")
+            .1)
     }
 
     pub fn get_hash_code(&mut self, path: impl AsRef<Path>) -> Result<String, BulkHashError> {
@@ -166,11 +206,20 @@ impl HashManager {
         Ok(hash)
     }
 
+    pub(crate) fn hash_single_file_controlled_with_pause(
+        &mut self,
+        path: &Path,
+        control: &ScanControl,
+    ) -> Result<(SingleFileHash, std::time::Duration), BulkHashError> {
+        self.hash_single_file_internal(path, ExecutionControl::Full(control))
+    }
+
     pub fn hash_single_file(
         &mut self,
         path: impl AsRef<Path>,
     ) -> Result<SingleFileHash, BulkHashError> {
         self.hash_single_file_internal(path.as_ref(), ExecutionControl::None)
+            .map(|(res, _)| res)
     }
 
     pub fn hash_single_file_cancellable(
@@ -179,6 +228,7 @@ impl HashManager {
         cancel_flag: &AtomicBool,
     ) -> Result<SingleFileHash, BulkHashError> {
         self.hash_single_file_internal(path.as_ref(), ExecutionControl::CancelOnly(cancel_flag))
+            .map(|(res, _)| res)
     }
 
     pub fn hash_single_file_controlled(
@@ -187,51 +237,46 @@ impl HashManager {
         control: &ScanControl,
     ) -> Result<SingleFileHash, BulkHashError> {
         self.hash_single_file_internal(path.as_ref(), ExecutionControl::Full(control))
+            .map(|(res, _)| res)
     }
 
     fn hash_single_file_internal(
         &mut self,
         path_ref: &Path,
         control: ExecutionControl<'_>,
-    ) -> Result<SingleFileHash, BulkHashError> {
+    ) -> Result<(SingleFileHash, std::time::Duration), BulkHashError> {
         let timer = match control {
-            ExecutionControl::Full(ctrl) => Some(ctrl.start_timer()),
+            ExecutionControl::Full(ctrl) => {
+                ctrl.set_files_discovered(1);
+                Some(ctrl.start_timer())
+            }
             ExecutionControl::None | ExecutionControl::CancelOnly(_) => None,
         };
         let start_time = Instant::now();
         control.checkpoint()?;
 
         let path_display = path_ref.to_string_lossy().into_owned();
-        let metadata = fs::metadata(path_ref)
-            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
-
-        if !metadata.is_file() {
-            return Err(BulkHashError::NotAFile(path_display));
-        }
-
-        let (hash, file_meta) = hash_regular_file_with_buffer(
+        let (hash, file_meta) = hash_file_with_buffer(
             self.algorithm,
             &mut self.buffer,
             path_ref,
             &path_display,
-            &metadata,
             control,
         )?;
         if control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
         }
-        let file_size = file_meta.size().unwrap_or(metadata.len());
+        let file_size = file_meta.size().unwrap_or(0);
         self.files_counted = self.files_counted.saturating_add(1);
         self.bytes_hashed = self.bytes_hashed.saturating_add(file_size);
-        let hash_time = match (control, timer) {
-            (ExecutionControl::Full(ctrl), Some(t)) => t.finish(ctrl).0,
-            _ => start_time.elapsed(),
+        let (hash_time, paused_time) = match (control, timer) {
+            (ExecutionControl::Full(ctrl), Some(t)) => t.finish(ctrl),
+            _ => (start_time.elapsed(), std::time::Duration::ZERO),
         };
 
         let file_name = path_ref
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path_display.clone());
+            .map_or_else(|| path_display.clone(), |name| name.to_string_lossy().into_owned());
 
         let mut single = SingleFileHash::new(
             path_display,
@@ -245,7 +290,7 @@ impl HashManager {
             single = single.with_modified_utc(modified_utc);
         }
 
-        Ok(single)
+        Ok((single, paused_time))
     }
 
     pub fn hash_files<P>(&mut self, paths: &[P]) -> Vec<FileInfo>
@@ -262,7 +307,11 @@ impl HashManager {
                 .unwrap_or_default();
         }
 
-        let results = hash_paths_parallel(self.algorithm, paths);
+        let algorithm = self.algorithm;
+        let results = match self.ensure_thread_pool(None) {
+            Ok(pool) => pool.install(|| hash_paths_parallel(algorithm, paths)),
+            Err(_) => hash_paths_parallel(algorithm, paths),
+        };
         self.record_hashed_results(&results);
         results
     }
@@ -351,16 +400,9 @@ impl HashManager {
         }
 
         let algorithm = self.algorithm;
-        let run_parallel = || hash_discovered_parallel_controlled(algorithm, files, exec_control);
-
-        let results = match normalized_threads {
-            Some(num_threads) => {
-                let pool_threads = num_threads.min(files.len());
-                let pool = ThreadPoolBuilder::new().num_threads(pool_threads).build()?;
-                pool.install(run_parallel)?
-            }
-            None => run_parallel()?,
-        };
+        let pool = self.ensure_thread_pool(normalized_threads)?;
+        let results =
+            pool.install(|| hash_discovered_parallel_controlled(algorithm, files, exec_control))?;
 
         if exec_control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -413,21 +455,13 @@ impl HashManager {
         }
 
         let algorithm = self.algorithm;
-        let run_parallel = || match control {
+        let pool = self.ensure_thread_pool(normalized_threads)?;
+        let results = pool.install(|| match control {
             ExecutionControl::None => Ok(hash_paths_parallel(algorithm, paths)),
             ExecutionControl::CancelOnly(_) | ExecutionControl::Full(_) => {
                 hash_paths_parallel_controlled(algorithm, paths, control)
             }
-        };
-
-        let results = match normalized_threads {
-            Some(num_threads) => {
-                let pool_threads = num_threads.min(paths.len());
-                let pool = ThreadPoolBuilder::new().num_threads(pool_threads).build()?;
-                pool.install(run_parallel)?
-            }
-            None => run_parallel()?,
-        };
+        })?;
 
         if control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -525,6 +559,7 @@ where
     }
 
     let worker_count = rayon::current_num_threads().min(len).max(1);
+    let per_worker_cap = len.div_ceil(worker_count);
     let next_idx = AtomicUsize::new(0);
 
     // Spawn one stealable worker task per pool thread; each worker lazily allocates a single
@@ -535,7 +570,7 @@ where
         .with_max_len(1)
         .map(|_| {
             let mut buffer: Option<Vec<u8>> = None;
-            let mut local = Vec::new();
+            let mut local = Vec::with_capacity(per_worker_cap);
             loop {
                 control.checkpoint()?;
                 let idx = next_idx.fetch_add(1, Ordering::Relaxed);
@@ -560,7 +595,11 @@ where
         }
     }
 
-    Ok(ordered.into_iter().flatten().collect())
+    let mut results = Vec::with_capacity(len);
+    for item in ordered.into_iter().flatten() {
+        results.push(item);
+    }
+    Ok(results)
 }
 
 fn hash_paths_parallel<P>(algorithm: HashAlgorithm, paths: &[P]) -> Vec<FileInfo>
@@ -570,14 +609,13 @@ where
     run_dynamic_work_queue(paths, ExecutionControl::None, |buffer, path| {
         let path_ref = path.as_ref();
         let path_display = path_ref.to_string_lossy().into_owned();
-        Ok(hash_file_info_with_buffer(
+        hash_file_info_with_buffer(
             algorithm,
             buffer,
             path_ref,
-            path_display.clone(),
+            path_display,
             ExecutionControl::None,
         )
-        .unwrap_or_else(|err| FileInfo::new(path_display, Err(err))))
     })
     .unwrap_or_default()
 }
@@ -607,6 +645,84 @@ fn hash_discovered_parallel_controlled(
     })
 }
 
+pub(crate) fn open_regular_file(
+    path_ref: &Path,
+    path_display: &str,
+    follow_symlinks: bool,
+) -> Result<(File, fs::Metadata), BulkHashError> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mut flags = libc::O_NONBLOCK;
+        if !follow_symlinks {
+            flags |= libc::O_NOFOLLOW;
+        }
+
+        let file = match fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(path_ref)
+        {
+            Ok(file) => file,
+            Err(err) => {
+                if !follow_symlinks && err.raw_os_error() == Some(libc::ELOOP) {
+                    return Err(BulkHashError::NotAFile(path_display.to_owned()));
+                }
+                if (err.kind() == io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(libc::EISDIR))
+                    && fs::metadata(path_ref).is_ok_and(|meta| !meta.file_type().is_file())
+                {
+                    return Err(BulkHashError::NotAFile(path_display.to_owned()));
+                }
+                return Err(BulkHashError::from_io(err, path_display));
+            }
+        };
+
+        let open_meta = file
+            .metadata()
+            .map_err(|err| BulkHashError::from_io(err, path_display))?;
+        if !open_meta.file_type().is_file() {
+            return Err(BulkHashError::NotAFile(path_display.to_owned()));
+        }
+
+        let fd = file.as_raw_fd();
+        // SAFETY: `fd` is a valid, open file descriptor owned by `file`.
+        unsafe {
+            let current_flags = libc::fcntl(fd, libc::F_GETFL);
+            if current_flags >= 0 && (current_flags & libc::O_NONBLOCK) != 0 {
+                let _ = libc::fcntl(fd, libc::F_SETFL, current_flags & !libc::O_NONBLOCK);
+            }
+        }
+
+        Ok((file, open_meta))
+    }
+
+    #[cfg(not(unix))]
+    {
+        let meta = if follow_symlinks {
+            fs::metadata(path_ref)
+        } else {
+            fs::symlink_metadata(path_ref)
+        }
+        .map_err(|err| BulkHashError::from_io(err, path_display))?;
+
+        if meta.is_symlink() || !meta.file_type().is_file() {
+            return Err(BulkHashError::NotAFile(path_display.to_owned()));
+        }
+
+        let file = File::open(path_ref).map_err(|err| BulkHashError::from_io(err, path_display))?;
+        let open_meta = file
+            .metadata()
+            .map_err(|err| BulkHashError::from_io(err, path_display))?;
+        if !open_meta.file_type().is_file() {
+            return Err(BulkHashError::NotAFile(path_display.to_owned()));
+        }
+        Ok((file, open_meta))
+    }
+}
+
 fn hash_discovered_file_with_buffer(
     algorithm: HashAlgorithm,
     buffer: &mut [u8],
@@ -618,53 +734,36 @@ fn hash_discovered_file_with_buffer(
     let path_ref = discovered.path.as_path();
     let path_display = path_ref.to_string_lossy().into_owned();
 
-    let mut file = match File::open(path_ref) {
-        Ok(file) => file,
+    let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, false) {
+        Ok(opened) => opened,
         Err(err) => {
-            if err.kind() == io::ErrorKind::PermissionDenied
-                && fs::metadata(path_ref).is_ok_and(|meta| !meta.is_file())
-            {
-                return Ok(FileInfo::new(
-                    path_display.clone(),
-                    Err(BulkHashError::NotAFile(path_display)),
-                ));
-            }
-            let fallback_meta = if err.kind() == io::ErrorKind::NotFound {
-                FileMetadata::empty()
-            } else {
-                FileMetadata::new(
+            control.record_file_completed();
+            let fallback_meta = match &err {
+                BulkHashError::FileNotFound(_) | BulkHashError::NotAFile(_) => {
+                    FileMetadata::empty()
+                }
+                _ => FileMetadata::new(
                     Some(discovered.size),
                     discovered.modified.and_then(system_time_to_utc),
-                )
+                ),
             };
-            return Ok(FileInfo::with_metadata(
-                path_display.clone(),
-                Err(BulkHashError::from_io(err, path_display)),
-                fallback_meta,
-            ));
+            return Ok(FileInfo::with_metadata(path_display, Err(err), fallback_meta));
         }
     };
 
-    let file_metadata = match file.metadata() {
-        Ok(open_meta) => {
-            if !open_meta.is_file() {
-                return Ok(FileInfo::new(
-                    path_display.clone(),
-                    Err(BulkHashError::NotAFile(path_display)),
-                ));
-            }
-            FileMetadata::from_fs_metadata(&open_meta)
-        }
-        Err(_) => FileMetadata::new(
-            Some(discovered.size),
-            discovered.modified.and_then(system_time_to_utc),
-        ),
-    };
+    let base_metadata = FileMetadata::from_fs_metadata(&open_meta);
 
     match hash_open_file_with_buffer(algorithm, buffer, &mut file, &path_display, control) {
-        Ok(hash) => Ok(FileInfo::with_metadata(path_display, Ok(hash), file_metadata)),
+        Ok((hash, actual_bytes)) => {
+            control.record_file_completed();
+            let final_meta = base_metadata.with_size(actual_bytes);
+            Ok(FileInfo::with_metadata(path_display, Ok(hash), final_meta))
+        }
         Err(BulkHashError::ScanCancelled) => Err(BulkHashError::ScanCancelled),
-        Err(err) => Ok(FileInfo::with_metadata(path_display, Err(err), file_metadata)),
+        Err(err) => {
+            control.record_file_completed();
+            Ok(FileInfo::with_metadata(path_display, Err(err), base_metadata))
+        }
     }
 }
 
@@ -677,38 +776,30 @@ fn hash_file_info_with_buffer(
 ) -> Result<FileInfo, BulkHashError> {
     control.checkpoint()?;
 
-    let initial_metadata = match fs::metadata(path_ref) {
-        Ok(meta) => meta,
+    let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, true) {
+        Ok(opened) => opened,
         Err(err) => {
-            return Ok(FileInfo::new(
-                path_display.clone(),
-                Err(BulkHashError::from_io(err, path_display)),
-            ));
+            control.record_file_completed();
+            return Ok(FileInfo::new(path_display, Err(err)));
         }
     };
 
-    if !initial_metadata.is_file() {
-        return Ok(FileInfo::new(
-            path_display.clone(),
-            Err(BulkHashError::NotAFile(path_display)),
-        ));
-    }
+    let base_metadata = FileMetadata::from_fs_metadata(&open_meta);
 
-    match hash_regular_file_with_buffer(
-        algorithm,
-        buffer,
-        path_ref,
-        &path_display,
-        &initial_metadata,
-        control,
-    ) {
-        Ok((hash, file_meta)) => Ok(FileInfo::with_metadata(path_display, Ok(hash), file_meta)),
+    match hash_open_file_with_buffer(algorithm, buffer, &mut file, &path_display, control) {
+        Ok((hash, actual_bytes)) => {
+            control.record_file_completed();
+            Ok(FileInfo::with_metadata(
+                path_display,
+                Ok(hash),
+                base_metadata.with_size(actual_bytes),
+            ))
+        }
         Err(BulkHashError::ScanCancelled) => Err(BulkHashError::ScanCancelled),
-        Err(err) => Ok(FileInfo::with_metadata(
-            path_display,
-            Err(err),
-            FileMetadata::from_fs_metadata(&initial_metadata),
-        )),
+        Err(err) => {
+            control.record_file_completed();
+            Ok(FileInfo::with_metadata(path_display, Err(err), base_metadata))
+        }
     }
 }
 
@@ -721,37 +812,12 @@ fn hash_file_with_buffer(
 ) -> Result<(String, FileMetadata), BulkHashError> {
     control.checkpoint()?;
 
-    let metadata = fs::metadata(path_ref)
-        .map_err(|err| BulkHashError::from_io(err, path_display.to_owned()))?;
-
-    if !metadata.is_file() {
-        return Err(BulkHashError::NotAFile(path_display.to_owned()));
-    }
-
-    hash_regular_file_with_buffer(algorithm, buffer, path_ref, path_display, &metadata, control)
-}
-
-fn hash_regular_file_with_buffer(
-    algorithm: HashAlgorithm,
-    buffer: &mut [u8],
-    path_ref: &Path,
-    path_display: &str,
-    fallback_metadata: &fs::Metadata,
-    control: ExecutionControl<'_>,
-) -> Result<(String, FileMetadata), BulkHashError> {
-    let mut file = File::open(path_ref).map_err(|err| BulkHashError::from_io(err, path_display))?;
-    let file_metadata = match file.metadata() {
-        Ok(open_meta) => {
-            if !open_meta.is_file() {
-                return Err(BulkHashError::NotAFile(path_display.to_owned()));
-            }
-            FileMetadata::from_fs_metadata(&open_meta)
-        }
-        Err(_) => FileMetadata::from_fs_metadata(fallback_metadata),
-    };
-
-    let hex_string = hash_open_file_with_buffer(algorithm, buffer, &mut file, path_display, control)?;
-    Ok((hex_string, file_metadata))
+    let (mut file, open_meta) = open_regular_file(path_ref, path_display, true)?;
+    let base_metadata = FileMetadata::from_fs_metadata(&open_meta);
+    let (hex_string, actual_bytes) =
+        hash_open_file_with_buffer(algorithm, buffer, &mut file, path_display, control)?;
+    control.record_file_completed();
+    Ok((hex_string, base_metadata.with_size(actual_bytes)))
 }
 
 fn hash_open_file_with_buffer(
@@ -760,60 +826,60 @@ fn hash_open_file_with_buffer(
     file: &mut File,
     path_display: &str,
     control: ExecutionControl<'_>,
-) -> Result<String, BulkHashError> {
-    let hex_string = match algorithm {
+) -> Result<(String, u64), BulkHashError> {
+    let (hex_string, bytes_read) = match algorithm {
         HashAlgorithm::Blake3 => {
             let mut hasher = blake3::Hasher::new();
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.update(chunk);
             })?;
-            hasher.finalize().to_hex().to_string()
+            (hasher.finalize().to_hex().to_string(), bytes)
         }
         HashAlgorithm::Sha256 => {
             let mut hasher = Sha256::new();
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.update(chunk);
             })?;
-            hex::encode(hasher.finalize())
+            (hex::encode(hasher.finalize()), bytes)
         }
         HashAlgorithm::Sha512 => {
             let mut hasher = Sha512::new();
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.update(chunk);
             })?;
-            hex::encode(hasher.finalize())
+            (hex::encode(hasher.finalize()), bytes)
         }
         HashAlgorithm::Md5 => {
             let mut hasher = Md5::new();
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.update(chunk);
             })?;
-            hex::encode(hasher.finalize())
+            (hex::encode(hasher.finalize()), bytes)
         }
         HashAlgorithm::XxHash64 => {
             let mut hasher = Xxh64::new(XXHASH64_SEED);
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.write(chunk);
             })?;
-            format!("{:016x}", hasher.finish())
+            (format!("{:016x}", hasher.finish()), bytes)
         }
         HashAlgorithm::XxHash3 => {
             let mut hasher = Xxh3::new();
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.update(chunk);
             })?;
-            format!("{:016x}", hasher.digest())
+            (format!("{:016x}", hasher.digest()), bytes)
         }
         HashAlgorithm::XxHash128 => {
             let mut hasher = Xxh3::new();
-            stream_file_into(buffer, file, path_display, control, |chunk| {
+            let bytes = stream_file_into(buffer, file, path_display, control, |chunk| {
                 hasher.update(chunk);
             })?;
-            format!("{:032x}", hasher.digest128())
+            (format!("{:032x}", hasher.digest128()), bytes)
         }
     };
 
-    Ok(hex_string)
+    Ok((hex_string, bytes_read))
 }
 
 fn stream_file_into(
@@ -822,15 +888,19 @@ fn stream_file_into(
     path_display: &str,
     control: ExecutionControl<'_>,
     mut update: impl FnMut(&[u8]),
-) -> Result<(), BulkHashError> {
+) -> Result<u64, BulkHashError> {
+    let mut total_bytes = 0u64;
     loop {
         control.checkpoint()?;
 
         match file.read(buffer) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Ok(total_bytes),
             Ok(read_bytes) => {
                 if let Some(chunk) = buffer.get(..read_bytes) {
                     update(chunk);
+                    let chunk_len = chunk.len() as u64;
+                    total_bytes = total_bytes.saturating_add(chunk_len);
+                    control.record_bytes(chunk_len);
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}

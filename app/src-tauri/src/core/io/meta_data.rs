@@ -7,7 +7,7 @@ use crate::core::io::migration::CURRENT_FORMAT_VERSION;
 use chrono::{DateTime, Local, SecondsFormat, Utc};
 use std::time::Duration;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MetaData {
     version: usize,
     files_hashed: usize,

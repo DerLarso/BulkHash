@@ -20,6 +20,7 @@ const KNOWN_SYSTEM_NAMES_ASCII_LOWER: &[&str] = &[
     "pagefile.sys",
     "hiberfil.sys",
     "swapfile.sys",
+    "dumpstack.log.tmp",
     "ntuser.dat",
     // macOS Finder and volume metadata
     ".ds_store",
@@ -265,7 +266,7 @@ impl HiddenFileFilter {
         let full_ref = full_path.as_ref();
 
         let Ok(relative) = full_ref.strip_prefix(root_ref) else {
-            return self.is_hidden_path(full_ref);
+            return self.is_hidden_entry(full_ref);
         };
 
         let needs_meta = self.needs_os_metadata();
@@ -356,6 +357,24 @@ pub fn is_dotfile_name(name: &OsStr) -> bool {
 /// `.Trash-<uid>`).
 #[must_use]
 pub fn is_known_system_name(name: &OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+
+    // macOS AppleDouble resource-fork sidecar files (`._*`) on non-APFS volumes
+    if bytes.starts_with(b"._") && bytes.len() > 2 {
+        return true;
+    }
+
+    // Fast rejection on leading ASCII byte before scanning known names
+    if !matches!(
+        bytes[0].to_ascii_lowercase(),
+        b'.' | b'$' | b'd' | b't' | b'e' | b's' | b'p' | b'h' | b'n' | b'l'
+    ) {
+        return false;
+    }
+
     let Some(name_str) = name.to_str() else {
         return false;
     };

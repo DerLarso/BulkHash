@@ -85,11 +85,19 @@ impl SingleFileHash {
 
     pub fn verify_hash(&self, expected_hash: &str) -> Result<(), BulkHashError> {
         let trimmed = expected_hash.trim();
-        if self.hash.eq_ignore_ascii_case(trimmed) {
+        let expected_digest = trimmed
+            .split_once(|c: char| c.is_ascii_whitespace() || c == '*')
+            .filter(|(first, _)| {
+                first.len() == self.algorithm.hex_len()
+                    && first.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .map_or(trimmed, |(first, _)| first);
+
+        if self.hash.eq_ignore_ascii_case(expected_digest) {
             Ok(())
         } else {
             Err(BulkHashError::HashMismatch {
-                expected: trimmed.to_string(),
+                expected: expected_digest.to_string(),
                 actual: self.hash.clone(),
             })
         }

@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -236,6 +236,7 @@ impl ScanManager {
 
     pub fn start_hash(&mut self, path: String) -> Result<(), BulkHashError> {
         self.reset_state(&path);
+        self.control.reset_progress();
 
         let timer = self.control.start_timer();
         self.control.checkpoint()?;
@@ -281,6 +282,7 @@ impl ScanManager {
                 if file_ignored {
                     self.ignored_count = self.ignored_count.saturating_add(1);
                 } else {
+                    self.control.set_files_discovered(1);
                     let info = self.compute_file_info(root_path)?;
                     self.file_list.push(info);
                 }
@@ -298,6 +300,7 @@ impl ScanManager {
             )?;
 
             self.control.checkpoint()?;
+            self.control.set_files_discovered(discovered.files.len());
 
             // Schedule larger files first (LPT) so worker threads finish closer together.
             discovered
@@ -330,7 +333,12 @@ impl ScanManager {
     where
         P: AsRef<Path> + Sync,
     {
-        self.reset_state("");
+        let common_base = Self::common_ancestor_dir(paths);
+        let start_str = common_base
+            .as_ref()
+            .map_or_else(String::new, |p| p.to_string_lossy().into_owned());
+        self.reset_state(&start_str);
+        self.control.reset_progress();
 
         let timer = self.control.start_timer();
         self.control.checkpoint()?;
@@ -348,12 +356,14 @@ impl ScanManager {
                     .map(AsRef::as_ref)
                     .filter(|path| !Self::is_excluded_system_path(path))
                     .collect();
+                self.control.set_files_discovered(filtered_paths.len());
                 self.file_list = self.hasher.hash_files_with_threads_controlled(
                     &filtered_paths,
                     self.thread_count,
                     &self.control,
                 )?;
             } else {
+                self.control.set_files_discovered(paths.len());
                 self.file_list = self.hasher.hash_files_with_threads_controlled(
                     paths,
                     self.thread_count,
@@ -371,15 +381,25 @@ impl ScanManager {
                 if Self::is_excluded_system_path(path_ref) {
                     continue;
                 }
-                if has_hidden_filter && self.hidden_filter.is_hidden_path(path_ref) {
-                    hidden_skipped_count = hidden_skipped_count.saturating_add(1);
-                    continue;
+                if has_hidden_filter {
+                    let is_hidden = match &common_base {
+                        Some(base) => self.hidden_filter.is_hidden_under(base, path_ref),
+                        None => self.hidden_filter.is_hidden_path(path_ref),
+                    };
+                    if is_hidden {
+                        hidden_skipped_count = hidden_skipped_count.saturating_add(1);
+                        continue;
+                    }
                 }
                 if has_ignore_rules {
                     let is_dir = path_ref
                         .symlink_metadata()
                         .is_ok_and(|meta| meta.is_dir());
-                    if self.ignore_list.is_ignored(path_ref, is_dir) {
+                    let is_ignored = match &common_base {
+                        Some(base) => self.ignore_list.is_ignored_under(base, path_ref, is_dir),
+                        None => self.ignore_list.is_ignored(path_ref, is_dir),
+                    };
+                    if is_ignored {
                         ignored_count = ignored_count.saturating_add(1);
                         continue;
                     }
@@ -387,6 +407,7 @@ impl ScanManager {
                 filtered_paths.push(path_ref);
             }
 
+            self.control.set_files_discovered(filtered_paths.len());
             self.file_list = self.hasher.hash_files_with_threads_controlled(
                 &filtered_paths,
                 self.thread_count,
@@ -410,14 +431,16 @@ impl ScanManager {
         let file_path = path.as_ref();
         let path_display = file_path.to_string_lossy().into_owned();
         self.reset_state(&path_display);
+        self.control.reset_progress();
 
-        let timer = self.control.start_timer();
+        if Self::is_excluded_system_path(file_path) {
+            return Err(BulkHashError::NotAFile(path_display));
+        }
 
-        let result = self
+        let (result, paused_time) = self
             .hasher
-            .hash_single_file_controlled(file_path, &self.control)?;
+            .hash_single_file_controlled_with_pause(file_path, &self.control)?;
 
-        let (_active_time, paused_time) = timer.finish(&self.control);
         self.hash_time = result.get_hash_time();
         self.paused_time = paused_time;
         self.file_list.push(FileInfo::with_metadata(
@@ -453,11 +476,14 @@ impl ScanManager {
             ignored_count: 0,
             hidden_skipped_count: 0,
         };
-        let mut dir_stack: Vec<(PathBuf, Vec<String>)> = Vec::new();
+        // Each stack item stores `(dir_path, parent_depth, segment_name)`, maintaining a single
+        // reusable `rel_stack` buffer instead of cloning ancestor `Vec<String>`s on every folder.
+        let mut dir_stack: Vec<(PathBuf, usize, String)> = Vec::new();
+        let mut rel_stack: Vec<String> = Vec::new();
         Self::process_read_dir(
             initial_entries,
             root_path,
-            &[],
+            &rel_stack,
             &mut dir_stack,
             &mut discovered,
             control,
@@ -465,11 +491,12 @@ impl ScanManager {
             hidden_filter,
         )?;
 
-        while let Some((current_dir, current_rel)) = dir_stack.pop() {
+        while let Some((current_dir, parent_depth, dir_name)) = dir_stack.pop() {
             control.checkpoint()?;
 
-            if Self::is_excluded_system_path(&current_dir) {
-                continue;
+            rel_stack.truncate(parent_depth);
+            if !ignore_list.is_empty() {
+                rel_stack.push(dir_name);
             }
 
             match fs::read_dir(&current_dir) {
@@ -477,7 +504,7 @@ impl ScanManager {
                     Self::process_read_dir(
                         entries,
                         &current_dir,
-                        &current_rel,
+                        &rel_stack,
                         &mut dir_stack,
                         &mut discovered,
                         control,
@@ -503,7 +530,7 @@ impl ScanManager {
         entries: fs::ReadDir,
         parent_dir: &Path,
         parent_rel: &[String],
-        dir_stack: &mut Vec<(PathBuf, Vec<String>)>,
+        dir_stack: &mut Vec<(PathBuf, usize, String)>,
         discovered: &mut DiscoveredEntries,
         control: &ScanControl,
         ignore_list: &IgnoreList,
@@ -511,6 +538,7 @@ impl ScanManager {
     ) -> Result<(), BulkHashError> {
         let has_ignore_rules = !ignore_list.is_empty();
         let has_hidden_filter = hidden_filter.is_active();
+        let parent_depth = parent_rel.len();
 
         for entry_result in entries {
             control.checkpoint()?;
@@ -527,15 +555,10 @@ impl ScanManager {
                 }
             };
 
-            let entry_path = entry.path();
-            if Self::is_excluded_system_path(&entry_path) {
-                continue;
-            }
-
             let file_type = match entry.file_type() {
                 Ok(ft) => ft,
                 Err(err) => {
-                    let entry_str = entry_path.to_string_lossy().into_owned();
+                    let entry_str = entry.path().to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
                         entry_str.clone(),
                         Err(BulkHashError::from_io(err, entry_str)),
@@ -554,15 +577,19 @@ impl ScanManager {
                 continue;
             }
 
-            let os_name = (has_hidden_filter || has_ignore_rules).then(|| entry.file_name());
-            let cached_metadata = if has_hidden_filter {
-                match Self::filter_hidden_dir_entry(
-                    &entry,
-                    &entry_path,
-                    os_name.as_deref(),
-                    hidden_filter,
-                    discovered,
-                ) {
+            // Fast name-based filtering BEFORE allocating `entry.path()` (`PathBuf`) or `stat`ing
+            let os_name = entry.file_name();
+            if Self::is_excluded_entry_under(parent_dir, &os_name) {
+                continue;
+            }
+
+            if has_hidden_filter && hidden_filter.matches_name(&os_name) {
+                discovered.hidden_skipped_count = discovered.hidden_skipped_count.saturating_add(1);
+                continue;
+            }
+
+            let cached_metadata = if has_hidden_filter && hidden_filter.needs_os_metadata() {
+                match Self::filter_hidden_dir_entry_meta(&entry, hidden_filter, discovered) {
                     HiddenCheckOutcome::Keep(meta) => meta,
                     HiddenCheckOutcome::Skip => continue,
                 }
@@ -571,26 +598,22 @@ impl ScanManager {
             };
 
             if has_ignore_rules {
-                let name_cow = os_name
-                    .as_deref()
-                    .map_or(Cow::Borrowed(""), OsStr::to_string_lossy);
+                let name_cow = os_name.to_string_lossy();
                 if ignore_list.matches_child(parent_rel, name_cow.as_ref(), is_dir) {
                     discovered.ignored_count = discovered.ignored_count.saturating_add(1);
                     continue;
                 }
 
                 if is_dir {
-                    let mut child_rel = Vec::with_capacity(parent_rel.len().saturating_add(1));
-                    child_rel.extend(parent_rel.iter().cloned());
-                    child_rel.push(name_cow.into_owned());
-                    dir_stack.push((entry_path, child_rel));
+                    dir_stack.push((entry.path(), parent_depth, name_cow.into_owned()));
                     continue;
                 }
             } else if is_dir {
-                dir_stack.push((entry_path, Vec::new()));
+                dir_stack.push((entry.path(), 0, String::new()));
                 continue;
             }
 
+            let entry_path = entry.path();
             let metadata = if let Some(meta) = cached_metadata {
                 meta
             } else {
@@ -621,28 +644,15 @@ impl ScanManager {
         Ok(())
     }
 
-    fn filter_hidden_dir_entry(
+    fn filter_hidden_dir_entry_meta(
         entry: &fs::DirEntry,
-        entry_path: &Path,
-        os_name: Option<&OsStr>,
         hidden_filter: HiddenFileFilter,
         discovered: &mut DiscoveredEntries,
     ) -> HiddenCheckOutcome {
-        if let Some(name) = os_name
-            && hidden_filter.matches_name(name)
-        {
-            discovered.hidden_skipped_count = discovered.hidden_skipped_count.saturating_add(1);
-            return HiddenCheckOutcome::Skip;
-        }
-
-        if !hidden_filter.needs_os_metadata() {
-            return HiddenCheckOutcome::Keep(None);
-        }
-
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(err) => {
-                let entry_str = entry_path.to_string_lossy().into_owned();
+                let entry_str = entry.path().to_string_lossy().into_owned();
                 discovered.errors.push(FileInfo::new(
                     entry_str.clone(),
                     Err(BulkHashError::from_io(err, entry_str)),
@@ -663,21 +673,104 @@ impl ScanManager {
         HiddenCheckOutcome::Keep(Some(meta))
     }
 
-    fn is_excluded_system_path(path: &Path) -> bool {
-        if cfg!(target_os = "linux")
-            && (path.starts_with("/proc")
-                || path.starts_with("/sys")
-                || path.starts_with("/dev")
-                || path.starts_with("/run"))
+    fn common_ancestor_dir<P: AsRef<Path>>(paths: &[P]) -> Option<PathBuf> {
+        let first = paths.first()?.as_ref();
+        if !first.is_absolute() {
+            return None;
+        }
+        let mut prefix = first.parent()?.to_path_buf();
+        for item in &paths[1..] {
+            let candidate = item.as_ref();
+            if !candidate.is_absolute() {
+                return None;
+            }
+            while !candidate.starts_with(&prefix) {
+                if !prefix.pop() {
+                    return None;
+                }
+            }
+        }
+        (!prefix.as_os_str().is_empty()).then_some(prefix)
+    }
+
+    fn normalize_lexical(path: &Path) -> PathBuf {
+        let mut normalized = PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !matches!(
+                        normalized.components().next_back(),
+                        Some(Component::RootDir | Component::Prefix(_)) | None
+                    ) {
+                        normalized.pop();
+                    }
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        normalized
+    }
+
+    fn is_excluded_entry_under(parent_dir: &Path, child_name: &OsStr) -> bool {
+        if cfg!(target_os = "linux") {
+            if parent_dir == Path::new("/") {
+                let bytes = child_name.as_encoded_bytes();
+                return matches!(bytes, b"proc" | b"sys" | b"dev");
+            }
+            if parent_dir == Path::new("/run") {
+                let bytes = child_name.as_encoded_bytes();
+                // Allow removable media (`/run/media`), `/run/mnt`, and XDG portals/GVFS (`/run/user`)
+                return !matches!(bytes, b"media" | b"mnt" | b"user");
+            }
+        }
+
+        if cfg!(target_os = "windows")
+            && let Some(name) = child_name.to_str()
+            && (name.eq_ignore_ascii_case("pagefile.sys")
+                || name.eq_ignore_ascii_case("hiberfil.sys")
+                || name.eq_ignore_ascii_case("swapfile.sys")
+                || name.eq_ignore_ascii_case("dumpstack.log.tmp"))
         {
             return true;
         }
 
+        false
+    }
+
+    fn is_excluded_system_path(path: &Path) -> bool {
+        let normalized = if path
+            .components()
+            .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+        {
+            Cow::Owned(Self::normalize_lexical(path))
+        } else {
+            Cow::Borrowed(path)
+        };
+        let check_path = normalized.as_ref();
+
+        if cfg!(target_os = "linux") {
+            if check_path.starts_with("/proc")
+                || check_path.starts_with("/sys")
+                || check_path.starts_with("/dev")
+            {
+                return true;
+            }
+            if check_path.starts_with("/run")
+                && !check_path.starts_with("/run/media")
+                && !check_path.starts_with("/run/mnt")
+                && !check_path.starts_with("/run/user")
+            {
+                return true;
+            }
+        }
+
         if cfg!(target_os = "windows")
-            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && let Some(name) = check_path.file_name().and_then(|n| n.to_str())
             && (name.eq_ignore_ascii_case("pagefile.sys")
                 || name.eq_ignore_ascii_case("hiberfil.sys")
-                || name.eq_ignore_ascii_case("swapfile.sys"))
+                || name.eq_ignore_ascii_case("swapfile.sys")
+                || name.eq_ignore_ascii_case("dumpstack.log.tmp"))
         {
             return true;
         }

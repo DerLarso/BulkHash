@@ -1,7 +1,7 @@
 {
   "name": "bulkhash",
   "version": "0.1.0",
-  "description": "",
+  "description": "High-performance directory snapshot hashing, integrity verification, and visual diff desktop app",
   "type": "module",
   "scripts": {
     "dev": "vite dev",

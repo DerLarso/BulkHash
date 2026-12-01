@@ -49,6 +49,7 @@ impl FileInfo {
         &self.path
     }
 
+    #[must_use]
     pub const fn get_result(&self) -> &Result<String, BulkHashError> {
         &self.result
     }

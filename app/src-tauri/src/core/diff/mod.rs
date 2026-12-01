@@ -39,7 +39,7 @@ pub use live_compare::{
 pub use statistics::{
     DiffStatistics, FolderStorageStats, StorageStatistics, compute_diff_statistics,
     compute_folder_storage_stats, compute_storage_statistics, compute_subtree_statistics,
-    format_bytes, format_signed_bytes,
+    compute_top_folder_storage_changes, format_bytes, format_signed_bytes,
 };
 pub use tree_diff::{
     ComparisonOptions, DiffDirIter, DiffDirectoryNode, DiffFileEntry, DiffFileIter, EntryPresence,

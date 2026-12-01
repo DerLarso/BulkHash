@@ -1,6 +1,6 @@
 use crate::core::io::bulk_hash_error::BulkHashError;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -58,15 +58,21 @@ pub(crate) struct PauseInner {
     condvar: Condvar,
     waiters_changed: Condvar,
     paused: AtomicBool,
+    files_discovered: AtomicUsize,
+    files_completed: AtomicUsize,
+    bytes_hashed: AtomicU64,
 }
 
 impl PauseInner {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
             state: Mutex::new(PauseState::new()),
             condvar: Condvar::new(),
             waiters_changed: Condvar::new(),
             paused: AtomicBool::new(false),
+            files_discovered: AtomicUsize::new(0),
+            files_completed: AtomicUsize::new(0),
+            bytes_hashed: AtomicU64::new(0),
         }
     }
 
@@ -98,6 +104,24 @@ impl PauseInner {
             self.condvar.notify_all();
             self.waiters_changed.notify_all();
         }
+    }
+
+    fn reset_all(&self) {
+        let mut guard = self.lock_state();
+        guard.paused = false;
+        guard.paused_since = None;
+        guard.accumulated_pause = Duration::ZERO;
+        self.paused.store(false, Ordering::Release);
+        drop(guard);
+        self.reset_progress();
+        self.condvar.notify_all();
+        self.waiters_changed.notify_all();
+    }
+
+    fn reset_progress(&self) {
+        self.files_discovered.store(0, Ordering::Relaxed);
+        self.files_completed.store(0, Ordering::Relaxed);
+        self.bytes_hashed.store(0, Ordering::Relaxed);
     }
 
     fn toggle_pause(&self) -> bool {
@@ -150,6 +174,7 @@ impl PauseInner {
 #[derive(Debug, Clone)]
 pub struct ScanCancelToken {
     cancelled: Arc<AtomicBool>,
+    raw_atomic_exposed: Arc<AtomicBool>,
     pause_waiters: Arc<Mutex<Vec<Weak<PauseInner>>>>,
 }
 
@@ -162,13 +187,18 @@ impl Default for ScanCancelToken {
 impl ScanCancelToken {
     #[must_use]
     pub fn new() -> Self {
-        Self::from_atomic(Arc::new(AtomicBool::new(false)))
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            raw_atomic_exposed: Arc::new(AtomicBool::new(false)),
+            pause_waiters: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     #[must_use]
     pub fn from_atomic(flag: Arc<AtomicBool>) -> Self {
         Self {
             cancelled: flag,
+            raw_atomic_exposed: Arc::new(AtomicBool::new(true)),
             pause_waiters: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -189,12 +219,22 @@ impl ScanCancelToken {
 
     #[must_use]
     pub fn as_atomic(&self) -> &AtomicBool {
+        if !self.raw_atomic_exposed.swap(true, Ordering::Release) {
+            self.notify_pause_waiters();
+        }
         &self.cancelled
     }
 
     #[must_use]
     pub fn clone_atomic(&self) -> Arc<AtomicBool> {
+        if !self.raw_atomic_exposed.swap(true, Ordering::Release) {
+            self.notify_pause_waiters();
+        }
         Arc::clone(&self.cancelled)
+    }
+
+    fn is_raw_atomic_exposed(&self) -> bool {
+        self.raw_atomic_exposed.load(Ordering::Acquire)
     }
 
     pub(crate) fn register_pause_waiter(&self, pause: &Arc<PauseInner>) {
@@ -216,6 +256,15 @@ impl ScanCancelToken {
         if !already_registered {
             waiters.push(candidate);
         }
+    }
+
+    pub(crate) fn unregister_pause_waiter(&self, pause: &Arc<PauseInner>) {
+        let mut waiters = self
+            .pause_waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let target = Arc::downgrade(pause);
+        waiters.retain(|existing| existing.strong_count() > 0 && !Weak::ptr_eq(existing, &target));
     }
 
     fn notify_pause_waiters(&self) {
@@ -284,6 +333,7 @@ impl ScanControl {
     }
 
     pub fn set_cancel_token(&mut self, cancel_token: impl Into<ScanCancelToken>) {
+        self.cancel_token.unregister_pause_waiter(&self.pause);
         let cancel_token = cancel_token.into();
         cancel_token.register_pause_waiter(&self.pause);
         self.cancel_token = cancel_token;
@@ -319,7 +369,38 @@ impl ScanControl {
 
     pub fn reset(&self) {
         self.cancel_token.reset();
-        self.pause.resume();
+        self.pause.reset_all();
+    }
+
+    pub(crate) fn reset_progress(&self) {
+        self.pause.reset_progress();
+    }
+
+    pub(crate) fn set_files_discovered(&self, count: usize) {
+        self.pause.files_discovered.store(count, Ordering::Relaxed);
+    }
+
+    pub(crate) fn inc_files_completed(&self) {
+        self.pause.files_completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn add_bytes_hashed(&self, bytes: u64) {
+        self.pause.bytes_hashed.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn files_discovered(&self) -> usize {
+        self.pause.files_discovered.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn files_completed(&self) -> usize {
+        self.pause.files_completed.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn bytes_hashed(&self) -> u64 {
+        self.pause.bytes_hashed.load(Ordering::Relaxed)
     }
 
     #[must_use]
@@ -360,19 +441,22 @@ impl ScanControl {
 
     #[must_use]
     pub fn wait_for_paused_threads(&self, min_threads: usize, timeout: Duration) -> bool {
-        if min_threads == 0 {
-            return true;
-        }
-
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         let mut guard = self.pause.lock_state();
 
         while guard.paused && !self.is_cancelled() && guard.paused_waiters < min_threads {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining = match deadline {
+                Some(dl) => dl.saturating_duration_since(Instant::now()),
+                None => PAUSE_POLL_FALLBACK,
+            };
             if remaining.is_zero() {
                 break;
             }
-            let wait_slice = remaining.min(PAUSE_POLL_FALLBACK);
+            let wait_slice = if self.cancel_token.is_raw_atomic_exposed() {
+                remaining.min(PAUSE_POLL_FALLBACK)
+            } else {
+                remaining
+            };
             let (next_guard, _) = self
                 .pause
                 .waiters_changed
@@ -413,12 +497,19 @@ impl ScanControl {
                 self.pause.waiters_changed.notify_all();
             }
 
-            let (next_guard, _) = self
-                .pause
-                .condvar
-                .wait_timeout(guard, PAUSE_POLL_FALLBACK)
-                .unwrap_or_else(PoisonError::into_inner);
-            guard = next_guard;
+            guard = if self.cancel_token.is_raw_atomic_exposed() {
+                let (next_guard, _) = self
+                    .pause
+                    .condvar
+                    .wait_timeout(guard, PAUSE_POLL_FALLBACK)
+                    .unwrap_or_else(PoisonError::into_inner);
+                next_guard
+            } else {
+                self.pause
+                    .condvar
+                    .wait(guard)
+                    .unwrap_or_else(PoisonError::into_inner)
+            };
         }
 
         if counted {

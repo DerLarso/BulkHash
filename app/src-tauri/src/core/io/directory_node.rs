@@ -7,10 +7,24 @@ use serde::{
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::{self, Write};
 use std::path::{Component, Path};
 
 use crate::core::structs::file_info::FileInfo;
 pub use crate::core::structs::file_metadata::FileMetadata;
+
+/// Maximum supported directory nesting depth when deserializing `DirectoryNode` JSON payloads.
+pub const MAX_DIRECTORY_TREE_DEPTH: usize = 4_096;
+
+/// Single-pass structural and byte-size summary counts for a [`DirectoryNode`] subtree.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DirectoryTreeCounts {
+    pub file_count: usize,
+    pub hashed_file_count: usize,
+    pub error_count: usize,
+    pub total_size: u64,
+    pub hashed_size: u64,
+}
 
 /// Per-file entry stored inside a [`DirectoryNode`], combining the hash result
 /// (or error message) with extended file metadata such as size and last
@@ -259,11 +273,219 @@ impl<'de> Deserialize<'de> for FileEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Eq)]
 pub struct DirectoryNode {
     pub name: String,
     pub files: BTreeMap<String, FileEntry>,
-    pub sub_directories: BTreeMap<String, DirectoryNode>,
+    pub sub_directories: BTreeMap<String, Self>,
+}
+
+impl Clone for DirectoryNode {
+    fn clone(&self) -> Self {
+        if self.sub_directories.is_empty() {
+            return Self {
+                name: self.name.clone(),
+                files: self.files.clone(),
+                sub_directories: BTreeMap::new(),
+            };
+        }
+
+        struct CloneFrame<'a> {
+            key_in_parent: Option<String>,
+            name: String,
+            files: BTreeMap<String, FileEntry>,
+            built_subdirs: BTreeMap<String, DirectoryNode>,
+            pending: std::collections::btree_map::Iter<'a, String, DirectoryNode>,
+        }
+
+        let mut stack = vec![CloneFrame {
+            key_in_parent: None,
+            name: self.name.clone(),
+            files: self.files.clone(),
+            built_subdirs: BTreeMap::new(),
+            pending: self.sub_directories.iter(),
+        }];
+
+        loop {
+            let next_child = stack
+                .last_mut()
+                .and_then(|top| top.pending.next().map(|(k, v)| (k.clone(), v)));
+
+            if let Some((child_key, child_node)) = next_child {
+                if child_node.sub_directories.is_empty() {
+                    let leaf = Self {
+                        name: child_node.name.clone(),
+                        files: child_node.files.clone(),
+                        sub_directories: BTreeMap::new(),
+                    };
+                    if let Some(parent) = stack.last_mut() {
+                        parent.built_subdirs.insert(child_key, leaf);
+                    }
+                } else {
+                    stack.push(CloneFrame {
+                        key_in_parent: Some(child_key),
+                        name: child_node.name.clone(),
+                        files: child_node.files.clone(),
+                        built_subdirs: BTreeMap::new(),
+                        pending: child_node.sub_directories.iter(),
+                    });
+                }
+                continue;
+            }
+
+            let Some(finished) = stack.pop() else {
+                unreachable!("clone stack always contains at least root frame");
+            };
+            let node = Self {
+                name: finished.name,
+                files: finished.files,
+                sub_directories: finished.built_subdirs,
+            };
+
+            if let Some(parent) = stack.last_mut() {
+                if let Some(key) = finished.key_in_parent {
+                    parent.built_subdirs.insert(key, node);
+                }
+            } else {
+                return node;
+            }
+        }
+    }
+}
+
+impl PartialEq for DirectoryNode {
+    fn eq(&self, other: &Self) -> bool {
+        let mut stack = vec![(self, other)];
+        while let Some((a, b)) = stack.pop() {
+            if a.name != b.name
+                || a.files.len() != b.files.len()
+                || a.sub_directories.len() != b.sub_directories.len()
+                || a.files != b.files
+            {
+                return false;
+            }
+            for ((ka, va), (kb, vb)) in a.sub_directories.iter().zip(b.sub_directories.iter()) {
+                if ka != kb {
+                    return false;
+                }
+                stack.push((va, vb));
+            }
+        }
+        true
+    }
+}
+
+impl Serialize for DirectoryNode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        // Note: For streaming directly to `io::Write` without stack growth on arbitrarily deep
+        // trees, prefer `DirectoryNode::write_json_to`. Standard `Serialize` remains available for
+        // general `serde` consumers (IPC DTOs, `serde_json::to_value`, etc.).
+        let mut state = serializer.serialize_struct("DirectoryNode", 3)?;
+        state.serialize_field("name", &self.name)?;
+        state.serialize_field("files", &self.files)?;
+        state.serialize_field("sub_directories", &self.sub_directories)?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for DirectoryNode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        enum DirField {
+            #[serde(rename = "name")]
+            Name,
+            #[serde(rename = "files")]
+            Files,
+            #[serde(rename = "sub_directories")]
+            SubDirectories,
+            #[serde(other)]
+            Ignore,
+        }
+
+        struct DirNodeVisitor;
+
+        impl<'de> Visitor<'de> for DirNodeVisitor {
+            type Value = DirectoryNode;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a DirectoryNode object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut name: Option<String> = None;
+                let mut files: Option<BTreeMap<String, FileEntry>> = None;
+                let mut sub_directories: Option<BTreeMap<String, DirectoryNode>> = None;
+
+                while let Some(field) = map.next_key::<DirField>()? {
+                    match field {
+                        DirField::Name => {
+                            if name.is_some() {
+                                return Err(de::Error::duplicate_field("name"));
+                            }
+                            name = Some(map.next_value()?);
+                        }
+                        DirField::Files => {
+                            if files.is_some() {
+                                return Err(de::Error::duplicate_field("files"));
+                            }
+                            let parsed: BTreeMap<String, FileEntry> = map.next_value()?;
+                            for key in parsed.keys() {
+                                if !is_valid_entry_key(key) {
+                                    return Err(de::Error::custom(format!(
+                                        "invalid file entry key in DirectoryNode: {key:?}"
+                                    )));
+                                }
+                            }
+                            files = Some(parsed);
+                        }
+                        DirField::SubDirectories => {
+                            if sub_directories.is_some() {
+                                return Err(de::Error::duplicate_field("sub_directories"));
+                            }
+                            let parsed: BTreeMap<String, DirectoryNode> = map.next_value()?;
+                            for key in parsed.keys() {
+                                if !is_valid_entry_key(key) {
+                                    return Err(de::Error::custom(format!(
+                                        "invalid subdirectory key in DirectoryNode: {key:?}"
+                                    )));
+                                }
+                            }
+                            sub_directories = Some(parsed);
+                        }
+                        DirField::Ignore => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                let name = name.ok_or_else(|| de::Error::missing_field("name"))?;
+                let files = files.ok_or_else(|| de::Error::missing_field("files"))?;
+                let sub_directories =
+                    sub_directories.ok_or_else(|| de::Error::missing_field("sub_directories"))?;
+
+                Ok(DirectoryNode {
+                    name,
+                    files,
+                    sub_directories,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(DirNodeVisitor)
+    }
+}
+
+fn is_valid_entry_key(key: &str) -> bool {
+    !key.is_empty() && key != "." && key != ".." && !key.contains('/') && !key.contains('\0')
 }
 
 impl Drop for DirectoryNode {
@@ -311,6 +533,292 @@ impl DirectoryNode {
         self.sub_directories
             .get_mut(folder)
             .expect("subdirectory was just inserted or already existed")
+    }
+
+    /// Streams canonical compact JSON for this `DirectoryNode` to `writer` iteratively using an
+    /// explicit heap stack (zero call-stack recursion, safe for arbitrarily deep directory trees).
+    ///
+    /// Produces byte-for-byte identical JSON to `serde_json::to_writer`.
+    pub fn write_json_to<W: Write>(&self, mut writer: W) -> Result<(), serde_json::Error> {
+        struct WriteFrame<'a> {
+            subdirs: std::collections::btree_map::Iter<'a, String, DirectoryNode>,
+            first_subdir: bool,
+        }
+
+        fn begin_node<W: Write>(
+            writer: &mut W,
+            node: &DirectoryNode,
+        ) -> Result<(), serde_json::Error> {
+            writer
+                .write_all(b"{\"name\":")
+                .map_err(serde_json::Error::io)?;
+            serde_json::to_writer(&mut *writer, &node.name)?;
+            writer
+                .write_all(b",\"files\":")
+                .map_err(serde_json::Error::io)?;
+            serde_json::to_writer(&mut *writer, &node.files)?;
+            writer
+                .write_all(b",\"sub_directories\":{")
+                .map_err(serde_json::Error::io)?;
+            Ok(())
+        }
+
+        begin_node(&mut writer, self)?;
+        let mut stack = vec![WriteFrame {
+            subdirs: self.sub_directories.iter(),
+            first_subdir: true,
+        }];
+
+        while let Some(top) = stack.last_mut() {
+            if let Some((key, child)) = top.subdirs.next() {
+                if !top.first_subdir {
+                    writer.write_all(b",").map_err(serde_json::Error::io)?;
+                }
+                top.first_subdir = false;
+                serde_json::to_writer(&mut writer, key)?;
+                writer.write_all(b":").map_err(serde_json::Error::io)?;
+                begin_node(&mut writer, child)?;
+                stack.push(WriteFrame {
+                    subdirs: child.sub_directories.iter(),
+                    first_subdir: true,
+                });
+            } else {
+                writer.write_all(b"}}").map_err(serde_json::Error::io)?;
+                let _ = stack.pop();
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Parses a `DirectoryNode` from UTF-8 JSON `bytes` iteratively using an explicit heap stack,
+    /// bypassing `serde_json`'s 128-level recursion cap while enforcing [`MAX_DIRECTORY_TREE_DEPTH`]
+    /// and validating entry keys.
+    pub fn from_json_slice(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        enum FramePhase {
+            ObjectFields { first_field: bool },
+            SubdirEntries { first_entry: bool },
+            AfterChildSubdir,
+        }
+
+        struct ParseFrame {
+            key_in_parent: Option<String>,
+            name: Option<String>,
+            files: Option<BTreeMap<String, FileEntry>>,
+            sub_directories: Option<BTreeMap<String, DirectoryNode>>,
+            phase: FramePhase,
+        }
+
+        fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
+            while let Some(&b) = bytes.get(pos) {
+                if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                    pos += 1;
+                } else {
+                    break;
+                }
+            }
+            pos
+        }
+
+        fn parse_at<'de, T: Deserialize<'de>>(
+            bytes: &'de [u8],
+            pos: usize,
+        ) -> Result<(T, usize), serde_json::Error> {
+            let slice = bytes.get(pos..).unwrap_or(&[]);
+            let mut stream = serde_json::Deserializer::from_slice(slice).into_iter::<T>();
+            match stream.next() {
+                Some(Ok(val)) => Ok((val, pos + stream.byte_offset())),
+                Some(Err(err)) => Err(err),
+                None => Err(de::Error::custom("unexpected end of JSON input")),
+            }
+        }
+
+        let mut pos = skip_ws(bytes, 0);
+        if bytes.get(pos) != Some(&b'{') {
+            return serde_json::from_slice(bytes);
+        }
+        pos += 1;
+
+        let mut stack = vec![ParseFrame {
+            key_in_parent: None,
+            name: None,
+            files: None,
+            sub_directories: None,
+            phase: FramePhase::ObjectFields { first_field: true },
+        }];
+
+        loop {
+            let Some(top) = stack.last_mut() else {
+                unreachable!("parse stack cannot empty before root completes");
+            };
+
+            match &mut top.phase {
+                FramePhase::ObjectFields { first_field } => {
+                    pos = skip_ws(bytes, pos);
+                    if bytes.get(pos) == Some(&b'}') {
+                        pos += 1;
+                        let finished = stack.pop().expect("non-empty stack");
+                        let name = finished
+                            .name
+                            .ok_or_else(|| de::Error::missing_field("name"))?;
+                        let files = finished
+                            .files
+                            .ok_or_else(|| de::Error::missing_field("files"))?;
+                        let sub_directories = finished
+                            .sub_directories
+                            .ok_or_else(|| de::Error::missing_field("sub_directories"))?;
+                        let node = Self {
+                            name,
+                            files,
+                            sub_directories,
+                        };
+
+                        if let Some(parent) = stack.last_mut() {
+                            let key = finished
+                                .key_in_parent
+                                .expect("non-root frame must carry parent key");
+                            parent
+                                .sub_directories
+                                .as_mut()
+                                .expect("parent sub_directories map initialized")
+                                .insert(key, node);
+                            parent.phase = FramePhase::AfterChildSubdir;
+                            continue;
+                        }
+
+                        pos = skip_ws(bytes, pos);
+                        if pos != bytes.len() {
+                            return Err(de::Error::custom("trailing characters after JSON root"));
+                        }
+                        return Ok(node);
+                    }
+
+                    if !*first_field {
+                        if bytes.get(pos) != Some(&b',') {
+                            return Err(de::Error::custom("expected ',' or '}' in DirectoryNode"));
+                        }
+                        pos += 1;
+                        pos = skip_ws(bytes, pos);
+                    }
+                    *first_field = false;
+
+                    let (field_name, next_pos) = parse_at::<String>(bytes, pos)?;
+                    pos = skip_ws(bytes, next_pos);
+                    if bytes.get(pos) != Some(&b':') {
+                        return Err(de::Error::custom("expected ':' after field name"));
+                    }
+                    pos = skip_ws(bytes, pos + 1);
+
+                    match field_name.as_str() {
+                        "name" => {
+                            if top.name.is_some() {
+                                return Err(de::Error::duplicate_field("name"));
+                            }
+                            let (parsed_name, after) = parse_at::<String>(bytes, pos)?;
+                            top.name = Some(parsed_name);
+                            pos = after;
+                        }
+                        "files" => {
+                            if top.files.is_some() {
+                                return Err(de::Error::duplicate_field("files"));
+                            }
+                            let (parsed_files, after) =
+                                parse_at::<BTreeMap<String, FileEntry>>(bytes, pos)?;
+                            for key in parsed_files.keys() {
+                                if !is_valid_entry_key(key) {
+                                    return Err(de::Error::custom(format!(
+                                        "invalid file entry key in DirectoryNode: {key:?}"
+                                    )));
+                                }
+                            }
+                            top.files = Some(parsed_files);
+                            pos = after;
+                        }
+                        "sub_directories" => {
+                            if top.sub_directories.is_some() {
+                                return Err(de::Error::duplicate_field("sub_directories"));
+                            }
+                            if bytes.get(pos) != Some(&b'{') {
+                                return Err(de::Error::custom(
+                                    "expected '{' for 'sub_directories' map",
+                                ));
+                            }
+                            pos += 1;
+                            top.sub_directories = Some(BTreeMap::new());
+                            top.phase = FramePhase::SubdirEntries { first_entry: true };
+                        }
+                        _ => {
+                            let (_, after) = parse_at::<de::IgnoredAny>(bytes, pos)?;
+                            pos = after;
+                        }
+                    }
+                }
+                FramePhase::SubdirEntries { first_entry } => {
+                    pos = skip_ws(bytes, pos);
+                    if bytes.get(pos) == Some(&b'}') {
+                        pos += 1;
+                        top.phase = FramePhase::ObjectFields { first_field: false };
+                        continue;
+                    }
+
+                    if !*first_entry {
+                        if bytes.get(pos) != Some(&b',') {
+                            return Err(de::Error::custom(
+                                "expected ',' or '}' in 'sub_directories' map",
+                            ));
+                        }
+                        pos += 1;
+                        pos = skip_ws(bytes, pos);
+                    }
+                    *first_entry = false;
+
+                    let (child_key, after_key) = parse_at::<String>(bytes, pos)?;
+                    if !is_valid_entry_key(&child_key) {
+                        return Err(de::Error::custom(format!(
+                            "invalid subdirectory key in DirectoryNode: {child_key:?}"
+                        )));
+                    }
+                    if top
+                        .sub_directories
+                        .as_ref()
+                        .is_some_and(|m| m.contains_key(&child_key))
+                    {
+                        return Err(de::Error::custom(format!(
+                            "duplicate subdirectory key in DirectoryNode: {child_key:?}"
+                        )));
+                    }
+
+                    pos = skip_ws(bytes, after_key);
+                    if bytes.get(pos) != Some(&b':') {
+                        return Err(de::Error::custom("expected ':' after subdirectory key"));
+                    }
+                    pos = skip_ws(bytes, pos + 1);
+                    if bytes.get(pos) != Some(&b'{') {
+                        return Err(de::Error::custom(
+                            "expected '{' for child DirectoryNode object",
+                        ));
+                    }
+                    pos += 1;
+
+                    if stack.len() >= MAX_DIRECTORY_TREE_DEPTH {
+                        return Err(de::Error::custom(format!(
+                            "directory tree exceeds maximum supported depth ({MAX_DIRECTORY_TREE_DEPTH})"
+                        )));
+                    }
+
+                    stack.push(ParseFrame {
+                        key_in_parent: Some(child_key),
+                        name: None,
+                        files: None,
+                        sub_directories: None,
+                        phase: FramePhase::ObjectFields { first_field: true },
+                    });
+                }
+                FramePhase::AfterChildSubdir => {
+                    top.phase = FramePhase::SubdirEntries { first_entry: false };
+                }
+            }
+        }
     }
 
     #[must_use]
@@ -426,17 +934,58 @@ impl DirectoryNode {
         count
     }
 
+    /// Computes all file counts and byte totals across this subtree in a single stack-safe pass.
+    #[must_use]
+    pub fn summary_counts(&self) -> DirectoryTreeCounts {
+        let mut counts = DirectoryTreeCounts::default();
+        let mut stack = vec![self];
+        while let Some(node) = stack.pop() {
+            counts.file_count = counts.file_count.saturating_add(node.files.len());
+            for entry in node.files.values() {
+                if let Some(size) = entry.size {
+                    counts.total_size = counts.total_size.saturating_add(size);
+                    if entry.is_ok() {
+                        counts.hashed_size = counts.hashed_size.saturating_add(size);
+                    }
+                }
+                if entry.is_ok() {
+                    counts.hashed_file_count = counts.hashed_file_count.saturating_add(1);
+                } else {
+                    counts.error_count = counts.error_count.saturating_add(1);
+                }
+            }
+            stack.extend(node.sub_directories.values());
+        }
+        counts
+    }
+
     /// Looks up a file entry by canonical relative path (accepting both `/` and `\` separators).
     #[must_use]
     pub fn find_file(&self, relative_path: &str) -> Option<&FileEntry> {
-        let parts: Vec<&str> = relative_path
-            .split(['/', '\\'])
-            .filter(|segment| !segment.is_empty() && *segment != ".")
-            .collect();
-        let (&file_name, dirs) = parts.split_last()?;
+        // Try exact POSIX `/`-separated lookup first so valid Unix filenames containing `\`
+        // resolve without misinterpreting `\` as a directory separator.
+        if relative_path.contains('\\')
+            && let Some(found) = self.find_file_by_sep(relative_path, &['/'])
+        {
+            return Some(found);
+        }
+        self.find_file_by_sep(relative_path, &['/', '\\'])
+    }
+
+    fn find_file_by_sep(&self, relative_path: &str, seps: &[char]) -> Option<&FileEntry> {
+        let mut iter = relative_path
+            .split(seps)
+            .filter(|segment| !segment.is_empty() && *segment != ".");
+        let file_name = iter.next_back()?;
         let mut current = self;
-        for &dir in dirs {
+        for dir in iter {
+            if dir == ".." {
+                return None;
+            }
             current = current.sub_directories.get(dir)?;
+        }
+        if file_name == ".." {
+            return None;
         }
         current.files.get(file_name)
     }
@@ -445,11 +994,23 @@ impl DirectoryNode {
     /// Returns `Some(self)` for `""`, `"."`, or `"/"`.
     #[must_use]
     pub fn find_directory(&self, relative_path: &str) -> Option<&Self> {
+        if relative_path.contains('\\')
+            && let Some(found) = self.find_directory_by_sep(relative_path, &['/'])
+        {
+            return Some(found);
+        }
+        self.find_directory_by_sep(relative_path, &['/', '\\'])
+    }
+
+    fn find_directory_by_sep(&self, relative_path: &str, seps: &[char]) -> Option<&Self> {
         let mut current = self;
         for dir in relative_path
-            .split(['/', '\\'])
+            .split(seps)
             .filter(|segment| !segment.is_empty() && *segment != ".")
         {
+            if dir == ".." {
+                return None;
+            }
             current = current.sub_directories.get(dir)?;
         }
         Some(current)
