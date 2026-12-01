@@ -14,7 +14,7 @@ use crate::core::io::{
     meta_data::MetaData,
     migration::MigrationReport,
 };
-use crate::core::scan_control::{ScanCancelToken, ScanControl};
+use crate::core::scan_control::{ScanCancelToken, ScanControl, ScanProgressPhase};
 use crate::core::scan_manager::ScanManager;
 use crate::core::structs::bulk_hash_file_struct::BulkHashFileStruct;
 use chrono::Utc;
@@ -494,6 +494,11 @@ pub fn compare_snapshot_with_folder_with_options(
     }
 
     scanner.start_hash(target_display.clone())?;
+
+    if let Some(control) = &options.control {
+        control.checkpoint()?;
+        control.set_phase(ScanProgressPhase::Finalizing);
+    }
 
     let live_tree = DirectoryNode::build_tree(scanner.get_path(), scanner.get_list());
     let mut live_meta = MetaData::new(

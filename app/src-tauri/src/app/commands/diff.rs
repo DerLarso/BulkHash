@@ -15,6 +15,7 @@ use crate::app::{
         file_matches_extension, normalize_extension_filter, normalize_relative_path,
         normalize_search_query, run_blocking, validate_ignore_config, validate_non_empty_path,
     },
+    events::ScanProgressSession,
     state::{AppState, LoadedDiffSummary, ScanJobKind},
 };
 use crate::core::{
@@ -418,7 +419,8 @@ pub async fn precheck_live_compare(
 /// Returns [`BulkHashError`] if validation fails, the app is shutting down, the archive cannot be
 /// opened/decrypted, the target path is inaccessible, or the live scan is cancelled.
 #[tauri::command]
-pub async fn compare_live_folder(
+pub async fn compare_live_folder<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: CompareLiveFolderRequest,
 ) -> Result<CompareLiveFolderResponse, BulkHashError> {
@@ -450,8 +452,17 @@ pub async fn compare_live_folder(
         tracked_algorithm,
     )?;
     let job_id = guard.job_id();
+    let progress = ScanProgressSession::start_tauri(
+        app,
+        job_id,
+        ScanJobKind::LiveCompare,
+        target_path.clone(),
+        tracked_algorithm,
+        guard.control(),
+        state.progress_emit_interval(),
+    );
 
-    let (live_result, inline_root) = run_blocking(move || {
+    let work_result = run_blocking(move || {
         let active_guard = guard;
         let live_options = options.to_live_options(Some(active_guard.control()))?;
         let result = match baseline {
@@ -471,7 +482,15 @@ pub async fn compare_live_folder(
         active_guard.finish();
         Ok((result, inline_root))
     })
-    .await?;
+    .await;
+
+    let (live_result, inline_root) = match work_result {
+        Ok(res) => res,
+        Err(err) => {
+            progress.finish_error(&err);
+            return Err(err);
+        }
+    };
 
     let (live_scan, diff, statistics) = into_live_parts(live_result);
     let comparison = finalize_comparison_response(
@@ -487,6 +506,8 @@ pub async fn compare_live_folder(
             include_tree,
         },
     );
+
+    progress.finish_completed();
 
     Ok(CompareLiveFolderResponse {
         job_id,
@@ -1035,7 +1056,8 @@ pub async fn check_integrity(
 /// Returns [`BulkHashError`] if validation fails, the app is shutting down, the archive cannot be
 /// opened/decrypted, the target path is inaccessible, or the live scan is cancelled.
 #[tauri::command]
-pub async fn check_live_integrity(
+pub async fn check_live_integrity<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: CheckLiveIntegrityRequest,
 ) -> Result<LiveIntegrityReportResponse, BulkHashError> {
@@ -1069,8 +1091,17 @@ pub async fn check_live_integrity(
         tracked_algorithm,
     )?;
     let job_id = guard.job_id();
+    let progress = ScanProgressSession::start_tauri(
+        app,
+        job_id,
+        ScanJobKind::IntegrityCheck,
+        target_path.clone(),
+        tracked_algorithm,
+        guard.control(),
+        state.progress_emit_interval(),
+    );
 
-    let (live_result, inline_root, integrity, folder_summaries) = run_blocking(move || {
+    let work_result = run_blocking(move || {
         let active_guard = guard;
         let built_live_options = live_options.to_live_options(Some(active_guard.control()))?;
         let live_result = match baseline {
@@ -1100,7 +1131,15 @@ pub async fn check_live_integrity(
         active_guard.finish();
         Ok((live_result, inline_root, integrity, folder_summaries))
     })
-    .await?;
+    .await;
+
+    let (live_result, inline_root, integrity, folder_summaries) = match work_result {
+        Ok(res) => res,
+        Err(err) => {
+            progress.finish_error(&err);
+            return Err(err);
+        }
+    };
 
     let (live_scan, diff, statistics) = into_live_parts(live_result);
     let comparison = finalize_comparison_response(
@@ -1116,6 +1155,8 @@ pub async fn check_live_integrity(
             include_tree,
         },
     );
+
+    progress.finish_completed();
 
     Ok(LiveIntegrityReportResponse {
         job_id,

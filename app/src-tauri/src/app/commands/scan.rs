@@ -8,6 +8,7 @@ use crate::app::{
         parse_save_destination, run_blocking, validate_ignore_config, validate_non_empty_path,
         verify_save_destination_fs,
     },
+    events::ScanProgressSession,
     state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex},
 };
 use crate::core::{
@@ -20,7 +21,7 @@ use crate::core::{
         file_manager::{FileManager, SaveOptions},
         meta_data::MetaData,
     },
-    scan_control::ScanControlState,
+    scan_control::{ScanControlState, ScanProgressPhase},
     scan_manager::ScanManager,
     structs::bulk_hash_file_struct::BulkHashFileStruct,
 };
@@ -53,7 +54,8 @@ struct CompletedDirectoryScan {
 /// Returns [`BulkHashError`] if input validation fails, the application is shutting down, the scan
 /// is cancelled, the target path cannot be accessed, or saving the `.hashed` archive fails.
 #[tauri::command]
-pub async fn scan_directory(
+pub async fn scan_directory<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: ScanDirectoryRequest,
 ) -> Result<ScanDirectoryResponse, BulkHashError> {
@@ -112,8 +114,17 @@ pub async fn scan_directory(
 
     let guard = state.register_scan(ScanJobKind::Directory, target_path.clone(), algorithm)?;
     let job_id = guard.job_id();
+    let progress = ScanProgressSession::start_tauri(
+        app,
+        job_id,
+        ScanJobKind::Directory,
+        target_path.clone(),
+        algorithm,
+        guard.control(),
+        state.progress_emit_interval(),
+    );
 
-    let completed = run_blocking(move || {
+    let work_result = run_blocking(move || {
         // Hold `guard` inside the blocking worker so RAII drop unregisters the scan cleanly
         // on completion, cancellation, error, or panic.
         let active_guard = guard;
@@ -140,6 +151,7 @@ pub async fn scan_directory(
 
         scanner.start_hash(target_path)?;
         control.checkpoint()?;
+        control.set_phase(ScanProgressPhase::Finalizing);
 
         let tree = DirectoryNode::build_tree(scanner.get_path(), scanner.get_list());
         let (subtree_index, counts) = if store_in_session {
@@ -204,7 +216,15 @@ pub async fn scan_directory(
             paused_time,
         })
     })
-    .await?;
+    .await;
+
+    let completed = match work_result {
+        Ok(completed) => completed,
+        Err(err) => {
+            progress.finish_error(&err);
+            return Err(err);
+        }
+    };
 
     let saved_path_str = completed
         .saved_path
@@ -234,6 +254,8 @@ pub async fn scan_directory(
         let tree = include_tree.then_some(tree_node);
         (None, None, root_name, meta, tree_hash, tree)
     };
+
+    progress.finish_completed();
 
     Ok(ScanDirectoryResponse {
         job_id,
@@ -265,7 +287,8 @@ pub async fn scan_directory(
 /// Returns [`BulkHashError`] if the path is empty/missing/not a regular file, `expected_hash` is
 /// blank when provided, the application is shutting down, or hashing is cancelled.
 #[tauri::command]
-pub async fn hash_single_file(
+pub async fn hash_single_file<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: HashSingleFileRequest,
 ) -> Result<HashSingleFileResponse, BulkHashError> {
@@ -293,8 +316,17 @@ pub async fn hash_single_file(
 
     let guard = state.register_scan(ScanJobKind::SingleFile, target_path.clone(), algorithm)?;
     let job_id = guard.job_id();
+    let progress = ScanProgressSession::start_tauri(
+        app,
+        job_id,
+        ScanJobKind::SingleFile,
+        target_path.clone(),
+        algorithm,
+        guard.control(),
+        state.progress_emit_interval(),
+    );
 
-    let (file, verified) = run_blocking(move || {
+    let work_result = run_blocking(move || {
         let active_guard = guard;
         let mut scanner = ScanManager::new(algorithm).with_control(active_guard.control());
         let hashed = scanner.hash_single_file(&target_path)?;
@@ -304,7 +336,17 @@ pub async fn hash_single_file(
         active_guard.finish();
         Ok((hashed, verified))
     })
-    .await?;
+    .await;
+
+    let (file, verified) = match work_result {
+        Ok(res) => res,
+        Err(err) => {
+            progress.finish_error(&err);
+            return Err(err);
+        }
+    };
+
+    progress.finish_completed();
 
     Ok(HashSingleFileResponse {
         job_id,

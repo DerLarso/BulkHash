@@ -1,5 +1,6 @@
-use crate::app::info::{
-    AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo,
+use crate::app::{
+    events::{DEFAULT_PROGRESS_EMIT_INTERVAL, clamp_progress_emit_interval},
+    info::{AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo},
 };
 use crate::core::{
     diff::{FileStatusCounts, FolderStatus, FolderStatusCounts, TreeDiff, WarningSeverity},
@@ -10,14 +11,14 @@ use crate::core::{
         directory_node::{DirectoryNode, DirectoryTreeCounts},
         meta_data::MetaData,
     },
-    scan_control::{ScanControl, ScanControlState},
+    scan_control::{ScanControl, ScanControlState, ScanProgressPhase},
     structs::bulk_hash_file_struct::BulkHashFileStruct,
 };
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -60,12 +61,20 @@ pub struct ActiveScanSummary {
     pub kind: ScanJobKind,
     pub target_path: String,
     pub algorithm: HashAlgorithm,
+    #[serde(default)]
+    pub phase: ScanProgressPhase,
     pub state: ScanControlState,
     pub started_at_utc: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_file: Option<String>,
     #[serde(default)]
     pub files_discovered: usize,
     #[serde(default)]
     pub files_completed: usize,
+    #[serde(default)]
+    pub files_failed: usize,
+    #[serde(default)]
+    pub bytes_total: u64,
     #[serde(default)]
     pub bytes_hashed: u64,
 }
@@ -245,16 +254,21 @@ struct ActiveScanRecord {
 
 impl ActiveScanRecord {
     fn summary(&self) -> ActiveScanSummary {
+        let snapshot = self.control.progress_snapshot();
         ActiveScanSummary {
             job_id: self.job_id,
             kind: self.kind,
             target_path: self.target_path.clone(),
-            algorithm: self.algorithm,
-            state: self.control.state(),
+            algorithm: snapshot.effective_algorithm.unwrap_or(self.algorithm),
+            phase: snapshot.phase,
+            state: snapshot.state,
             started_at_utc: self.started_at_utc,
-            files_discovered: self.control.files_discovered(),
-            files_completed: self.control.files_completed(),
-            bytes_hashed: self.control.bytes_hashed(),
+            current_file: snapshot.current_file,
+            files_discovered: snapshot.files_discovered,
+            files_completed: snapshot.files_completed,
+            files_failed: snapshot.files_failed,
+            bytes_total: snapshot.bytes_total,
+            bytes_hashed: snapshot.bytes_hashed,
         }
     }
 }
@@ -467,6 +481,7 @@ impl Drop for ActiveScanGuard {
 pub struct AppState {
     started_at: Instant,
     shutting_down: AtomicBool,
+    progress_emit_interval_ms: AtomicU64,
     metadata: RwLock<AppRuntimeMetadata>,
     scans: Arc<Mutex<ScanRegistry>>,
     snapshots: Mutex<SnapshotStore>,
@@ -484,15 +499,41 @@ impl AppState {
     /// Creates a fresh uninitialized [`AppState`] instance ready to be managed by Tauri.
     #[must_use]
     pub fn new() -> Self {
+        let default_interval_ms =
+            u64::try_from(DEFAULT_PROGRESS_EMIT_INTERVAL.as_millis()).unwrap_or(100);
         Self {
             started_at: Instant::now(),
             shutting_down: AtomicBool::new(false),
+            progress_emit_interval_ms: AtomicU64::new(default_interval_ms),
             metadata: RwLock::new(AppRuntimeMetadata::new()),
             scans: Arc::new(Mutex::new(ScanRegistry::new())),
             snapshots: Mutex::new(SnapshotStore::new()),
             diffs: Mutex::new(DiffStore::new()),
             pending_startup_paths: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Configures the periodic emission interval for live scan progress events (clamped to the
+    /// supported range).
+    #[must_use]
+    pub fn with_progress_emit_interval(self, interval: Duration) -> Self {
+        self.set_progress_emit_interval(interval);
+        self
+    }
+
+    /// Returns the currently configured periodic emission interval for live scan progress events.
+    #[must_use]
+    pub fn progress_emit_interval(&self) -> Duration {
+        Duration::from_millis(self.progress_emit_interval_ms.load(Ordering::Relaxed))
+    }
+
+    /// Updates the periodic emission interval for live scan progress events (clamped to the
+    /// supported range).
+    pub fn set_progress_emit_interval(&self, interval: Duration) {
+        let clamped = clamp_progress_emit_interval(interval);
+        let millis = u64::try_from(clamped.as_millis()).unwrap_or(100);
+        self.progress_emit_interval_ms
+            .store(millis, Ordering::Relaxed);
     }
 
     fn read_metadata(&self) -> RwLockReadGuard<'_, AppRuntimeMetadata> {

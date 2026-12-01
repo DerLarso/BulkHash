@@ -1,5 +1,5 @@
 use crate::core::io::bulk_hash_error::BulkHashError;
-use crate::core::scan_control::ScanControl;
+use crate::core::scan_control::{ScanControl, ScanProgressPhase};
 use crate::core::structs::{
     file_info::FileInfo,
     file_metadata::{FileMetadata, system_time_to_utc},
@@ -67,9 +67,33 @@ impl ExecutionControl<'_> {
     }
 
     #[inline]
+    fn record_bytes_skipped(self, bytes: u64) {
+        if let Self::Full(control) = self {
+            control.add_bytes_skipped(bytes);
+        }
+    }
+
+    #[inline]
     fn record_file_completed(self) {
         if let Self::Full(control) = self {
             control.inc_files_completed();
+        }
+    }
+
+    #[inline]
+    fn record_file_failed(self) {
+        if let Self::Full(control) = self {
+            control.inc_files_completed();
+            control.inc_files_failed();
+        }
+    }
+
+    #[inline]
+    fn maybe_sample_current_file(self, path: &str) {
+        if let Self::Full(control) = self
+            && control.wants_current_file_sample()
+        {
+            control.try_set_current_file(path);
         }
     }
 }
@@ -195,6 +219,7 @@ impl HashManager {
             path_ref,
             &path_display,
             control,
+            false,
         )?;
         if control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -247,6 +272,7 @@ impl HashManager {
     ) -> Result<(SingleFileHash, std::time::Duration), BulkHashError> {
         let timer = match control {
             ExecutionControl::Full(ctrl) => {
+                ctrl.set_effective_algorithm(self.algorithm);
                 ctrl.set_files_discovered(1);
                 Some(ctrl.start_timer())
             }
@@ -262,6 +288,7 @@ impl HashManager {
             path_ref,
             &path_display,
             control,
+            true,
         )?;
         if control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -733,11 +760,13 @@ fn hash_discovered_file_with_buffer(
 
     let path_ref = discovered.path.as_path();
     let path_display = path_ref.to_string_lossy().into_owned();
+    control.maybe_sample_current_file(&path_display);
 
     let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, false) {
         Ok(opened) => opened,
         Err(err) => {
-            control.record_file_completed();
+            control.record_file_failed();
+            control.record_bytes_skipped(discovered.size);
             let fallback_meta = match &err {
                 BulkHashError::FileNotFound(_) | BulkHashError::NotAFile(_) => {
                     FileMetadata::empty()
@@ -756,12 +785,14 @@ fn hash_discovered_file_with_buffer(
     match hash_open_file_with_buffer(algorithm, buffer, &mut file, &path_display, control) {
         Ok((hash, actual_bytes)) => {
             control.record_file_completed();
+            control.record_bytes_skipped(discovered.size.saturating_sub(actual_bytes));
             let final_meta = base_metadata.with_size(actual_bytes);
             Ok(FileInfo::with_metadata(path_display, Ok(hash), final_meta))
         }
-        Err(BulkHashError::ScanCancelled) => Err(BulkHashError::ScanCancelled),
-        Err(err) => {
-            control.record_file_completed();
+        Err((BulkHashError::ScanCancelled, _)) => Err(BulkHashError::ScanCancelled),
+        Err((err, partial_bytes)) => {
+            control.record_file_failed();
+            control.record_bytes_skipped(discovered.size.saturating_sub(partial_bytes));
             Ok(FileInfo::with_metadata(path_display, Err(err), base_metadata))
         }
     }
@@ -775,29 +806,33 @@ fn hash_file_info_with_buffer(
     control: ExecutionControl<'_>,
 ) -> Result<FileInfo, BulkHashError> {
     control.checkpoint()?;
+    control.maybe_sample_current_file(&path_display);
 
     let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, true) {
         Ok(opened) => opened,
         Err(err) => {
-            control.record_file_completed();
+            control.record_file_failed();
             return Ok(FileInfo::new(path_display, Err(err)));
         }
     };
 
+    let expected_size = open_meta.len();
     let base_metadata = FileMetadata::from_fs_metadata(&open_meta);
 
     match hash_open_file_with_buffer(algorithm, buffer, &mut file, &path_display, control) {
         Ok((hash, actual_bytes)) => {
             control.record_file_completed();
+            control.record_bytes_skipped(expected_size.saturating_sub(actual_bytes));
             Ok(FileInfo::with_metadata(
                 path_display,
                 Ok(hash),
                 base_metadata.with_size(actual_bytes),
             ))
         }
-        Err(BulkHashError::ScanCancelled) => Err(BulkHashError::ScanCancelled),
-        Err(err) => {
-            control.record_file_completed();
+        Err((BulkHashError::ScanCancelled, _)) => Err(BulkHashError::ScanCancelled),
+        Err((err, partial_bytes)) => {
+            control.record_file_failed();
+            control.record_bytes_skipped(expected_size.saturating_sub(partial_bytes));
             Ok(FileInfo::with_metadata(path_display, Err(err), base_metadata))
         }
     }
@@ -809,14 +844,33 @@ fn hash_file_with_buffer(
     path_ref: &Path,
     path_display: &str,
     control: ExecutionControl<'_>,
+    configure_single_file_progress: bool,
 ) -> Result<(String, FileMetadata), BulkHashError> {
     control.checkpoint()?;
 
     let (mut file, open_meta) = open_regular_file(path_ref, path_display, true)?;
+    let expected_size = open_meta.len();
+    if configure_single_file_progress && let ExecutionControl::Full(ctrl) = control {
+        ctrl.set_bytes_total(expected_size);
+        ctrl.set_phase(ScanProgressPhase::Hashing);
+        ctrl.set_current_file(path_display);
+    } else {
+        control.maybe_sample_current_file(path_display);
+    }
+
     let base_metadata = FileMetadata::from_fs_metadata(&open_meta);
     let (hex_string, actual_bytes) =
-        hash_open_file_with_buffer(algorithm, buffer, &mut file, path_display, control)?;
+        match hash_open_file_with_buffer(algorithm, buffer, &mut file, path_display, control) {
+            Ok(ok) => ok,
+            Err((BulkHashError::ScanCancelled, _)) => return Err(BulkHashError::ScanCancelled),
+            Err((err, partial_bytes)) => {
+                control.record_file_failed();
+                control.record_bytes_skipped(expected_size.saturating_sub(partial_bytes));
+                return Err(err);
+            }
+        };
     control.record_file_completed();
+    control.record_bytes_skipped(expected_size.saturating_sub(actual_bytes));
     Ok((hex_string, base_metadata.with_size(actual_bytes)))
 }
 
@@ -826,7 +880,7 @@ fn hash_open_file_with_buffer(
     file: &mut File,
     path_display: &str,
     control: ExecutionControl<'_>,
-) -> Result<(String, u64), BulkHashError> {
+) -> Result<(String, u64), (BulkHashError, u64)> {
     let (hex_string, bytes_read) = match algorithm {
         HashAlgorithm::Blake3 => {
             let mut hasher = blake3::Hasher::new();
@@ -888,10 +942,12 @@ fn stream_file_into(
     path_display: &str,
     control: ExecutionControl<'_>,
     mut update: impl FnMut(&[u8]),
-) -> Result<u64, BulkHashError> {
+) -> Result<u64, (BulkHashError, u64)> {
     let mut total_bytes = 0u64;
     loop {
-        control.checkpoint()?;
+        if let Err(err) = control.checkpoint() {
+            return Err((err, total_bytes));
+        }
 
         match file.read(buffer) {
             Ok(0) => return Ok(total_bytes),
@@ -901,10 +957,11 @@ fn stream_file_into(
                     let chunk_len = chunk.len() as u64;
                     total_bytes = total_bytes.saturating_add(chunk_len);
                     control.record_bytes(chunk_len);
+                    control.maybe_sample_current_file(path_display);
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => return Err(BulkHashError::from_io(err, path_display)),
+            Err(err) => return Err((BulkHashError::from_io(err, path_display), total_bytes)),
         }
     }
 }

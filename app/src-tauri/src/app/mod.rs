@@ -1,7 +1,14 @@
 pub mod commands;
+pub mod events;
 pub mod info;
 pub mod state;
 
+pub use crate::core::scan_control::{ScanProgressPhase, ScanProgressSnapshot};
+pub use events::{
+    DEFAULT_PROGRESS_EMIT_INTERVAL, MAX_PROGRESS_EMIT_INTERVAL, MIN_PROGRESS_EMIT_INTERVAL,
+    ProgressCalculator, SCAN_PROGRESS_EVENT, ScanProgressEvent, ScanProgressSession,
+    clamp_progress_emit_interval,
+};
 pub use info::{
     AlgorithmDescriptor, AppDirectories, AppIdentity, AppInfo, AppStatus,
     CompressionPresetDescriptor, DEFAULT_APP_IDENTIFIER, FormatCapabilities, MAIN_WINDOW_LABEL,
