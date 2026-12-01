@@ -630,8 +630,7 @@ fn spawn_monitor_thread(
                     Some(emit_interval)
                 };
 
-                let next_gen =
-                    control.wait_for_progress_signal(last_gen, &stop_flag, wait_timeout);
+                let next_gen = control.wait_for_progress_signal(last_gen, &stop_flag, wait_timeout);
                 if stop_flag.load(Ordering::Acquire) {
                     break;
                 }
@@ -972,8 +971,12 @@ mod tests {
     #[test]
     fn calculator_handles_zero_byte_files_empty_dirs_skipped_bytes_and_caps() {
         // 1. All-empty files fallback to file count ratio and file-rate ETA.
-        let mut empty_files_calc =
-            ProgressCalculator::new(1, ScanJobKind::Directory, "/empty-files", HashAlgorithm::Md5);
+        let mut empty_files_calc = ProgressCalculator::new(
+            1,
+            ScanJobKind::Directory,
+            "/empty-files",
+            HashAlgorithm::Md5,
+        );
         let ev = empty_files_calc.sample(
             &snapshot_with(
                 ScanProgressPhase::Hashing,
@@ -994,8 +997,12 @@ mod tests {
         assert!((ev.eta_seconds.expect("file-rate eta") - 3.0).abs() < 1e-6);
 
         // 2. Empty directory (0 files, 0 bytes) never produces NaN.
-        let mut empty_dir_calc =
-            ProgressCalculator::new(2, ScanJobKind::Directory, "/empty-dir", HashAlgorithm::Sha256);
+        let mut empty_dir_calc = ProgressCalculator::new(
+            2,
+            ScanJobKind::Directory,
+            "/empty-dir",
+            HashAlgorithm::Sha256,
+        );
         let empty_ev = empty_dir_calc.sample(
             &snapshot_with(
                 ScanProgressPhase::Hashing,
@@ -1033,8 +1040,12 @@ mod tests {
         assert!((capped.percent - INCOMPLETE_HASHING_PERCENT_CAP).abs() < 1e-6);
 
         // 4. Unreadable/skipped bytes contribute to percent without inflating throughput.
-        let mut err_calc =
-            ProgressCalculator::new(4, ScanJobKind::Directory, "/partial-err", HashAlgorithm::Sha256);
+        let mut err_calc = ProgressCalculator::new(
+            4,
+            ScanJobKind::Directory,
+            "/partial-err",
+            HashAlgorithm::Sha256,
+        );
         let partial = err_calc.sample(
             &snapshot_with(
                 ScanProgressPhase::Hashing,
@@ -1055,8 +1066,12 @@ mod tests {
 
     #[test]
     fn calculator_terminal_cancel_and_fail_preserve_progress_and_serde_roundtrip() {
-        let mut calc =
-            ProgressCalculator::new(9, ScanJobKind::SingleFile, "/big.iso", HashAlgorithm::Sha512);
+        let mut calc = ProgressCalculator::new(
+            9,
+            ScanJobKind::SingleFile,
+            "/big.iso",
+            HashAlgorithm::Sha512,
+        );
         let snap = snapshot_with(
             ScanProgressPhase::Hashing,
             ScanControlState::Running,
@@ -1067,8 +1082,7 @@ mod tests {
             0,
         );
 
-        let cancelled =
-            calc.finish_cancelled(&snap, Duration::from_millis(200), Duration::ZERO);
+        let cancelled = calc.finish_cancelled(&snap, Duration::from_millis(200), Duration::ZERO);
         assert_eq!(cancelled.phase, ScanProgressPhase::Cancelled);
         assert_eq!(cancelled.state, ScanControlState::Cancelled);
         assert!((cancelled.percent - 40.0).abs() < 1e-6);
