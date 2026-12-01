@@ -21,6 +21,10 @@ pub const DEFAULT_APP_IDENTIFIER: &str = "de.derlarso.BulkHash";
 /// Linux `WebKitGTK` environment variable used to avoid DMABUF rendering crashes under Wayland.
 pub const WEBKIT_DMABUF_ENV_VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 
+/// Linux `GTK3` environment variable that routes `GtkFileChooserNative` through XDG Desktop Portal
+/// (opening native KDE/Dolphin or GNOME file dialogs with editable path bars and portal mounts).
+pub const GTK_USE_PORTAL_ENV_VAR: &str = "GTK_USE_PORTAL";
+
 /// Static application identity metadata derived from `Cargo.toml` and `tauri.conf.json`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AppIdentity {

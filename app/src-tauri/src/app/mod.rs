@@ -14,8 +14,9 @@ pub use events::{
 };
 pub use info::{
     AlgorithmDescriptor, AppDirectories, AppIdentity, AppInfo, AppStatus,
-    CompressionPresetDescriptor, DEFAULT_APP_IDENTIFIER, FormatCapabilities, MAIN_WINDOW_LABEL,
-    PlatformInfo, SNAPSHOT_FILE_EXTENSION, WEBKIT_DMABUF_ENV_VAR,
+    CompressionPresetDescriptor, DEFAULT_APP_IDENTIFIER, FormatCapabilities,
+    GTK_USE_PORTAL_ENV_VAR, MAIN_WINDOW_LABEL, PlatformInfo, SNAPSHOT_FILE_EXTENSION,
+    WEBKIT_DMABUF_ENV_VAR,
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
@@ -80,15 +81,31 @@ fn is_single_threaded_process() -> bool {
 pub fn prepare_runtime_environment() {
     #[cfg(target_os = "linux")]
     {
+        if !is_single_threaded_process() {
+            return;
+        }
+
         let wayland_active =
             std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
-        let user_override = std::env::var_os(WEBKIT_DMABUF_ENV_VAR).is_some();
+        let dmabuf_override = std::env::var_os(WEBKIT_DMABUF_ENV_VAR).is_some();
 
-        if wayland_active && !user_override && is_single_threaded_process() {
+        if wayland_active && !dmabuf_override {
             // SAFETY: Verified above via `/proc/self` that this process currently has a single
             // thread, so mutating the process environment cannot race with concurrent readers.
             unsafe {
                 std::env::set_var(WEBKIT_DMABUF_ENV_VAR, "1");
+            }
+        }
+
+        // Route `GtkFileChooserNative` through XDG Desktop Portal so desktop environments such as
+        // KDE Plasma (Dolphin/KFileWidget) and GNOME present their native file dialogs with
+        // editable path bars and portal/KIO mounts, while GTK3 falls back automatically if no
+        // portal daemon is active. Users can still opt out via `GTK_USE_PORTAL=0`.
+        let portal_override = std::env::var_os(GTK_USE_PORTAL_ENV_VAR).is_some();
+        if !portal_override {
+            // SAFETY: Verified above via `/proc/self` that this process is still single-threaded.
+            unsafe {
+                std::env::set_var(GTK_USE_PORTAL_ENV_VAR, "1");
             }
         }
     }
