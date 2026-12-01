@@ -1056,3 +1056,222 @@ pub struct LiveIntegrityReportResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_summaries: Option<BTreeMap<String, FolderIntegritySummary>>,
 }
+
+// ---------------------------------------------------------------------------
+// Native File Dialog DTOs
+// ---------------------------------------------------------------------------
+
+/// Single extension filter entry passed to native file picker dialogs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DialogFileFilter {
+    /// Human-readable label shown in the OS file type selector (e.g. `"Ignore Files"`).
+    pub name: String,
+    /// Allowed file extensions without leading dots or wildcards (e.g. `["txt", "ignore"]`).
+    pub extensions: Vec<String>,
+}
+
+/// Supported report/changelog export formats for `pick_save_export_file`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportDialogFormat {
+    Markdown,
+    Html,
+    Csv,
+    Json,
+}
+
+impl ExportDialogFormat {
+    /// Returns the canonical lowercase file extension (without leading dot) for this export format.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Html => "html",
+            Self::Csv => "csv",
+            Self::Json => "json",
+        }
+    }
+
+    /// Returns the native OS file filter label for this export format.
+    #[must_use]
+    pub const fn filter_name(self) -> &'static str {
+        match self {
+            Self::Markdown => "Markdown Changelog (*.md)",
+            Self::Html => "HTML Report (*.html)",
+            Self::Csv => "CSV Table (*.csv)",
+            Self::Json => "JSON Data (*.json)",
+        }
+    }
+
+    /// Returns the default OS save dialog title for this export format.
+    #[must_use]
+    pub const fn default_title(self) -> &'static str {
+        match self {
+            Self::Markdown => "Export Markdown Changelog",
+            Self::Html => "Export HTML Report",
+            Self::Csv => "Export CSV Data",
+            Self::Json => "Export JSON Data",
+        }
+    }
+}
+
+/// Request payload for `pick_folder` (strict single-directory OS picker).
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PickFolderRequest {
+    /// Optional custom dialog window title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional starting directory opened by the system explorer.
+    #[serde(default)]
+    pub default_directory: Option<String>,
+    /// Whether creating new directories is allowed inside the picker (macOS; default: `true`).
+    #[serde(default)]
+    pub can_create_directories: Option<bool>,
+}
+
+/// Request payload for `pick_snapshot_file` and `pick_snapshot_files` (strictly `.hashed` only).
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PickSnapshotFileRequest {
+    /// Optional custom dialog window title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional starting directory opened by the system explorer.
+    #[serde(default)]
+    pub default_directory: Option<String>,
+}
+
+/// Request payload for `pick_save_snapshot_file` (strictly `.hashed` save destination).
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SaveSnapshotDialogRequest {
+    /// Optional custom dialog window title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional starting directory opened by the system explorer.
+    #[serde(default)]
+    pub default_directory: Option<String>,
+    /// Optional suggested file name (automatically ensured to end with `.hashed`).
+    #[serde(default)]
+    pub default_file_name: Option<String>,
+    /// Whether creating new directories is allowed inside the save dialog (macOS; default: `true`).
+    #[serde(default)]
+    pub can_create_directories: Option<bool>,
+}
+
+/// Request payload for `pick_file` (strict single-regular-file OS picker).
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PickFileRequest {
+    /// Optional custom dialog window title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional starting directory opened by the system explorer.
+    #[serde(default)]
+    pub default_directory: Option<String>,
+    /// Optional strict extension filters; when non-empty, only matching files can be chosen.
+    #[serde(default)]
+    pub filters: Vec<DialogFileFilter>,
+}
+
+/// Request payload for `pick_save_export_file` (strictly enforces the chosen export format).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SaveExportDialogRequest {
+    /// Target export format controlling the OS filter and destination extension validation.
+    pub format: ExportDialogFormat,
+    /// Optional custom dialog window title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional starting directory opened by the system explorer.
+    #[serde(default)]
+    pub default_directory: Option<String>,
+    /// Optional suggested file name (automatically ensured to end with the format extension).
+    #[serde(default)]
+    pub default_file_name: Option<String>,
+    /// Whether creating new directories is allowed inside the save dialog (macOS; default: `true`).
+    #[serde(default)]
+    pub can_create_directories: Option<bool>,
+}
+
+/// Response returned by single-path open dialogs (`pick_folder`, `pick_snapshot_file`, `pick_file`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DialogPathResponse {
+    /// Validated local filesystem path, or `None` when the user cancelled the dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `true` when the user closed or cancelled the dialog without choosing a path.
+    pub cancelled: bool,
+}
+
+impl DialogPathResponse {
+    /// Creates a cancelled single-path dialog response.
+    #[must_use]
+    pub const fn cancelled() -> Self {
+        Self {
+            path: None,
+            cancelled: true,
+        }
+    }
+
+    /// Creates a selected single-path dialog response.
+    #[must_use]
+    pub const fn selected(path: String) -> Self {
+        Self {
+            path: Some(path),
+            cancelled: false,
+        }
+    }
+}
+
+/// Response returned by multi-path open dialogs (`pick_snapshot_files`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DialogPathsResponse {
+    /// Validated, deduplicated local filesystem paths (empty when cancelled).
+    pub paths: Vec<String>,
+    /// `true` when the user closed or cancelled the dialog without choosing any path.
+    pub cancelled: bool,
+}
+
+impl DialogPathsResponse {
+    /// Creates a cancelled multi-path dialog response.
+    #[must_use]
+    pub const fn cancelled() -> Self {
+        Self {
+            paths: Vec::new(),
+            cancelled: true,
+        }
+    }
+
+    /// Creates a selected multi-path dialog response.
+    #[must_use]
+    pub const fn selected(paths: Vec<String>) -> Self {
+        Self {
+            paths,
+            cancelled: false,
+        }
+    }
+}
+
+/// Response returned by save dialogs (`pick_save_snapshot_file`, `pick_save_export_file`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DialogSavePathResponse {
+    /// Validated destination path with the required extension guaranteed, or `None` if cancelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `true` when the user closed or cancelled the dialog.
+    pub cancelled: bool,
+    /// `true` when the required extension was automatically appended because the user omitted it.
+    pub extension_appended: bool,
+    /// `true` when a regular file already exists at the resolved destination path.
+    pub already_exists: bool,
+}
+
+impl DialogSavePathResponse {
+    /// Creates a cancelled save dialog response.
+    #[must_use]
+    pub const fn cancelled() -> Self {
+        Self {
+            path: None,
+            cancelled: true,
+            extension_appended: false,
+            already_exists: false,
+        }
+    }
+}

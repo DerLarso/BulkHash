@@ -1,6 +1,14 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import {
+    formatDialogError,
+    pickSaveSnapshotFile,
+    pickScanFolder,
+    pickSingleHashFile,
+    pickSnapshotFile,
+    pickSnapshotFiles,
+  } from "../lib/dialogs";
 
   interface AppDirectories {
     config_dir: string | null;
@@ -78,6 +86,102 @@
   let pingResult = $state<string | null>(null);
   let errorMsg = $state<string | null>(null);
 
+  let dialogBusy = $state(false);
+  let dialogLabel = $state<string | null>(null);
+  let dialogPaths = $state<string[]>([]);
+  let dialogNote = $state<string | null>(null);
+  let dialogError = $state<string | null>(null);
+
+  async function runDialogAction(label: string, action: () => Promise<void>) {
+    if (dialogBusy) {
+      return;
+    }
+    dialogBusy = true;
+    dialogLabel = label;
+    dialogPaths = [];
+    dialogNote = null;
+    dialogError = null;
+    try {
+      await action();
+    } catch (err) {
+      dialogError = formatDialogError(err);
+    } finally {
+      dialogBusy = false;
+    }
+  }
+
+  function handlePickFolder() {
+    void runDialogAction("Ordner (nur ein Ordner)", async () => {
+      const selected = await pickScanFolder();
+      if (selected) {
+        dialogPaths = [selected];
+      } else {
+        dialogNote = "Auswahl abgebrochen";
+      }
+    });
+  }
+
+  function handlePickSnapshot() {
+    void runDialogAction("Snapshot öffnen (nur .hashed)", async () => {
+      const selected = await pickSnapshotFile({
+        title: "BulkHash-Snapshot (.hashed) öffnen",
+      });
+      if (selected) {
+        dialogPaths = [selected];
+      } else {
+        dialogNote = "Auswahl abgebrochen";
+      }
+    });
+  }
+
+  function handlePickSnapshots() {
+    void runDialogAction("Mehrere Snapshots (nur .hashed)", async () => {
+      const selected = await pickSnapshotFiles({
+        title: "BulkHash-Snapshots (.hashed) öffnen",
+      });
+      if (selected.length > 0) {
+        dialogPaths = selected;
+      } else {
+        dialogNote = "Auswahl abgebrochen";
+      }
+    });
+  }
+
+  function handleSaveSnapshot() {
+    void runDialogAction("Snapshot speichern (nur .hashed)", async () => {
+      const result = await pickSaveSnapshotFile({
+        title: "BulkHash-Snapshot (.hashed) speichern",
+        default_file_name: "snapshot.hashed",
+      });
+      if (result.cancelled || !result.path) {
+        dialogNote = "Speichern abgebrochen";
+        return;
+      }
+      dialogPaths = [result.path];
+      const hints: string[] = [];
+      if (result.extension_appended) {
+        hints.push(".hashed automatisch ergänzt");
+      }
+      if (result.already_exists) {
+        hints.push("Datei existiert bereits");
+      }
+      if (hints.length > 0) {
+        dialogNote = hints.join(" · ");
+      }
+    });
+  }
+
+  function handlePickSingleFile() {
+    void runDialogAction("Einzeldatei (keine Ordner)", async () => {
+      const selected = await pickSingleHashFile();
+      if (selected) {
+        dialogPaths = [selected];
+      } else {
+        dialogNote = "Auswahl abgebrochen";
+      }
+    });
+  }
+
   async function refreshBackendState() {
     errorMsg = null;
     try {
@@ -147,6 +251,49 @@
         <strong>{appStatus.active_scan_count} / {appStatus.loaded_snapshot_count}</strong>
       </div>
     </section>
+
+    <section class="card dialog-card">
+      <div class="card-head">
+        <h2>Native Dateidialoge</h2>
+        <span class="hint">System-Explorer mit strikter Ordner- &amp; .hashed-Filterung</span>
+      </div>
+
+      <div class="actions">
+        <button type="button" disabled={dialogBusy} onclick={handlePickFolder}>
+          Ordner auswählen
+        </button>
+        <button type="button" disabled={dialogBusy} onclick={handlePickSnapshot}>
+          .hashed öffnen
+        </button>
+        <button type="button" disabled={dialogBusy} onclick={handlePickSnapshots}>
+          Mehrere .hashed
+        </button>
+        <button type="button" disabled={dialogBusy} onclick={handleSaveSnapshot}>
+          .hashed speichern
+        </button>
+        <button type="button" disabled={dialogBusy} onclick={handlePickSingleFile}>
+          Einzeldatei
+        </button>
+      </div>
+
+      {#if dialogError}
+        <p class="dialog-error">{dialogError}</p>
+      {:else if dialogLabel}
+        <div class="dialog-result">
+          <span class="result-label">{dialogLabel}</span>
+          {#if dialogPaths.length > 0}
+            <ul class="path-list">
+              {#each dialogPaths as selectedPath}
+                <li><code>{selectedPath}</code></li>
+              {/each}
+            </ul>
+          {/if}
+          {#if dialogNote}
+            <span class="hint">{dialogNote}</span>
+          {/if}
+        </div>
+      {/if}
+    </section>
   {:else}
     <section class="card">
       <p>Verbinde mit Tauri-Backend…</p>
@@ -195,6 +342,60 @@
     border-color: #f87171;
   }
 
+  .dialog-card {
+    margin-top: 1rem;
+  }
+
+  .card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .card-head h2 {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+
+  .hint,
+  .result-label {
+    font-size: 0.875rem;
+    color: #475569;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .dialog-result {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid #e2e8f0;
+  }
+
+  .path-list {
+    margin: 0;
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .path-list code {
+    font-size: 0.85rem;
+    word-break: break-all;
+  }
+
+  .dialog-error {
+    margin: 0;
+    color: #dc2626;
+    font-size: 0.9rem;
+  }
+
   .row {
     display: flex;
     justify-content: space-between;
@@ -216,6 +417,11 @@
     font: inherit;
   }
 
+  button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+
   @media (prefers-color-scheme: dark) {
     :global(:root) {
       color: #f1f5f9;
@@ -223,13 +429,23 @@
     }
 
     .subtitle,
-    .row span {
+    .row span,
+    .hint,
+    .result-label {
       color: #94a3b8;
     }
 
     .card {
       background: #1e293b;
       border-color: #334155;
+    }
+
+    .dialog-result {
+      border-top-color: #334155;
+    }
+
+    .dialog-error {
+      color: #f87171;
     }
 
     button {

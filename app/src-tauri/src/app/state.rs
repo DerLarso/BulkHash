@@ -1,4 +1,5 @@
 use crate::app::{
+    commands::dialog::DialogBackend,
     events::{DEFAULT_PROGRESS_EMIT_INTERVAL, clamp_progress_emit_interval},
     info::{AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo},
 };
@@ -487,6 +488,7 @@ pub struct AppState {
     snapshots: Mutex<SnapshotStore>,
     diffs: Mutex<DiffStore>,
     pending_startup_paths: Mutex<Vec<PathBuf>>,
+    dialog_backend: RwLock<Option<Arc<dyn DialogBackend>>>,
 }
 
 impl Default for AppState {
@@ -510,7 +512,33 @@ impl AppState {
             snapshots: Mutex::new(SnapshotStore::new()),
             diffs: Mutex::new(DiffStore::new()),
             pending_startup_paths: Mutex::new(Vec::new()),
+            dialog_backend: RwLock::new(None),
         }
+    }
+
+    /// Installs an optional custom [`DialogBackend`] override (used by automated tests to intercept
+    /// native OS file dialogs deterministically).
+    #[must_use]
+    pub fn with_dialog_backend(self, backend: Arc<dyn DialogBackend>) -> Self {
+        self.set_dialog_backend(Some(backend));
+        self
+    }
+
+    /// Replaces or clears the optional [`DialogBackend`] override.
+    pub fn set_dialog_backend(&self, backend: Option<Arc<dyn DialogBackend>>) {
+        *self
+            .dialog_backend
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = backend;
+    }
+
+    /// Returns the currently installed [`DialogBackend`] override, if any.
+    #[must_use]
+    pub fn dialog_backend(&self) -> Option<Arc<dyn DialogBackend>> {
+        self.dialog_backend
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Configures the periodic emission interval for live scan progress events (clamped to the

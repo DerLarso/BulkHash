@@ -11,6 +11,11 @@ pub enum BulkHashError {
     NotAFile(String),
     PermissionDenied(String),
     InvalidEnding(String),
+    InvalidFileExtension {
+        path: String,
+        expected: Vec<String>,
+    },
+    DialogError(String),
     HashMismatch {
         expected: String,
         actual: String,
@@ -71,6 +76,8 @@ impl BulkHashError {
             Self::NotAFile(_) => "NotAFile",
             Self::PermissionDenied(_) => "PermissionDenied",
             Self::InvalidEnding(_) => "InvalidEnding",
+            Self::InvalidFileExtension { .. } => "InvalidFileExtension",
+            Self::DialogError(_) => "DialogError",
             Self::HashMismatch { .. } => "HashMismatch",
             Self::UnsupportedAlgorithm(_) => "UnsupportedAlgorithm",
             Self::UnsupportedVersion(_) => "UnsupportedVersion",
@@ -123,6 +130,18 @@ impl fmt::Display for BulkHashError {
             Self::InvalidEnding(ending) => {
                 write!(f, "Invalid file extension (expected '.hashed'): {ending}")
             }
+            Self::InvalidFileExtension { path, expected } => {
+                let formatted = expected
+                    .iter()
+                    .map(|ext| format!(".{}", ext.trim_start_matches('.')))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    f,
+                    "Invalid file extension for '{path}' (expected {formatted})"
+                )
+            }
+            Self::DialogError(reason) => write!(f, "Native dialog error: {reason}"),
             Self::HashMismatch { expected, actual } => {
                 write!(f, "Hash mismatch: expected '{expected}', got '{actual}'")
             }

@@ -1,8 +1,16 @@
+pub mod dialog;
 pub mod diff;
 pub mod dto;
 pub mod scan;
 pub mod snapshot;
 
+pub use dialog::{
+    DEFAULT_PICK_FILE_TITLE, DEFAULT_PICK_FOLDER_TITLE, DEFAULT_PICK_SNAPSHOT_TITLE,
+    DEFAULT_PICK_SNAPSHOTS_TITLE, DEFAULT_SAVE_SNAPSHOT_TITLE, DialogBackend, NativeDialogMode,
+    NativeDialogSpec, RawDialogResult, SNAPSHOT_DIALOG_FILTER_NAME, export_dialog_filters,
+    pick_file, pick_folder, pick_save_export_file, pick_save_snapshot_file, pick_snapshot_file,
+    pick_snapshot_files, platform_extension_variants, snapshot_dialog_filters,
+};
 pub use diff::{
     check_integrity, check_live_integrity, clear_diffs, close_diff, compare_live_folder,
     compare_snapshots, find_duplicates, get_diff_directory, get_diff_file_detail,

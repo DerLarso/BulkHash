@@ -3,6 +3,9 @@ pub mod events;
 pub mod info;
 pub mod state;
 
+pub use commands::dialog::{
+    DialogBackend, NativeDialogMode, NativeDialogSpec, RawDialogResult,
+};
 pub use crate::core::scan_control::{ScanProgressPhase, ScanProgressSnapshot};
 pub use events::{
     DEFAULT_PROGRESS_EMIT_INTERVAL, MAX_PROGRESS_EMIT_INTERVAL, MIN_PROGRESS_EMIT_INTERVAL,
@@ -153,6 +156,7 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
 ) -> tauri::Builder<R> {
     builder
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .setup(move |app| setup_app(app, options))
         .on_window_event(handle_window_event)
@@ -162,6 +166,13 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::get_app_info,
             commands::get_app_status,
             commands::take_startup_paths,
+            // Native file & folder dialogs
+            commands::dialog::pick_folder,
+            commands::dialog::pick_snapshot_file,
+            commands::dialog::pick_snapshot_files,
+            commands::dialog::pick_save_snapshot_file,
+            commands::dialog::pick_file,
+            commands::dialog::pick_save_export_file,
             // Scan & scan control
             commands::scan::scan_directory,
             commands::scan::hash_single_file,
