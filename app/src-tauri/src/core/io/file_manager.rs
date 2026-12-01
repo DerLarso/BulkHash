@@ -814,7 +814,7 @@ impl FileManager {
         let dest_ref = destination.as_ref();
         let (dest_parent, dest_display) = Self::validate_destination_path(dest_ref)?;
 
-        let loaded = Self::open_file_with_password(source_ref, password)?;
+        let loaded = Self::open_encrypted_file_internal(source_ref, password)?;
         if !loaded.is_encrypted() {
             return Err(BulkHashError::SnapshotNotEncrypted(
                 source_ref.to_string_lossy().into_owned(),
@@ -864,7 +864,7 @@ impl FileManager {
         let dest_ref = destination.as_ref();
         let (dest_parent, dest_display) = Self::validate_destination_path(dest_ref)?;
 
-        let loaded = Self::open_file_with_password(source_ref, current_password)?;
+        let loaded = Self::open_encrypted_file_internal(source_ref, current_password)?;
         if !loaded.is_encrypted() {
             return Err(BulkHashError::SnapshotNotEncrypted(
                 source_ref.to_string_lossy().into_owned(),
@@ -1114,6 +1114,21 @@ impl FileManager {
         path_ref: &Path,
         password: Option<&str>,
     ) -> Result<BulkHashFileStruct, BulkHashError> {
+        Self::open_file_with_mode(path_ref, password, false)
+    }
+
+    fn open_encrypted_file_internal(
+        path_ref: &Path,
+        password: &str,
+    ) -> Result<BulkHashFileStruct, BulkHashError> {
+        Self::open_file_with_mode(path_ref, Some(password), true)
+    }
+
+    fn open_file_with_mode(
+        path_ref: &Path,
+        password: Option<&str>,
+        require_encrypted: bool,
+    ) -> Result<BulkHashFileStruct, BulkHashError> {
         let mut probed = Self::open_and_probe_archive(path_ref)?;
         let registry = &*BUILTIN_MIGRATION_REGISTRY;
 
@@ -1175,6 +1190,8 @@ impl FileManager {
                 plaintext_hash,
                 registry,
             )
+        } else if require_encrypted {
+            Err(BulkHashError::SnapshotNotEncrypted(probed.path_display))
         } else {
             let expected_hash =
                 Self::read_expected_hash(&mut probed.archive, &probed.path_display)?;
@@ -1212,11 +1229,10 @@ impl FileManager {
         tree_hash: String,
         registry: &MigrationRegistry,
     ) -> Result<BulkHashFileStruct, BulkHashError> {
-        Self::normalize_missing_local_time(&mut meta_value);
-
         // Fast path: archive is already at the latest format version — parse `DirectoryNode`
         // iteratively with zero `serde_json::Value` DOM allocation and no 128-level recursion cap.
         if version == CURRENT_FORMAT_VERSION {
+            Self::normalize_missing_local_time(&mut meta_value);
             let meta: MetaData = serde_json::from_value(meta_value)?;
             let tree = DirectoryNode::from_json_slice(tree_bytes)?;
             return Ok(BulkHashFileStruct::new(meta, tree, tree_hash));
@@ -1234,6 +1250,7 @@ impl FileManager {
             });
             let mut payload = SnapshotPayload::new(version, meta_value, stub_tree);
             let report = registry.migrate(&mut payload)?;
+            Self::normalize_missing_local_time(&mut payload.meta);
             let meta: MetaData = serde_json::from_value(payload.meta)?;
             return Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report));
         }
@@ -1245,6 +1262,7 @@ impl FileManager {
             Ok(tree_value) => {
                 let mut payload = SnapshotPayload::new(version, meta_value, tree_value);
                 let report = registry.migrate(&mut payload)?;
+                Self::normalize_missing_local_time(&mut payload.meta);
                 let meta: MetaData = serde_json::from_value(payload.meta)?;
                 let tree: DirectoryNode = serde_json::from_value(payload.tree)?;
                 if meta.get_version() != CURRENT_FORMAT_VERSION {
@@ -1300,6 +1318,7 @@ impl FileManager {
                 });
                 let mut payload = SnapshotPayload::new(version, meta_value, stub_tree);
                 let report = registry.migrate(&mut payload)?;
+                Self::normalize_missing_local_time(&mut payload.meta);
                 let meta: MetaData = serde_json::from_value(payload.meta)?;
                 Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report))
             }

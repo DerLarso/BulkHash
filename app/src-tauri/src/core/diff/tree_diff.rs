@@ -1909,7 +1909,7 @@ fn record_file_diagnostics(entry: &FileEntry, side: Side, diag: &mut ComparisonD
             match non_empty_hash(entry) {
                 Some(hash) => {
                     diag.left_hashed_files = diag.left_hashed_files.saturating_add(1);
-                    diag.left_hash_lengths.insert(hash.len());
+                    diag.left_hash_lengths.insert(hash.trim().len());
                     if entry.size.is_none() {
                         diag.left_missing_size = diag.left_missing_size.saturating_add(1);
                     }
@@ -1927,7 +1927,7 @@ fn record_file_diagnostics(entry: &FileEntry, side: Side, diag: &mut ComparisonD
             match non_empty_hash(entry) {
                 Some(hash) => {
                     diag.right_hashed_files = diag.right_hashed_files.saturating_add(1);
-                    diag.right_hash_lengths.insert(hash.len());
+                    diag.right_hash_lengths.insert(hash.trim().len());
                     if entry.size.is_none() {
                         diag.right_missing_size = diag.right_missing_size.saturating_add(1);
                     }
@@ -2139,7 +2139,7 @@ fn compare_files_in_dir(
             && !pair.presence.is_both()
             && is_known_system_name(OsStr::new(&pair.name))
         {
-            diag.record_os_metadata_diff(relative_path.clone());
+            diag.record_os_metadata_diff(&relative_path);
         }
 
         let type_conflict =
@@ -2148,7 +2148,7 @@ fn compare_files_in_dir(
             && options.collect_warnings
             && recorded_conflicts.insert(conflict_ctx.conflict_key(&pair.name))
         {
-            diag.record_type_conflict(relative_path.clone());
+            diag.record_type_conflict(&relative_path);
         }
 
         let outcome = evaluate_file_outcome(pair.left, pair.right, options.compare_metadata);
@@ -2221,7 +2221,7 @@ fn compare_subdirs_in_dir<'a>(
             && !pair.presence.is_both()
             && is_known_system_name(OsStr::new(&pair.name))
         {
-            diag.record_os_metadata_diff(relative_path.clone());
+            diag.record_os_metadata_diff(&relative_path);
         }
 
         let type_conflict =
@@ -2230,7 +2230,7 @@ fn compare_subdirs_in_dir<'a>(
             && options.collect_warnings
             && recorded_conflicts.insert(conflict_ctx.conflict_key(&pair.name))
         {
-            diag.record_type_conflict(relative_path.clone());
+            diag.record_type_conflict(&relative_path);
         }
 
         children.push(PendingSubdir {
@@ -2256,13 +2256,7 @@ fn evaluate_file_outcome(
     compare_metadata: bool,
 ) -> FileComparisonOutcome {
     match (left, right) {
-        (Some(l), None) => {
-            if l.is_err() || non_empty_hash(l).is_none() {
-                FileComparisonOutcome::OnlyLeft
-            } else {
-                FileComparisonOutcome::OnlyLeft
-            }
-        }
+        (Some(_), None) => FileComparisonOutcome::OnlyLeft,
         (None, Some(_)) => FileComparisonOutcome::OnlyRight,
         (Some(l), Some(r)) => match (non_empty_hash(l), non_empty_hash(r)) {
             (Some(lh), Some(rh)) => {
@@ -2439,10 +2433,12 @@ fn record_case_only_differences(
     for &rname in only_right_names {
         if let Some(matches) = left_folded.get(&rname.to_lowercase()) {
             for &lname in matches {
-                diag.record_case_only_diff(
-                    join_rel_path(left_dir_rel_path, lname),
-                    join_rel_path(dir_rel_path, rname),
-                );
+                diag.record_case_only_diff(|| {
+                    (
+                        join_rel_path(left_dir_rel_path, lname),
+                        join_rel_path(dir_rel_path, rname),
+                    )
+                });
             }
         }
     }
@@ -2554,8 +2550,7 @@ fn emit_single_side_group<'a, V>(
     out: &mut Vec<MatchedPair<'a, V>>,
 ) {
     if collect_warnings && group.len() > 1 {
-        let collision_desc = format_collision_sample(dir_rel_path, group);
-        diag.record_case_collision(collision_desc);
+        diag.record_case_collision(|| format_collision_sample(dir_rel_path, group));
     }
 
     for &(name, val) in group {
@@ -2592,10 +2587,10 @@ fn pair_folded_groups<'a, V>(
 ) {
     if collect_warnings {
         if left_group.len() > 1 {
-            diag.record_case_collision(format_collision_sample(left_dir_rel_path, left_group));
+            diag.record_case_collision(|| format_collision_sample(left_dir_rel_path, left_group));
         }
         if right_group.len() > 1 {
-            diag.record_case_collision(format_collision_sample(dir_rel_path, right_group));
+            diag.record_case_collision(|| format_collision_sample(dir_rel_path, right_group));
         }
     }
 
@@ -2637,10 +2632,12 @@ fn pair_folded_groups<'a, V>(
         match (rem_left.next(), rem_right.next()) {
             (Some((lk, lv)), Some((rk, rv))) => {
                 if collect_warnings {
-                    diag.record_case_only_matched(
-                        join_rel_path(left_dir_rel_path, lk),
-                        join_rel_path(dir_rel_path, rk),
-                    );
+                    diag.record_case_only_matched(|| {
+                        (
+                            join_rel_path(left_dir_rel_path, lk),
+                            join_rel_path(dir_rel_path, rk),
+                        )
+                    });
                 }
                 out.push(MatchedPair {
                     name: rk.to_string(),

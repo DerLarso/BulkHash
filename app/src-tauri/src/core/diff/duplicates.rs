@@ -1,6 +1,9 @@
-use crate::core::diff::file_status::{FileStatus, FileStatusFilter};
+use crate::core::diff::file_status::{FileStatus, FileStatusFilter, non_empty_hash};
 use crate::core::diff::statistics::format_bytes;
 use crate::core::diff::tree_diff::{EntryPresence, TreeDiff};
+use crate::core::diff::{
+    for_each_ancestor_folder, is_known_empty_file_hash, normalize_rel_path,
+};
 use crate::core::hash_manager::HashAlgorithm;
 use crate::core::io::{
     bulk_hash_error::BulkHashError,
@@ -10,7 +13,7 @@ use crate::core::io::{
 use crate::core::structs::bulk_hash_file_struct::BulkHashFileStruct;
 use chrono::{DateTime, Utc};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet, hash_map};
+use std::collections::{BTreeMap, HashMap, hash_map};
 use std::fmt;
 use std::path::Path;
 
@@ -97,7 +100,8 @@ impl fmt::Display for DuplicateSortOrder {
 /// Configuration controlling how duplicate files are detected, filtered, and sorted.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DuplicateOptions {
-    /// Skip empty files (`size == Some(0)`). Default: `false` (all identical hashes reported).
+    /// Skip empty files (`size == Some(0)` or, when size metadata is absent, a known empty-file
+    /// hash digest). Default: `false` (all identical hashes reported).
     #[serde(default)]
     pub ignore_empty_files: bool,
     /// Optional minimum file size in bytes (files with known size `< min` or unknown size when
@@ -266,8 +270,9 @@ pub struct DuplicateGroup {
     /// Total known bytes across all occurrences in this group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_bytes: Option<u64>,
-    /// Reclaimable wasted bytes if keeping one copy (`file_size * (copy_count - 1)` when sizes
-    /// are known and consistent, or `total_bytes - max_member_size` when sizes disagree).
+    /// Reclaimable wasted bytes if keeping one copy (`file_size * (copy_count - 1)` when all
+    /// member sizes are known and consistent, `total_bytes - max_member_size` when all member
+    /// sizes are known but disagree, or `None` if any member lacked size metadata).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wasted_bytes: Option<u64>,
     /// `true` if two members sharing this hash recorded different byte sizes (possible hash
@@ -429,12 +434,23 @@ impl DuplicateReport {
     /// Finds the [`DuplicateGroup`] containing `relative_path` (accepting `/` or `\` separators).
     #[must_use]
     pub fn group_for_path(&self, relative_path: &str) -> Option<&DuplicateGroup> {
-        let normalized = normalize_rel_path(relative_path);
+        let normalized = normalize_rel_path(relative_path, false);
+        if let Some(group) = self.find_group_by_normalized_path(normalized.as_ref()) {
+            return Some(group);
+        }
+        if relative_path.contains('\\') {
+            let slash_normalized = normalize_rel_path(relative_path, true);
+            return self.find_group_by_normalized_path(slash_normalized.as_ref());
+        }
+        None
+    }
+
+    fn find_group_by_normalized_path(&self, normalized: &str) -> Option<&DuplicateGroup> {
         self.groups.iter().find(|group| {
             group
                 .files
-                .iter()
-                .any(|file| file.relative_path == normalized)
+                .binary_search_by(|file| file.relative_path.as_str().cmp(normalized))
+                .is_ok()
         })
     }
 
@@ -460,34 +476,35 @@ impl DuplicateReport {
     /// folders containing duplicates without re-scanning the tree.
     #[must_use]
     pub fn folder_duplicate_summaries(&self) -> BTreeMap<String, FolderDuplicateSummary> {
-        let mut per_folder: HashMap<&str, (FolderDuplicateSummary, HashSet<usize>)> =
+        let mut per_folder: HashMap<&str, (FolderDuplicateSummary, Option<usize>)> =
             HashMap::new();
 
-        for group in &self.groups {
+        for (group_idx, group) in self.groups.iter().enumerate() {
             for file in &group.files {
-                let parent = file.parent_path.as_str();
-                let (direct_summary, _) = per_folder.entry(parent).or_default();
-                direct_summary.direct_duplicate_files =
-                    direct_summary.direct_duplicate_files.saturating_add(1);
-
                 let file_bytes = file.size.unwrap_or(0);
-                for_each_ancestor_folder(parent, |ancestor| {
-                    let (summary, group_ids) = per_folder.entry(ancestor).or_default();
+                let mut is_direct = true;
+                for_each_ancestor_folder(file.parent_path.as_str(), |ancestor| {
+                    let (summary, last_group_idx) = per_folder.entry(ancestor).or_default();
+                    if is_direct {
+                        summary.direct_duplicate_files =
+                            summary.direct_duplicate_files.saturating_add(1);
+                        is_direct = false;
+                    }
                     summary.recursive_duplicate_files =
                         summary.recursive_duplicate_files.saturating_add(1);
                     summary.recursive_duplicate_bytes =
                         summary.recursive_duplicate_bytes.saturating_add(file_bytes);
-                    group_ids.insert(group.group_id);
+                    if *last_group_idx != Some(group_idx) {
+                        *last_group_idx = Some(group_idx);
+                        summary.distinct_groups = summary.distinct_groups.saturating_add(1);
+                    }
                 });
             }
         }
 
         per_folder
             .into_iter()
-            .map(|(folder, (mut summary, group_ids))| {
-                summary.distinct_groups = group_ids.len();
-                (folder.to_owned(), summary)
-            })
+            .map(|(folder, (summary, _))| (folder.to_owned(), summary))
             .collect()
     }
 }
@@ -777,13 +794,18 @@ impl<'a, T> DuplicateAccumulator<'a, T> {
     fn record(&mut self, entry: &'a FileEntry, make_candidate: impl FnOnce() -> T) {
         self.summary.total_files_scanned = self.summary.total_files_scanned.saturating_add(1);
 
-        let Some(raw_hash) = entry.hash() else {
+        let Some(raw_hash) = non_empty_hash(entry).map(str::trim) else {
             self.summary.errored_files_skipped =
                 self.summary.errored_files_skipped.saturating_add(1);
             return;
         };
 
-        if self.options.ignore_empty_files && entry.size() == Some(0) {
+        let is_empty_file = match entry.size() {
+            Some(0) => true,
+            Some(_) => false,
+            None => is_known_empty_file_hash(raw_hash),
+        };
+        if self.options.ignore_empty_files && is_empty_file {
             self.summary.empty_files_skipped = self.summary.empty_files_skipped.saturating_add(1);
             return;
         }
@@ -935,9 +957,11 @@ fn compute_group_size_metrics(
         };
         (Some(rep_size), Some(sum_known), Some(wasted), size_mismatch)
     } else {
-        // Partial size metadata (e.g. mixed legacy/current entries in a unified diff).
-        let wasted = sum_known.saturating_sub(max_known);
-        (Some(rep_size), Some(sum_known), Some(wasted), size_mismatch)
+        // Partial size metadata (e.g. mixed legacy/current entries in a unified diff):
+        // keep known `file_size` and `total_bytes`, but leave `wasted_bytes = None` so
+        // incomplete groups are never misleadingly reported as 0 wasted bytes and
+        // `summary.groups_with_unknown_size` reflects incomplete size metadata.
+        (Some(rep_size), Some(sum_known), None, size_mismatch)
     }
 }
 
@@ -984,29 +1008,5 @@ fn parent_rel_path(relative_path: &str) -> String {
     match relative_path.rsplit_once('/') {
         Some((parent, _)) => parent.to_string(),
         None => String::new(),
-    }
-}
-
-fn normalize_rel_path(path: &str) -> String {
-    path.split(['/', '\\'])
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-fn for_each_ancestor_folder<'a>(folder_rel_path: &'a str, mut visit: impl FnMut(&'a str)) {
-    if folder_rel_path.is_empty() {
-        visit("");
-        return;
-    }
-
-    let mut current = folder_rel_path;
-    loop {
-        visit(current);
-        let Some((parent, _)) = current.rsplit_once('/') else {
-            visit("");
-            break;
-        };
-        current = parent;
     }
 }

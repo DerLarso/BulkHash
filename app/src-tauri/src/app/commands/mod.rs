@@ -28,7 +28,7 @@ use crate::app::{
 use crate::core::io::{bulk_hash_error::BulkHashError, directory_node::DirectoryNode};
 use sha2::{Digest, Sha256};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Lightweight IPC connectivity check for the desktop frontend.
 #[tauri::command]
@@ -87,8 +87,16 @@ where
     tauri::async_runtime::spawn_blocking(task).await?
 }
 
-/// Validates that a caller-supplied path string is not empty or whitespace-only, while returning
-/// the raw string verbatim (preserving intentional leading/trailing whitespace in real filenames).
+fn has_parent_dir_segment(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+        || path.split(['/', '\\']).any(|segment| segment == "..")
+}
+
+/// Validates that a caller-supplied path string is not empty or whitespace-only, contains no NUL
+/// bytes, and contains no parent-directory (`..`) traversal segments, while returning the raw
+/// string verbatim (preserving intentional leading/trailing whitespace in real filenames).
 pub(crate) fn validate_non_empty_path<'a>(
     path: &'a str,
     field_name: &str,
@@ -98,12 +106,36 @@ pub(crate) fn validate_non_empty_path<'a>(
             "'{field_name}' must not be empty"
         )));
     }
+    if path.contains('\0') {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' must not contain NUL bytes"
+        )));
+    }
+    if has_parent_dir_segment(path) {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' must not contain '..' path traversal segments"
+        )));
+    }
     Ok(path)
 }
 
-/// Validates mutual exclusion, `.hashed` extension, and target parent/folder existence prior to
-/// running potentially expensive scan or save operations.
-pub(crate) fn validate_save_destination(
+/// Validates all `ignore_files` paths inside an [`IgnoreConfigRequest`] without performing
+/// blocking filesystem I/O.
+pub(crate) fn validate_ignore_config(
+    config: &IgnoreConfigRequest,
+    field_name: &str,
+) -> Result<(), BulkHashError> {
+    for path in &config.ignore_files {
+        let _ = validate_non_empty_path(path, field_name)?;
+    }
+    Ok(())
+}
+
+/// Pure, non-blocking validation of save destination arguments (mutual exclusion, non-empty,
+/// `..` traversal rejection, and `.hashed` extension check).
+///
+/// Pair with [`verify_save_destination_fs`] inside [`run_blocking`] before writing to disk.
+pub(crate) fn parse_save_destination(
     folder: Option<&str>,
     exact_file: Option<&str>,
     folder_field: &str,
@@ -125,17 +157,7 @@ pub(crate) fn validate_save_destination(
         }
         (Some(dir_str), None) => {
             let dir_raw = validate_non_empty_path(dir_str, folder_field)?;
-            let dir_path = PathBuf::from(dir_raw);
-            let exists = dir_path
-                .try_exists()
-                .map_err(|err| BulkHashError::from_io(err, dir_raw))?;
-            if !exists {
-                return Err(BulkHashError::PathNotFound(dir_raw.to_owned()));
-            }
-            if !dir_path.is_dir() {
-                return Err(BulkHashError::NotADirectory(dir_raw.to_owned()));
-            }
-            Ok(Some(SaveDestination::Folder(dir_path)))
+            Ok(Some(SaveDestination::Folder(PathBuf::from(dir_raw))))
         }
         (None, Some(file_str)) => {
             let file_raw = validate_non_empty_path(file_str, file_field)?;
@@ -147,7 +169,31 @@ pub(crate) fn validate_save_destination(
             if !has_valid_ext {
                 return Err(BulkHashError::InvalidEnding(file_raw.to_owned()));
             }
+            Ok(Some(SaveDestination::ExactFile(dest_path)))
+        }
+    }
+}
 
+/// Blocking filesystem existence and directory-type verification for a parsed [`SaveDestination`].
+///
+/// Must only be invoked inside [`run_blocking`].
+pub(crate) fn verify_save_destination_fs(dest: &SaveDestination) -> Result<(), BulkHashError> {
+    match dest {
+        SaveDestination::Folder(dir_path) => {
+            let dir_display = dir_path.to_string_lossy().into_owned();
+            let exists = dir_path
+                .try_exists()
+                .map_err(|err| BulkHashError::from_io(err, dir_display.clone()))?;
+            if !exists {
+                return Err(BulkHashError::PathNotFound(dir_display));
+            }
+            if !dir_path.is_dir() {
+                return Err(BulkHashError::NotADirectory(dir_display));
+            }
+            Ok(())
+        }
+        SaveDestination::ExactFile(dest_path) => {
+            let file_display = dest_path.to_string_lossy().into_owned();
             let parent_dir = match dest_path.parent() {
                 Some(parent) if !parent.as_os_str().is_empty() => parent,
                 _ => Path::new("."),
@@ -165,12 +211,12 @@ pub(crate) fn validate_save_destination(
 
             let dest_exists = dest_path
                 .try_exists()
-                .map_err(|err| BulkHashError::from_io(err, file_raw))?;
+                .map_err(|err| BulkHashError::from_io(err, file_display.clone()))?;
             if dest_exists && dest_path.is_dir() {
-                return Err(BulkHashError::NotAFile(file_raw.to_owned()));
+                return Err(BulkHashError::NotAFile(file_display));
             }
 
-            Ok(Some(SaveDestination::ExactFile(dest_path)))
+            Ok(())
         }
     }
 }
@@ -189,25 +235,41 @@ impl Write for Sha256Sink {
 }
 
 /// Computes the canonical hex SHA-256 digest of a [`DirectoryNode`]'s compact JSON representation
-/// in a streaming pass (matching `FileManager`'s plaintext `tree.json` hash).
+/// in a single iterative, stack-safe streaming pass (matching `FileManager`'s plaintext
+/// `tree.json` hash).
 pub(crate) fn compute_tree_sha256(tree: &DirectoryNode) -> Result<String, BulkHashError> {
     let mut sink = Sha256Sink(Sha256::new());
-    serde_json::to_writer(&mut sink, tree)?;
+    tree.write_json_to(&mut sink)?;
     Ok(hex::encode(sink.0.finalize()))
 }
 
-pub(crate) fn normalize_relative_path(raw: &str) -> String {
+/// Normalizes a relative path inside a snapshot or diff tree to canonical `/`-separated form,
+/// rejecting NUL bytes and `..` parent-directory traversal segments.
+pub(crate) fn normalize_relative_path(
+    raw: &str,
+    field_name: &str,
+) -> Result<String, BulkHashError> {
+    if raw.contains('\0') {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' must not contain NUL bytes"
+        )));
+    }
     let mut out = String::new();
-    for segment in raw
-        .split(['/', '\\'])
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-    {
+    for segment in raw.split(['/', '\\']) {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return Err(BulkHashError::InvalidArgument(format!(
+                "'{field_name}' must not contain '..' path traversal segments"
+            )));
+        }
         if !out.is_empty() {
             out.push('/');
         }
         out.push_str(segment);
     }
-    out
+    Ok(out)
 }
 
 pub(crate) fn join_relative_path(parent: &str, child: &str) -> String {
@@ -239,9 +301,55 @@ pub(crate) fn normalize_search_query(raw: Option<&str>) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
 }
 
+/// Zero-allocation case-insensitive extension match against an already-lowercased extension filter.
 pub(crate) fn file_matches_extension(name: &str, normalized_ext_lower: &str) -> bool {
     Path::new(name)
         .extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.to_lowercase() == normalized_ext_lower)
+        .is_some_and(|ext| {
+            if ext.is_ascii() && normalized_ext_lower.is_ascii() {
+                ext.eq_ignore_ascii_case(normalized_ext_lower)
+            } else {
+                ext.chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(normalized_ext_lower.chars())
+            }
+        })
+}
+
+/// Zero-allocation case-insensitive substring match against an already-lowercased needle.
+///
+/// Uses a byte-slice fast path when both inputs are ASCII and an allocation-free Unicode
+/// `char::to_lowercase` iterator lookahead otherwise.
+pub(crate) fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle_lower.as_bytes();
+        let Some((&first, rest)) = n.split_first() else {
+            return true;
+        };
+        return h.windows(n.len()).any(|window| {
+            window[0].to_ascii_lowercase() == first && window[1..].eq_ignore_ascii_case(rest)
+        });
+    }
+
+    let mut needle_chars = needle_lower.chars();
+    let Some(first_needle) = needle_chars.next() else {
+        return true;
+    };
+
+    let mut h_iter = haystack.chars().flat_map(char::to_lowercase);
+    while let Some(hc) = h_iter.next() {
+        if hc == first_needle {
+            let mut lookahead = h_iter.clone();
+            if needle_chars.clone().all(|nc| lookahead.next() == Some(nc)) {
+                return true;
+            }
+        }
+    }
+    false
 }

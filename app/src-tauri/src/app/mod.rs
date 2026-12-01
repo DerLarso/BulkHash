@@ -9,10 +9,12 @@ pub use info::{
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
-    ScanJobKind,
+    ScanJobKind, SnapshotSubtreeIndex,
 };
 
 use crate::core::io::bulk_hash_error::BulkHashError;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use tauri::Manager;
 
 /// Startup behavior options for [`configure_builder_with_options`] and [`build_app_with_options`].
@@ -30,9 +32,41 @@ impl Default for AppSetupOptions {
     }
 }
 
+/// Returns `true` only when `/proc` confirms the current Linux process has exactly one thread.
+///
+/// Fails closed (`false`) if `/proc` cannot be inspected so `std::env::set_var` is never invoked
+/// without proof that the process is single-threaded.
+#[cfg(target_os = "linux")]
+fn is_single_threaded_process() -> bool {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Threads:") {
+                return rest.trim().parse::<usize>() == Ok(1);
+            }
+        }
+    }
+
+    if let Ok(entries) = std::fs::read_dir("/proc/self/task") {
+        let mut count = 0usize;
+        for entry in entries {
+            if entry.is_err() {
+                return false;
+            }
+            count += 1;
+            if count > 1 {
+                return false;
+            }
+        }
+        return count == 1;
+    }
+
+    false
+}
+
 /// Applies platform-specific runtime environment safeguards prior to starting the Tauri webview.
 ///
 /// Must be called from the main thread before spawning worker threads or initializing Tauri.
+/// On Linux, verifies that the process is still single-threaded before mutating the environment.
 pub fn prepare_runtime_environment() {
     #[cfg(target_os = "linux")]
     {
@@ -40,14 +74,47 @@ pub fn prepare_runtime_environment() {
             std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
         let user_override = std::env::var_os(WEBKIT_DMABUF_ENV_VAR).is_some();
 
-        if wayland_active && !user_override {
-            // SAFETY: Called at process startup on the main thread before any worker threads
-            // or webview runtimes are spawned.
+        if wayland_active && !user_override && is_single_threaded_process() {
+            // SAFETY: Verified above via `/proc/self` that this process currently has a single
+            // thread, so mutating the process environment cannot race with concurrent readers.
             unsafe {
                 std::env::set_var(WEBKIT_DMABUF_ENV_VAR, "1");
             }
         }
     }
+}
+
+/// Extracts positional startup file/directory paths from process CLI arguments (skipping `argv[0]`).
+///
+/// Arguments starting with `-` before a `--` separator are ignored as CLI flags; everything after
+/// `--` is preserved verbatim as a path. Empty arguments are ignored.
+#[must_use]
+pub fn collect_startup_paths_from_args<I, S>(args: I) -> Vec<PathBuf>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString>,
+{
+    let mut paths = Vec::new();
+    let mut after_double_dash = false;
+
+    for raw in args.into_iter().skip(1) {
+        let arg = raw.into();
+        if arg.is_empty() {
+            continue;
+        }
+        if !after_double_dash {
+            if arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if arg.as_encoded_bytes().starts_with(b"-") {
+                continue;
+            }
+        }
+        paths.push(PathBuf::from(arg));
+    }
+
+    paths
 }
 
 /// Configures a [`tauri::Builder`] with `BulkHash`'s plugins, managed [`AppState`], startup hook,
@@ -181,11 +248,16 @@ pub fn build_app_with_options<R: tauri::Runtime>(
 
 /// Builds and runs the `BulkHash` desktop application event loop until exit.
 ///
+/// Registers any positional CLI paths (such as `.hashed` snapshots or directories opened via
+/// file association or OS context menu) into [`AppState`] before starting the event loop.
+///
 /// # Errors
 ///
 /// Returns [`BulkHashError::TauriError`] if the Tauri desktop runtime cannot be built.
 pub fn run_app() -> Result<(), BulkHashError> {
-    let app = build_app(tauri::Builder::default(), tauri::generate_context!())?;
+    let state = AppState::new();
+    state.push_startup_paths(collect_startup_paths_from_args(std::env::args_os()));
+    let app = build_app_with_state(tauri::Builder::default(), tauri::generate_context!(), state)?;
     app.run(|app_handle, event| handle_run_event(app_handle, &event));
     Ok(())
 }
@@ -215,10 +287,11 @@ fn handle_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tau
         return;
     }
 
-    if matches!(
-        event,
-        tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
-    ) {
+    // Intentionally ignore `WindowEvent::CloseRequested`: other handlers or frontend confirmation
+    // dialogs may call `api.prevent_close()`, and marking `shutting_down` there would permanently
+    // wedge `AppState` and cancel active scans even when the close is cancelled. Trigger graceful
+    // shutdown only once the window is irreversibly destroyed (or on `RunEvent::Exit`).
+    if matches!(event, tauri::WindowEvent::Destroyed) {
         let _ = window.app_handle().state::<AppState>().begin_shutdown();
     }
 }

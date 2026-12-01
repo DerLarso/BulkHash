@@ -311,38 +311,41 @@ pub(crate) struct ComparisonDiagnostics {
 }
 
 impl ComparisonDiagnostics {
-    pub(crate) fn record_case_only_diff(&mut self, left_path: String, right_path: String) {
+    pub(crate) fn record_case_only_diff(&mut self, make_pair: impl FnOnce() -> (String, String)) {
         self.case_only_diff_count = self.case_only_diff_count.saturating_add(1);
         if self.case_only_diff_samples.len() < MAX_WARNING_SAMPLES {
-            self.case_only_diff_samples.push((left_path, right_path));
+            self.case_only_diff_samples.push(make_pair());
         }
     }
 
-    pub(crate) fn record_case_only_matched(&mut self, left_path: String, right_path: String) {
+    pub(crate) fn record_case_only_matched(
+        &mut self,
+        make_pair: impl FnOnce() -> (String, String),
+    ) {
         self.case_only_matched_count = self.case_only_matched_count.saturating_add(1);
         if self.case_only_matched_samples.len() < MAX_WARNING_SAMPLES {
-            self.case_only_matched_samples.push((left_path, right_path));
+            self.case_only_matched_samples.push(make_pair());
         }
     }
 
-    pub(crate) fn record_case_collision(&mut self, path: String) {
+    pub(crate) fn record_case_collision(&mut self, make_path: impl FnOnce() -> String) {
         self.case_collision_count = self.case_collision_count.saturating_add(1);
         if self.case_collision_samples.len() < MAX_WARNING_SAMPLES {
-            self.case_collision_samples.push(path);
+            self.case_collision_samples.push(make_path());
         }
     }
 
-    pub(crate) fn record_type_conflict(&mut self, path: String) {
+    pub(crate) fn record_type_conflict(&mut self, path: &str) {
         self.type_conflict_count = self.type_conflict_count.saturating_add(1);
         if self.type_conflict_samples.len() < MAX_WARNING_SAMPLES {
-            self.type_conflict_samples.push(path);
+            self.type_conflict_samples.push(path.to_owned());
         }
     }
 
-    pub(crate) fn record_os_metadata_diff(&mut self, path: String) {
+    pub(crate) fn record_os_metadata_diff(&mut self, path: &str) {
         self.os_metadata_diff_count = self.os_metadata_diff_count.saturating_add(1);
         if self.os_metadata_diff_samples.len() < MAX_WARNING_SAMPLES {
-            self.os_metadata_diff_samples.push(path);
+            self.os_metadata_diff_samples.push(path.to_owned());
         }
     }
 }
@@ -777,19 +780,31 @@ fn check_hash_algorithms_and_lengths(
         warnings,
     );
 
-    if !algorithm_mismatch_reported
-        && !diag.left_hash_lengths.is_empty()
+    let disjoint_lengths = !diag.left_hash_lengths.is_empty()
         && !diag.right_hash_lengths.is_empty()
-        && diag.left_hash_lengths.is_disjoint(&diag.right_hash_lengths)
-    {
+        && diag.left_hash_lengths.is_disjoint(&diag.right_hash_lengths);
+    let intra_tree_mixed = diag.left_hash_lengths.len() > 1 || diag.right_hash_lengths.len() > 1;
+
+    if intra_tree_mixed || (!algorithm_mismatch_reported && disjoint_lengths) {
         let left_lengths: Vec<usize> = diag.left_hash_lengths.iter().copied().collect();
         let right_lengths: Vec<usize> = diag.right_hash_lengths.iter().copied().collect();
+        let message = if intra_tree_mixed && !disjoint_lengths {
+            format!(
+                "Observed mixed hash lengths within a tree (left={left_lengths:?}, right={right_lengths:?}); hashes within a snapshot are inconsistent and cannot be compared reliably."
+            )
+        } else if intra_tree_mixed {
+            format!(
+                "Observed mixed and non-overlapping hash lengths (left={left_lengths:?}, right={right_lengths:?}); hashes are inconsistent and cannot be compared reliably."
+            )
+        } else {
+            format!(
+                "Observed hash lengths do not overlap between trees (left={left_lengths:?}, right={right_lengths:?}); the trees were likely hashed with different algorithms."
+            )
+        };
         warnings.push(ComparisonWarning::new(
             WarningSeverity::Critical,
             WarningCode::InconsistentHashLengths,
-            format!(
-                "Observed hash lengths do not overlap between trees (left={left_lengths:?}, right={right_lengths:?}); the trees were likely hashed with different algorithms."
-            ),
+            message,
             WarningDetails::InconsistentHashLengths {
                 left_lengths,
                 right_lengths,
@@ -1154,8 +1169,8 @@ fn check_migrated_snapshots_raw(
 }
 
 /// Platform-independent extraction of the final path component (basename) from a root path string,
-/// handling both POSIX (`/`) and Windows (`\`, drive prefixes, UNC paths) formats regardless of
-/// the host OS running `BulkHash`.
+/// handling POSIX (`/`), relative `.` segments, and Windows (`\`, drive prefixes, UNC paths, and
+/// `\\?\` / `\\?\UNC\` extended-length prefixes) regardless of the host OS running `BulkHash`.
 #[must_use]
 pub fn extract_path_basename(path: &str) -> String {
     let trimmed = path.trim();
@@ -1163,23 +1178,73 @@ pub fn extract_path_basename(path: &str) -> String {
         return String::new();
     }
 
-    let stripped = trimmed.trim_end_matches(['/', '\\']);
-    if stripped.is_empty() {
-        return if trimmed.starts_with("\\\\") {
-            String::from("\\\\")
+    if trimmed == r"\\?" || trimmed == "//?" {
+        return String::from(r"\\");
+    }
+
+    // Strip Windows verbatim / extended-length prefixes (`\\?\`, `\\?\UNC\`, `//?/`, `//?/UNC/`).
+    let (had_windows_root_prefix, normalized) = if let Some(rest) = trimmed
+        .strip_prefix(r"\\?\")
+        .or_else(|| trimmed.strip_prefix("//?/"))
+    {
+        if rest.len() >= 4
+            && rest.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+            && matches!(rest.as_bytes()[3], b'\\' | b'/')
+        {
+            (true, &rest[4..])
+        } else if rest.is_empty() || rest.eq_ignore_ascii_case("UNC") {
+            return String::from(r"\\");
         } else {
+            (true, rest)
+        }
+    } else {
+        (trimmed.starts_with(r"\\"), trimmed)
+    };
+
+    let had_leading_sep = had_windows_root_prefix || normalized.starts_with(['/', '\\']);
+
+    // Trim trailing separators and redundant `.` segments (e.g. `/.`, `/a/b/.`, `C:\.`).
+    let mut current = normalized;
+    loop {
+        let trimmed_sep = current.trim_end_matches(['/', '\\']);
+        if let Some(before_dot) = trimmed_sep
+            .strip_suffix("/.")
+            .or_else(|| trimmed_sep.strip_suffix(r"\."))
+        {
+            current = before_dot;
+        } else if trimmed_sep == "." {
+            current = "";
+            break;
+        } else {
+            current = trimmed_sep;
+            break;
+        }
+    }
+
+    if current.is_empty() {
+        return if had_windows_root_prefix {
+            String::from(r"\\")
+        } else if had_leading_sep {
             String::from("/")
+        } else {
+            String::new()
         };
     }
 
-    if is_windows_drive_only(stripped) {
-        return stripped.to_ascii_uppercase();
+    if is_windows_drive_only(current) {
+        return current.to_ascii_uppercase();
     }
 
-    stripped
+    current
         .rsplit(['/', '\\'])
-        .find(|part| !part.is_empty())
-        .map_or_else(String::new, ToString::to_string)
+        .find(|part| !part.is_empty() && *part != ".")
+        .map_or_else(String::new, |part| {
+            if is_windows_drive_only(part) {
+                part.to_ascii_uppercase()
+            } else {
+                part.to_string()
+            }
+        })
 }
 
 /// Infers a coarse operating system family (`"windows"` or `"unix"`) from a root directory path
@@ -1193,7 +1258,10 @@ pub fn infer_os_from_path(path: &str) -> Option<&'static str> {
         return None;
     }
 
-    if has_windows_drive_prefix(trimmed) || trimmed.starts_with("\\\\") {
+    if has_windows_drive_prefix(trimmed)
+        || trimmed.starts_with(r"\\")
+        || trimmed.starts_with("//?/")
+    {
         return Some("windows");
     }
 

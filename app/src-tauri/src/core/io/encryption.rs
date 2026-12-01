@@ -38,14 +38,14 @@ pub const MAX_KDF_SALT_LEN: usize = 64;
 /// Minimum allowed Argon2id memory cost in KiB (64 KiB).
 pub const MIN_KDF_MEMORY_KIB: u32 = 64;
 
-/// Maximum allowed Argon2id memory cost in KiB (1 GiB) to protect against OOM DoS
+/// Maximum allowed Argon2id memory cost in KiB (1 GiB) to protect against OOM `DoS`
 /// from maliciously crafted `.hashed` archives.
 pub const MAX_KDF_MEMORY_KIB: u32 = 1_048_576;
 
 /// Minimum allowed Argon2id iteration count.
 pub const MIN_KDF_ITERATIONS: u32 = 1;
 
-/// Maximum allowed Argon2id iteration count to protect against CPU-exhaustion DoS
+/// Maximum allowed Argon2id iteration count to protect against CPU-exhaustion `DoS`
 /// from maliciously crafted `.hashed` archives.
 pub const MAX_KDF_ITERATIONS: u32 = 32;
 

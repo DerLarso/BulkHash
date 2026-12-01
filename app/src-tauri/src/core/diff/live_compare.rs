@@ -1,4 +1,5 @@
-use crate::core::diff::file_status::FileStatusPolicy;
+use crate::core::diff::algorithm_for_empty_file_hash;
+use crate::core::diff::file_status::{FileStatusPolicy, non_empty_hash};
 use crate::core::diff::integrity::{IntegrityCheckOptions, IntegrityReport};
 use crate::core::diff::statistics::DiffStatistics;
 use crate::core::diff::tree_diff::{ComparisonOptions, TreeComparer, TreeDiff};
@@ -17,6 +18,7 @@ use crate::core::scan_control::{ScanCancelToken, ScanControl};
 use crate::core::scan_manager::ScanManager;
 use crate::core::structs::bulk_hash_file_struct::BulkHashFileStruct;
 use chrono::Utc;
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::time::Duration;
 
@@ -211,7 +213,8 @@ pub struct LiveComparisonResult {
     pub live_meta: MetaData,
     /// Effective hash algorithm used during the live scan.
     pub effective_algorithm: HashAlgorithm,
-    /// Whether the hash algorithm was inherited from the baseline snapshot's metadata.
+    /// Whether the hash algorithm was inherited from the baseline snapshot (either from metadata
+    /// or unambiguously inferred from the baseline tree's hashes).
     pub inherited_algorithm: bool,
     /// Whether the ignore list was inherited from the baseline snapshot's metadata.
     pub inherited_ignore_list: bool,
@@ -225,6 +228,34 @@ pub struct LiveComparisonResult {
     pub live_paused_time: Duration,
 }
 
+/// RAII mutable guard returned by [`LiveComparisonResult::diff_mut`] that automatically refreshes
+/// [`LiveComparisonResult::statistics`] on drop so `diff` and `statistics` remain synchronized
+/// after any mutation.
+#[derive(Debug)]
+pub struct LiveDiffMut<'a> {
+    result: &'a mut LiveComparisonResult,
+}
+
+impl Deref for LiveDiffMut<'_> {
+    type Target = TreeDiff;
+
+    fn deref(&self) -> &Self::Target {
+        &self.result.diff
+    }
+}
+
+impl DerefMut for LiveDiffMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.result.diff
+    }
+}
+
+impl Drop for LiveDiffMut<'_> {
+    fn drop(&mut self) {
+        self.result.statistics = self.result.diff.statistics();
+    }
+}
+
 impl LiveComparisonResult {
     /// Returns the underlying [`TreeDiff`].
     #[must_use]
@@ -232,9 +263,17 @@ impl LiveComparisonResult {
         &self.diff
     }
 
-    /// Returns a mutable reference to the underlying [`TreeDiff`].
-    pub const fn diff_mut(&mut self) -> &mut TreeDiff {
-        &mut self.diff
+    /// Returns a mutable RAII guard to the underlying [`TreeDiff`] that automatically recomputes
+    /// [`Self::statistics`] when dropped so `diff` and `statistics` stay synchronized.
+    #[must_use]
+    pub fn diff_mut(&mut self) -> LiveDiffMut<'_> {
+        LiveDiffMut { result: self }
+    }
+
+    /// Recomputes [`Self::statistics`] from [`Self::diff`] (useful if the public [`Self::diff`]
+    /// field was mutated directly).
+    pub fn refresh_statistics(&mut self) {
+        self.statistics = self.diff.statistics();
     }
 
     /// Returns the [`DiffStatistics`] corresponding to [`Self::diff`].
@@ -442,7 +481,7 @@ pub fn compare_snapshot_with_folder_with_options(
     let target_ref = folder_path.as_ref();
     let target_display = validate_live_target_exists(target_ref)?;
     let baseline_meta = snapshot.get_meta();
-    let resolved = resolve_live_scan_config(baseline_meta, options);
+    let resolved = resolve_live_scan_config(baseline_meta, Some(snapshot.get_tree()), options);
 
     let mut scanner = ScanManager::new(resolved.algorithm)
         .with_ignore_list(resolved.ignore_list.clone())
@@ -469,12 +508,17 @@ pub fn compare_snapshot_with_folder_with_options(
         live_meta = live_meta.with_ignore_list(resolved.ignore_list);
     }
 
+    let left_migrated = baseline_meta
+        .get_migrated_from()
+        .or_else(|| snapshot.get_migration().map(MigrationReport::original_version));
     let comparer = TreeComparer::with_options(options.comparison.clone());
-    let diff = comparer.compare_trees_with_metadata(
+    let diff = comparer.compare_trees_with_migration(
         snapshot.get_tree(),
         Some(baseline_meta),
+        left_migrated,
         &live_tree,
         Some(&live_meta),
+        None,
     );
     let statistics = diff.statistics();
 
@@ -528,12 +572,16 @@ pub fn compare_archive_with_folder_with_options(
         control.checkpoint()?;
     }
 
+    // Validate target path before decompressing or running Argon2id key derivation on the archive.
+    let target_ref = folder_path.as_ref();
+    let _ = validate_live_target_exists(target_ref)?;
+
     let snapshot = match password {
         Some(pwd) => FileManager::open_file_with_password(archive_path, pwd)?,
         None => FileManager::open_file(archive_path)?,
     };
 
-    compare_snapshot_with_folder_with_options(&snapshot, folder_path, options)
+    compare_snapshot_with_folder_with_options(&snapshot, target_ref, options)
 }
 
 /// Runs a fast, $O(1)$ pre-comparison compatibility check between a loaded
@@ -553,7 +601,8 @@ pub fn precheck_snapshot_with_folder(
 ) -> Result<PrecheckReport, BulkHashError> {
     let target_display = validate_live_target_exists(folder_path.as_ref())?;
     let baseline_meta = snapshot.get_meta();
-    let synthetic_live_meta = build_synthetic_live_meta(baseline_meta, options);
+    let synthetic_live_meta =
+        build_synthetic_live_meta(baseline_meta, Some(snapshot.get_tree()), options);
 
     let left_migrated = baseline_meta
         .get_migrated_from()
@@ -597,7 +646,7 @@ pub fn precheck_archive_with_folder(
 ) -> Result<PrecheckReport, BulkHashError> {
     let probe = FileManager::inspect_metadata(archive_path)?;
     let target_display = validate_live_target_exists(folder_path.as_ref())?;
-    let synthetic_live_meta = build_synthetic_live_meta(&probe.meta, options);
+    let synthetic_live_meta = build_synthetic_live_meta(&probe.meta, None, options);
 
     let left_migrated = probe
         .needs_migration
@@ -632,13 +681,17 @@ struct ResolvedLiveScanConfig {
 
 fn resolve_live_scan_config(
     baseline_meta: &MetaData,
+    baseline_tree: Option<&DirectoryNode>,
     options: &LiveComparisonOptions,
 ) -> ResolvedLiveScanConfig {
     let (algorithm, inherited_algorithm) = match options.algorithm_override {
         Some(algo) => (algo, false),
         None => match baseline_meta.get_algorithm() {
             Some(algo) => (algo, true),
-            None => (options.fallback_algorithm, false),
+            None => match baseline_tree.and_then(infer_algorithm_from_tree) {
+                Some(inferred) => (inferred, true),
+                None => (options.fallback_algorithm, false),
+            },
         },
     };
 
@@ -672,11 +725,80 @@ fn resolve_live_scan_config(
     }
 }
 
+/// Attempts to unambiguously infer the [`HashAlgorithm`] used to produce `tree` when snapshot
+/// metadata does not declare one (e.g. migrated legacy v1 snapshots).
+///
+/// Inference succeeds only when every valid hash in `tree` is hexadecimal with a single uniform
+/// length and either:
+/// - at least one empty file (`size == None` or `Some(0)`) matches a unique known empty-file hash
+///   digest consistent with the observed length, or
+/// - exactly one supported [`HashAlgorithm`] has that digest length (currently `Sha512` at 128
+///   hex characters).
+fn infer_algorithm_from_tree(tree: &DirectoryNode) -> Option<HashAlgorithm> {
+    let mut observed_len: Option<usize> = None;
+    let mut inferred_from_empty: Option<HashAlgorithm> = None;
+    let mut ambiguous_empty = false;
+
+    let mut stack = vec![tree];
+    while let Some(dir) = stack.pop() {
+        for entry in dir.files.values() {
+            let Some(raw_hash) = non_empty_hash(entry) else {
+                continue;
+            };
+            let hash = raw_hash.trim();
+            if !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+
+            match observed_len {
+                None => observed_len = Some(hash.len()),
+                Some(prev_len) if prev_len != hash.len() => return None,
+                Some(_) => {}
+            }
+
+            if !ambiguous_empty
+                && entry.size().is_none_or(|size| size == 0)
+                && let Some(algo) = algorithm_for_empty_file_hash(hash)
+            {
+                match inferred_from_empty {
+                    None => inferred_from_empty = Some(algo),
+                    Some(prev) if prev != algo => {
+                        ambiguous_empty = true;
+                        inferred_from_empty = None;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+
+        stack.extend(dir.sub_directories.values());
+    }
+
+    let len = observed_len?;
+    if let Some(algo) = inferred_from_empty
+        && algo.hex_len() == len
+    {
+        return Some(algo);
+    }
+
+    let mut unique_by_len: Option<HashAlgorithm> = None;
+    for &algo in HashAlgorithm::ALL {
+        if algo.hex_len() == len {
+            if unique_by_len.is_some() {
+                return None;
+            }
+            unique_by_len = Some(algo);
+        }
+    }
+    unique_by_len
+}
+
 fn build_synthetic_live_meta(
     baseline_meta: &MetaData,
+    baseline_tree: Option<&DirectoryNode>,
     options: &LiveComparisonOptions,
 ) -> MetaData {
-    let resolved = resolve_live_scan_config(baseline_meta, options);
+    let resolved = resolve_live_scan_config(baseline_meta, baseline_tree, options);
     let mut meta = MetaData::new(0, Duration::ZERO, Utc::now())
         .with_algorithm(resolved.algorithm)
         .with_hidden_filter(resolved.hidden_filter);

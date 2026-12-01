@@ -1,6 +1,6 @@
 use crate::app::{
     commands::{
-        SaveDestination,
+        SaveDestination, contains_ignore_case,
         dto::{
             DecryptSnapshotFileRequest, EncryptSnapshotFileRequest, LoadSnapshotRequest,
             LoadSnapshotResponse, MigrateSnapshotFileRequest, RecompressSnapshotFileRequest,
@@ -10,23 +10,25 @@ use crate::app::{
             SnapshotInspectionResponse, SnapshotSubdirectoryRow,
         },
         file_matches_extension, join_relative_path, normalize_extension_filter,
-        normalize_relative_path, normalize_search_query, parent_relative_path, run_blocking,
-        validate_non_empty_path, validate_save_destination,
+        normalize_relative_path, normalize_search_query, parent_relative_path,
+        parse_save_destination, run_blocking, validate_non_empty_path, verify_save_destination_fs,
     },
-    state::{AppState, LoadedSnapshotSummary},
+    state::{AppState, LoadedSnapshotSummary, SnapshotSubtreeIndex},
 };
 use crate::core::io::{
     bulk_hash_error::BulkHashError, directory_node::DirectoryNode, file_manager::FileManager,
     migration::MigrationReport,
 };
+use std::collections::btree_map;
 use std::fs;
 use std::path::PathBuf;
+use tauri::ipc::{InvokeResponseBody, Response};
 
 /// Probes a `.hashed` snapshot archive on disk without decompressing or decrypting its file tree.
 ///
 /// Returns format version compatibility, encryption status, ZIP compression statistics, and
-/// (when supported) parsed `meta.json` & archive hash metadata so the frontend knows whether a
-/// password or migration is required before loading the full snapshot.
+/// (when supported) parsed `meta.json` & archive hash metadata in a single archive open pass so
+/// the frontend knows whether a password or migration is required before loading the full snapshot.
 ///
 /// # Errors
 ///
@@ -34,24 +36,19 @@ use std::path::PathBuf;
 /// has corrupted `meta.json` / compression metadata.
 #[tauri::command]
 pub async fn inspect_snapshot(path: String) -> Result<SnapshotInspectionResponse, BulkHashError> {
-    let target_path = validate_non_empty_path(&path, "path")?.to_owned();
+    let _ = validate_non_empty_path(&path, "path")?;
+    let target_path = path;
 
     run_blocking(move || {
-        let version_info = FileManager::inspect_version(&target_path)?;
-        let compression_stats = FileManager::inspect_compression(&target_path)?;
-        let space_savings_percent = compression_stats.space_savings_percent();
-        let metadata = if version_info.is_supported() {
-            Some(FileManager::inspect_metadata(&target_path)?)
-        } else {
-            None
-        };
+        let inspected = FileManager::inspect_archive(&target_path)?;
+        let space_savings_percent = inspected.compression_stats.space_savings_percent();
 
         Ok(SnapshotInspectionResponse {
             path: target_path,
-            version_info,
-            compression_stats,
+            version_info: inspected.version_info,
+            compression_stats: inspected.compression_stats,
             space_savings_percent,
-            metadata,
+            metadata: inspected.metadata,
         })
     })
     .await
@@ -72,44 +69,49 @@ pub async fn load_snapshot(
     state: tauri::State<'_, AppState>,
     request: LoadSnapshotRequest,
 ) -> Result<LoadSnapshotResponse, BulkHashError> {
-    let target_path = validate_non_empty_path(&request.path, "path")?.to_owned();
-    let password = request.password;
-    let include_tree = request.include_tree;
+    let LoadSnapshotRequest {
+        path,
+        password,
+        include_tree,
+    } = request;
 
-    let (snapshot, file_count, hashed_file_count, error_count, total_size) =
-        run_blocking(move || {
-            let loaded = match password.as_ref() {
-                Some(secret) => FileManager::open_file_with_password(&target_path, secret.as_str())?,
-                None => FileManager::open_file(&target_path)?,
-            };
-            let tree = loaded.get_tree();
-            let file_count = tree.file_count();
-            let hashed_file_count = tree.hashed_file_count();
-            let error_count = tree.error_count();
-            let total_size = loaded
-                .get_meta()
-                .get_total_size()
-                .unwrap_or_else(|| tree.total_size());
-            Ok((loaded, file_count, hashed_file_count, error_count, total_size))
-        })
-        .await?;
+    let _ = validate_non_empty_path(&path, "path")?;
+    let source_path = PathBuf::from(&path);
 
+    let (snapshot, subtree_index, total_size, tree) = run_blocking(move || {
+        let loaded = match password.as_ref() {
+            Some(secret) => FileManager::open_file_with_password(&path, secret.as_str())?,
+            None => FileManager::open_file(&path)?,
+        };
+        drop(password);
+
+        let subtree_index = SnapshotSubtreeIndex::build(loaded.get_tree());
+        let root_counts = subtree_index.root_counts();
+        let total_size = loaded
+            .get_meta()
+            .get_total_size()
+            .unwrap_or(root_counts.total_size);
+        let inline_tree = include_tree.then(|| loaded.get_tree().clone());
+        Ok((loaded, subtree_index, total_size, inline_tree))
+    })
+    .await?;
+
+    let root_counts = subtree_index.root_counts();
     let root_name = snapshot.get_tree().name.clone();
     let meta = snapshot.get_meta().clone();
     let migration = snapshot.get_migration().cloned();
-    let tree = include_tree.then(|| snapshot.get_tree().clone());
 
-    let snapshot_id = state.insert_snapshot(Some(PathBuf::from(&request.path)), snapshot);
-    let summary = state.get_snapshot_summary(snapshot_id)?;
+    let (snapshot_id, summary) =
+        state.insert_snapshot_with_index_and_summary(Some(source_path), snapshot, subtree_index);
 
     Ok(LoadSnapshotResponse {
         snapshot_id,
         summary,
         meta,
         root_name,
-        file_count,
-        hashed_file_count,
-        error_count,
+        file_count: root_counts.file_count,
+        hashed_file_count: root_counts.hashed_file_count,
+        error_count: root_counts.error_count,
         total_size,
         migration,
         tree,
@@ -129,7 +131,7 @@ pub async fn save_snapshot(
     state: tauri::State<'_, AppState>,
     request: SaveSnapshotRequest,
 ) -> Result<SaveSnapshotResponse, BulkHashError> {
-    let destination = validate_save_destination(
+    let destination = parse_save_destination(
         request.folder_path.as_deref(),
         request.destination_path.as_deref(),
         "folder_path",
@@ -147,37 +149,44 @@ pub async fn save_snapshot(
     let encrypted = save_options.encryption().is_some();
     let snapshot_id = request.snapshot_id;
     let update_source_path = request.update_source_path;
+    // Drop `request` (and any `SecretString` inside `request.encryption`) before `.await`.
+    drop(request);
+
     let snapshot = state.get_snapshot(snapshot_id)?;
 
-    let (saved_path, archive_file_size) = run_blocking(move || {
-        let written_path = match destination {
-            SaveDestination::Folder(folder) => FileManager::save_file_with_options(
+    let (saved, archive_file_size) = run_blocking(move || {
+        verify_save_destination_fs(&destination)?;
+        let saved = match destination {
+            SaveDestination::Folder(folder) => FileManager::save_snapshot_with_options(
                 folder,
                 snapshot.get_tree(),
                 snapshot.get_meta(),
                 &save_options,
             )?,
-            SaveDestination::ExactFile(dest) => FileManager::save_file_to_path_with_options(
+            SaveDestination::ExactFile(dest) => FileManager::save_snapshot_to_path_with_options(
                 dest,
                 snapshot.get_tree(),
                 snapshot.get_meta(),
                 &save_options,
             )?,
         };
-        let archive_file_size = fs::metadata(&written_path).ok().map(|meta| meta.len());
-        Ok((written_path, archive_file_size))
+        drop(save_options);
+        drop(snapshot);
+        let archive_file_size = fs::metadata(&saved.path).ok().map(|meta| meta.len());
+        Ok((saved, archive_file_size))
     })
     .await?;
 
+    let saved_path_str = saved.path.to_string_lossy().into_owned();
     let summary = if update_source_path {
-        state.set_snapshot_source_path(snapshot_id, Some(saved_path.clone()))?
+        state.update_snapshot_after_save(snapshot_id, Some(saved.path), saved.meta)?
     } else {
         state.get_snapshot_summary(snapshot_id)?
     };
 
     Ok(SaveSnapshotResponse {
         snapshot_id,
-        saved_path: saved_path.to_string_lossy().into_owned(),
+        saved_path: saved_path_str,
         encrypted,
         compression_level,
         archive_file_size,
@@ -193,7 +202,8 @@ pub fn list_loaded_snapshots(state: tauri::State<'_, AppState>) -> Vec<LoadedSna
     state.list_snapshots()
 }
 
-/// Returns metadata, summary, aggregate counts, and migration details for a loaded snapshot.
+/// Returns metadata, summary, aggregate counts, and migration details for a loaded snapshot in
+/// $O(1)$ time using its precomputed [`SnapshotSubtreeIndex`].
 ///
 /// # Errors
 ///
@@ -204,28 +214,28 @@ pub fn get_snapshot_details(
     state: tauri::State<'_, AppState>,
     snapshot_id: u64,
 ) -> Result<SnapshotDetailsResponse, BulkHashError> {
-    let snapshot = state.get_snapshot(snapshot_id)?;
-    let summary = state.get_snapshot_summary(snapshot_id)?;
-    let tree = snapshot.get_tree();
+    let (snapshot, summary, subtree_index) = state.get_snapshot_record(snapshot_id)?;
+    let counts = subtree_index.root_counts();
     let total_size = snapshot
         .get_meta()
         .get_total_size()
-        .unwrap_or_else(|| tree.total_size());
+        .unwrap_or(counts.total_size);
 
     Ok(SnapshotDetailsResponse {
         snapshot_id,
         summary,
         meta: snapshot.get_meta().clone(),
-        root_name: tree.name.clone(),
-        file_count: tree.file_count(),
-        hashed_file_count: tree.hashed_file_count(),
-        error_count: tree.error_count(),
+        root_name: snapshot.get_tree().name.clone(),
+        file_count: counts.file_count,
+        hashed_file_count: counts.hashed_file_count,
+        error_count: counts.error_count,
         total_size,
         migration: snapshot.get_migration().cloned(),
     })
 }
 
-/// Returns the complete [`DirectoryNode`] tree of a loaded snapshot.
+/// Returns the complete [`DirectoryNode`] tree of a loaded snapshot as JSON, streaming directly
+/// from the shared snapshot on the blocking thread pool without deep-cloning the tree.
 ///
 /// For very large snapshots (100,000+ files), prefer [`get_snapshot_directory`] and
 /// [`search_snapshot_files`] to avoid transferring the entire tree over IPC.
@@ -237,17 +247,26 @@ pub fn get_snapshot_details(
 pub async fn get_snapshot_tree(
     state: tauri::State<'_, AppState>,
     snapshot_id: u64,
-) -> Result<DirectoryNode, BulkHashError> {
+) -> Result<Response, BulkHashError> {
     let snapshot = state.get_snapshot(snapshot_id)?;
-    run_blocking(move || Ok(snapshot.get_tree().clone())).await
+    let json = run_blocking(move || {
+        let mut buf = Vec::new();
+        snapshot.get_tree().write_json_to(&mut buf)?;
+        String::from_utf8(buf).map_err(|err| {
+            BulkHashError::InvalidArgument(format!("snapshot tree JSON was not valid UTF-8: {err}"))
+        })
+    })
+    .await?;
+    Ok(Response::new(InvokeResponseBody::Json(json)))
 }
 
 /// Returns a single-level directory view (direct files + lightweight subdirectory summaries) for
-/// lazy interactive tree exploration of a loaded snapshot.
+/// lazy interactive tree exploration of a loaded snapshot, using pre-indexed $O(1)$ subtree counts.
 ///
 /// # Errors
 ///
-/// Returns [`BulkHashError::SnapshotNotFound`] if `snapshot_id` is unknown, or
+/// Returns [`BulkHashError::SnapshotNotFound`] if `snapshot_id` is unknown,
+/// [`BulkHashError::InvalidArgument`] if `relative_path` contains `..` traversal segments, or
 /// [`BulkHashError::PathNotFound`] if `relative_path` does not exist inside the snapshot.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)]
@@ -255,8 +274,8 @@ pub fn get_snapshot_directory(
     state: tauri::State<'_, AppState>,
     request: SnapshotDirectoryRequest,
 ) -> Result<SnapshotDirectoryView, BulkHashError> {
-    let snapshot = state.get_snapshot(request.snapshot_id)?;
-    let normalized = normalize_relative_path(&request.relative_path);
+    let normalized = normalize_relative_path(&request.relative_path, "relative_path")?;
+    let (snapshot, subtree_index) = state.get_snapshot_with_index(request.snapshot_id)?;
     let dir = snapshot
         .get_tree()
         .find_directory(&normalized)
@@ -276,14 +295,20 @@ pub fn get_snapshot_directory(
     let sub_directories = dir
         .sub_directories
         .iter()
-        .map(|(name, child)| SnapshotSubdirectoryRow {
-            name: name.clone(),
-            relative_path: join_relative_path(&normalized, name),
-            direct_file_count: child.files.len(),
-            direct_subdir_count: child.sub_directories.len(),
-            total_file_count: child.file_count(),
-            error_count: child.error_count(),
-            total_size: child.total_size(),
+        .map(|(name, child)| {
+            let child_rel = join_relative_path(&normalized, name);
+            let counts = subtree_index
+                .get(&child_rel)
+                .unwrap_or_else(|| child.summary_counts());
+            SnapshotSubdirectoryRow {
+                name: name.clone(),
+                relative_path: child_rel,
+                direct_file_count: child.files.len(),
+                direct_subdir_count: child.sub_directories.len(),
+                total_file_count: counts.file_count,
+                error_count: counts.error_count,
+                total_size: counts.total_size,
+            }
         })
         .collect();
 
@@ -301,7 +326,7 @@ pub fn get_snapshot_directory(
 /// # Errors
 ///
 /// Returns [`BulkHashError::SnapshotNotFound`] if `snapshot_id` is unknown,
-/// [`BulkHashError::InvalidArgument`] if `relative_path` is empty, or
+/// [`BulkHashError::InvalidArgument`] if `relative_path` is empty or contains `..`, or
 /// [`BulkHashError::FileNotFound`] if the file does not exist in the snapshot.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)]
@@ -310,13 +335,13 @@ pub fn get_snapshot_file(
     request: SnapshotFileRequest,
 ) -> Result<SnapshotFileRow, BulkHashError> {
     let _ = validate_non_empty_path(&request.relative_path, "relative_path")?;
-    let snapshot = state.get_snapshot(request.snapshot_id)?;
-    let normalized = normalize_relative_path(&request.relative_path);
+    let normalized = normalize_relative_path(&request.relative_path, "relative_path")?;
     if normalized.is_empty() {
         return Err(BulkHashError::InvalidArgument(String::from(
             "'relative_path' must point to a file inside the snapshot",
         )));
     }
+    let snapshot = state.get_snapshot(request.snapshot_id)?;
 
     let entry = snapshot
         .get_tree()
@@ -335,7 +360,8 @@ pub fn get_snapshot_file(
     })
 }
 
-/// Performs a stack-safe, paginated search over all files inside a loaded snapshot.
+/// Performs a stack-safe, zero-allocation-matching, paginated search over all files inside a
+/// loaded snapshot in deterministic sorted tree order.
 ///
 /// # Errors
 ///
@@ -354,51 +380,98 @@ pub async fn search_snapshot_files(
     let limit = request.limit;
 
     run_blocking(move || {
+        struct DirFrame<'a> {
+            subdirs: btree_map::Iter<'a, String, DirectoryNode>,
+            path_len: usize,
+            parent_matched_query: bool,
+        }
+
+        let query_has_slash = query_lower.as_deref().is_some_and(|q| q.contains('/'));
         let mut items = Vec::new();
         let mut total_matched = 0usize;
-        let mut dir_paths: Vec<String> = vec![String::new()];
-        let mut stack: Vec<(&DirectoryNode, usize)> = vec![(snapshot.get_tree(), 0)];
+        let mut current_dir_path = String::new();
+        let mut scratch_rel_path = String::new();
 
-        while let Some((dir, dir_idx)) = stack.pop() {
-            for (file_name, entry) in &dir.files {
-                if errors_only && !entry.is_err() {
-                    continue;
+        let mut scan_dir_files =
+            |dir: &DirectoryNode, dir_path: &str, dir_matched_query: bool| {
+                for (file_name, entry) in &dir.files {
+                    if errors_only && !entry.is_err() {
+                        continue;
+                    }
+                    if let Some(ext) = ext_lower.as_deref()
+                        && !file_matches_extension(file_name, ext)
+                    {
+                        continue;
+                    }
+
+                    if let Some(q) = query_lower.as_deref()
+                        && !dir_matched_query
+                    {
+                        let matched = if dir_path.is_empty() || !query_has_slash {
+                            contains_ignore_case(file_name, q)
+                        } else {
+                            scratch_rel_path.clear();
+                            scratch_rel_path.push_str(dir_path);
+                            scratch_rel_path.push('/');
+                            scratch_rel_path.push_str(file_name);
+                            contains_ignore_case(&scratch_rel_path, q)
+                        };
+                        if !matched {
+                            continue;
+                        }
+                    }
+
+                    let match_idx = total_matched;
+                    total_matched = total_matched.saturating_add(1);
+
+                    let within_page =
+                        match_idx >= offset && limit.is_none_or(|max_items| items.len() < max_items);
+                    if within_page {
+                        items.push(SnapshotFileRow {
+                            name: file_name.clone(),
+                            relative_path: join_relative_path(dir_path, file_name),
+                            parent_path: dir_path.to_owned(),
+                            entry: entry.clone(),
+                        });
+                    }
                 }
-                if let Some(ext) = ext_lower.as_deref()
-                    && !file_matches_extension(file_name, ext)
-                {
-                    continue;
+            };
+
+        let root = snapshot.get_tree();
+        scan_dir_files(root, &current_dir_path, false);
+
+        let mut stack = vec![DirFrame {
+            subdirs: root.sub_directories.iter(),
+            path_len: 0,
+            parent_matched_query: false,
+        }];
+
+        while let Some(top) = stack.last_mut() {
+            if let Some((child_name, child_dir)) = top.subdirs.next() {
+                let prev_len = current_dir_path.len();
+                if prev_len > 0 {
+                    current_dir_path.push('/');
                 }
+                current_dir_path.push_str(child_name);
 
-                let parent_path = &dir_paths[dir_idx];
-                let rel_path = join_relative_path(parent_path, file_name);
-                if let Some(q) = query_lower.as_deref()
-                    && !rel_path.to_lowercase().contains(q)
-                {
-                    continue;
-                }
+                let child_matched_query = top.parent_matched_query
+                    || query_lower
+                        .as_deref()
+                        .is_some_and(|q| contains_ignore_case(&current_dir_path, q));
 
-                let match_idx = total_matched;
-                total_matched = total_matched.saturating_add(1);
+                scan_dir_files(child_dir, &current_dir_path, child_matched_query);
 
-                let within_page =
-                    match_idx >= offset && limit.is_none_or(|max_items| items.len() < max_items);
-                if within_page {
-                    items.push(SnapshotFileRow {
-                        name: file_name.clone(),
-                        relative_path: rel_path,
-                        parent_path: parent_path.clone(),
-                        entry: entry.clone(),
+                if child_dir.sub_directories.is_empty() {
+                    current_dir_path.truncate(prev_len);
+                } else {
+                    stack.push(DirFrame {
+                        subdirs: child_dir.sub_directories.iter(),
+                        path_len: prev_len,
+                        parent_matched_query: child_matched_query,
                     });
                 }
-            }
-
-            // Push subdirectories in reverse BTreeMap order so DFS visits entries in sorted order.
-            for (child_name, child_dir) in dir.sub_directories.iter().rev() {
-                let child_rel = join_relative_path(&dir_paths[dir_idx], child_name);
-                let child_idx = dir_paths.len();
-                dir_paths.push(child_rel);
-                stack.push((child_dir, child_idx));
+            } else if let Some(finished) = stack.pop() {
+                current_dir_path.truncate(finished.path_len);
             }
         }
 
@@ -448,12 +521,18 @@ pub fn clear_snapshots(state: tauri::State<'_, AppState>) -> usize {
 pub async fn encrypt_snapshot_file(
     request: EncryptSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
-    let source = validate_non_empty_path(&request.source_path, "source_path")?.to_owned();
-    let destination =
-        validate_non_empty_path(&request.destination_path, "destination_path")?.to_owned();
-    let options = request.encryption.to_encryption_options()?;
+    let EncryptSnapshotFileRequest {
+        source_path,
+        destination_path,
+        encryption,
+    } = request;
 
-    run_blocking(move || FileManager::encrypt_file(source, destination, &options)).await
+    let _ = validate_non_empty_path(&source_path, "source_path")?;
+    let _ = validate_non_empty_path(&destination_path, "destination_path")?;
+    let options = encryption.to_encryption_options()?;
+    drop(encryption);
+
+    run_blocking(move || FileManager::encrypt_file(source_path, destination_path, &options)).await
 }
 
 /// Decrypts a password-protected `.hashed` archive on disk and writes an unencrypted `.hashed`
@@ -466,12 +545,17 @@ pub async fn encrypt_snapshot_file(
 pub async fn decrypt_snapshot_file(
     request: DecryptSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
-    let source = validate_non_empty_path(&request.source_path, "source_path")?.to_owned();
-    let destination =
-        validate_non_empty_path(&request.destination_path, "destination_path")?.to_owned();
-    let password = request.password;
+    let DecryptSnapshotFileRequest {
+        source_path,
+        destination_path,
+        password,
+    } = request;
 
-    run_blocking(move || FileManager::decrypt_file(source, destination, password.as_str())).await
+    let _ = validate_non_empty_path(&source_path, "source_path")?;
+    let _ = validate_non_empty_path(&destination_path, "destination_path")?;
+
+    run_blocking(move || FileManager::decrypt_file(source_path, destination_path, password.as_str()))
+        .await
 }
 
 /// Re-encrypts an encrypted `.hashed` archive on disk with a new password and/or updated Argon2id
@@ -485,14 +569,25 @@ pub async fn decrypt_snapshot_file(
 pub async fn reencrypt_snapshot_file(
     request: ReencryptSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
-    let source = validate_non_empty_path(&request.source_path, "source_path")?.to_owned();
-    let destination =
-        validate_non_empty_path(&request.destination_path, "destination_path")?.to_owned();
-    let current_password = request.current_password;
-    let new_options = request.new_encryption.to_encryption_options()?;
+    let ReencryptSnapshotFileRequest {
+        source_path,
+        destination_path,
+        current_password,
+        new_encryption,
+    } = request;
+
+    let _ = validate_non_empty_path(&source_path, "source_path")?;
+    let _ = validate_non_empty_path(&destination_path, "destination_path")?;
+    let new_options = new_encryption.to_encryption_options()?;
+    drop(new_encryption);
 
     run_blocking(move || {
-        FileManager::reencrypt_file(source, destination, current_password.as_str(), &new_options)
+        FileManager::reencrypt_file(
+            source_path,
+            destination_path,
+            current_password.as_str(),
+            &new_options,
+        )
     })
     .await
 }
@@ -508,17 +603,21 @@ pub async fn reencrypt_snapshot_file(
 pub async fn recompress_snapshot_file(
     request: RecompressSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
-    let source = validate_non_empty_path(&request.source_path, "source_path")?.to_owned();
-    let destination =
-        validate_non_empty_path(&request.destination_path, "destination_path")?.to_owned();
-    let compression = request.compression_level;
-    let password = request.password;
+    let RecompressSnapshotFileRequest {
+        source_path,
+        destination_path,
+        compression_level,
+        password,
+    } = request;
+
+    let _ = validate_non_empty_path(&source_path, "source_path")?;
+    let _ = validate_non_empty_path(&destination_path, "destination_path")?;
 
     run_blocking(move || {
         FileManager::recompress_file_with_password(
-            source,
-            destination,
-            compression,
+            source_path,
+            destination_path,
+            compression_level,
             password.as_deref_str(),
         )
     })
@@ -536,38 +635,40 @@ pub async fn recompress_snapshot_file(
 pub async fn migrate_snapshot_file(
     request: MigrateSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
-    let source = validate_non_empty_path(&request.source_path, "source_path")?.to_owned();
-    let password = request.password;
+    let MigrateSnapshotFileRequest {
+        source_path,
+        destination_path,
+        in_place,
+        create_backup,
+        password,
+    } = request;
 
-    if request.in_place {
-        if request.destination_path.is_some() {
+    let _ = validate_non_empty_path(&source_path, "source_path")?;
+
+    if in_place {
+        if destination_path.is_some() {
             return Err(BulkHashError::InvalidArgument(String::from(
                 "cannot specify 'destination_path' when 'in_place' is true",
             )));
         }
-        let create_backup = request.create_backup;
         run_blocking(move || {
             FileManager::migrate_file_in_place_with_password(
-                source,
+                source_path,
                 create_backup,
                 password.as_deref_str(),
             )
         })
         .await
     } else {
-        let dest = request
-            .destination_path
-            .as_deref()
-            .ok_or_else(|| {
-                BulkHashError::InvalidArgument(String::from(
-                    "must specify 'destination_path' or set 'in_place' to true",
-                ))
-            })
-            .and_then(|path| validate_non_empty_path(path, "destination_path"))?
-            .to_owned();
+        let dest = destination_path.ok_or_else(|| {
+            BulkHashError::InvalidArgument(String::from(
+                "must specify 'destination_path' or set 'in_place' to true",
+            ))
+        })?;
+        let _ = validate_non_empty_path(&dest, "destination_path")?;
 
         run_blocking(move || {
-            FileManager::migrate_file_with_password(source, dest, password.as_deref_str())
+            FileManager::migrate_file_with_password(source_path, dest, password.as_deref_str())
         })
         .await
     }

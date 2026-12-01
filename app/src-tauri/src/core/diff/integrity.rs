@@ -5,6 +5,7 @@ use crate::core::diff::live_compare::{
 use crate::core::diff::statistics::format_bytes;
 use crate::core::diff::tree_diff::{ComparisonOptions, DiffFileEntry, TreeComparer, TreeDiff};
 use crate::core::diff::warnings::WarningCode;
+use crate::core::diff::{for_each_ancestor_folder, normalize_rel_path};
 use crate::core::io::{bulk_hash_error::BulkHashError, directory_node::FileEntry};
 use crate::core::structs::bulk_hash_file_struct::BulkHashFileStruct;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -480,10 +481,38 @@ impl IntegrityReport {
     /// Looks up the [`IntegrityFinding`] for `relative_path` (accepting `/` or `\` separators).
     #[must_use]
     pub fn finding_for_path(&self, relative_path: &str) -> Option<&IntegrityFinding> {
-        let normalized = normalize_rel_path(relative_path);
-        self.findings
-            .iter()
-            .find(|finding| finding.relative_path == normalized)
+        let normalized = normalize_rel_path(relative_path, false);
+        if let Some(finding) = self.find_by_normalized_path(normalized.as_ref()) {
+            return Some(finding);
+        }
+        if relative_path.contains('\\') {
+            let slash_normalized = normalize_rel_path(relative_path, true);
+            return self.find_by_normalized_path(slash_normalized.as_ref());
+        }
+        None
+    }
+
+    fn find_by_normalized_path(&self, normalized: &str) -> Option<&IntegrityFinding> {
+        const ALL_KINDS: [IntegrityFindingKind; 5] = [
+            IntegrityFindingKind::SilentCorruption,
+            IntegrityFindingKind::ReadError,
+            IntegrityFindingKind::SizeHashInconsistency,
+            IntegrityFindingKind::UnchangedTimestampContentMismatch,
+            IntegrityFindingKind::TimestampRegressedContentMismatch,
+        ];
+
+        for kind in ALL_KINDS {
+            let confidence = kind.confidence();
+            if let Ok(idx) = self.findings.binary_search_by(|finding| {
+                confidence
+                    .cmp(&finding.confidence)
+                    .then_with(|| finding.kind.cmp(&kind))
+                    .then_with(|| finding.relative_path.as_str().cmp(normalized))
+            }) {
+                return Some(&self.findings[idx]);
+            }
+        }
+        None
     }
 
     /// Computes bottom-up [`FolderIntegritySummary`] overlays for every ancestor folder containing
@@ -493,16 +522,17 @@ impl IntegrityReport {
         let mut map: HashMap<&str, FolderIntegritySummary> = HashMap::new();
 
         for finding in &self.findings {
-            let parent = finding.parent_path.as_str();
-            let direct = map.entry(parent).or_default();
-            direct.direct_findings = direct.direct_findings.saturating_add(1);
-
-            let bytes = finding.right_size.or(finding.left_size).unwrap_or(0);
+            let bytes = finding_affected_bytes(finding.left_size, finding.right_size);
             let is_bitrot = finding.is_bitrot_suspect();
             let is_read_err = matches!(finding.kind, IntegrityFindingKind::ReadError);
+            let mut is_direct = true;
 
-            for_each_ancestor_folder(parent, |ancestor| {
+            for_each_ancestor_folder(finding.parent_path.as_str(), |ancestor| {
                 let entry = map.entry(ancestor).or_default();
+                if is_direct {
+                    entry.direct_findings = entry.direct_findings.saturating_add(1);
+                    is_direct = false;
+                }
                 entry.recursive_findings = entry.recursive_findings.saturating_add(1);
                 if is_bitrot {
                     entry.recursive_bitrot_suspects =
@@ -669,16 +699,28 @@ pub fn check_diff_integrity_with_options(
     let mut findings: Vec<IntegrityFinding> = Vec::new();
     let mut left_hash_lengths: BTreeSet<usize> = BTreeSet::new();
     let mut right_hash_lengths: BTreeSet<usize> = BTreeSet::new();
+    let mut any_pair_hash_len_mismatch = false;
+    let mut any_common_hashed_files = false;
+    let mut any_matching_common_hash = false;
     let tolerance = TimeDelta::from_std(options.timestamp_tolerance).unwrap_or(TimeDelta::MAX);
 
     for entry in diff.iter_files() {
-        if let Some(lh) = entry.left_hash() {
-            left_hash_lengths.insert(lh.len());
+        let lh = entry.left_hash().map(str::trim);
+        let rh = entry.right_hash().map(str::trim);
+        if let Some(h) = lh {
+            left_hash_lengths.insert(h.len());
         }
-        if let Some(rh) = entry.right_hash() {
-            right_hash_lengths.insert(rh.len());
+        if let Some(h) = rh {
+            right_hash_lengths.insert(h.len());
         }
-        inspect_diff_file(entry, options, tolerance, &mut summary, &mut findings);
+        if let (Some(l), Some(r)) = (lh, rh) {
+            any_common_hashed_files = true;
+            if l.len() != r.len() {
+                any_pair_hash_len_mismatch = true;
+            } else if l.eq_ignore_ascii_case(r) {
+                any_matching_common_hash = true;
+            }
+        }
     }
 
     let metadata_algo_mismatch = matches!(
@@ -688,17 +730,61 @@ pub fn check_diff_integrity_with_options(
     let disjoint_hash_lengths = !left_hash_lengths.is_empty()
         && !right_hash_lengths.is_empty()
         && left_hash_lengths.is_disjoint(&right_hash_lengths);
-    let algorithm_compatible = !diff.has_warning(WarningCode::DifferentHashAlgorithm)
-        && !diff.has_warning(WarningCode::InconsistentHashLengths)
-        && !metadata_algo_mismatch
-        && !disjoint_hash_lengths;
+    let mixed_hash_lengths = left_hash_lengths.len() > 1
+        || right_hash_lengths.len() > 1
+        || any_pair_hash_len_mismatch;
+    let declared_length_mismatch = diff
+        .left_info()
+        .algorithm
+        .is_some_and(|algo| left_hash_lengths.iter().any(|&len| len != algo.hex_len()))
+        || diff
+            .right_info()
+            .algorithm
+            .is_some_and(|algo| right_hash_lengths.iter().any(|&len| len != algo.hex_len()));
 
-    let mut reliability_notes = collect_reliability_notes(
-        diff,
-        algorithm_compatible,
-        &left_hash_lengths,
-        &right_hash_lengths,
-    );
+    let any_hashed_files = !left_hash_lengths.is_empty() || !right_hash_lengths.is_empty();
+    let has_any_metadata = diff.left_info().format_version.is_some()
+        || diff.right_info().format_version.is_some()
+        || diff.left_info().os.is_some()
+        || diff.right_info().os.is_some()
+        || diff.left_info().algorithm.is_some()
+        || diff.right_info().algorithm.is_some();
+    let unknown_algorithm = diff.has_warning(WarningCode::UnknownHashAlgorithm)
+        || (any_hashed_files
+            && has_any_metadata
+            && (diff.left_info().algorithm.is_none() || diff.right_info().algorithm.is_none()));
+    let unverified_unknown_algorithm =
+        unknown_algorithm && any_common_hashed_files && !any_matching_common_hash;
+
+    let hard_incompatibility = diff.has_warning(WarningCode::DifferentHashAlgorithm)
+        || diff.has_warning(WarningCode::InconsistentHashLengths)
+        || metadata_algo_mismatch
+        || disjoint_hash_lengths
+        || mixed_hash_lengths
+        || declared_length_mismatch;
+    let compatibility = if hard_incompatibility {
+        AlgorithmCompatibility::IncompatibleOrMixedLengths
+    } else if unverified_unknown_algorithm {
+        AlgorithmCompatibility::UnverifiedUnknownAlgorithm
+    } else if unknown_algorithm {
+        AlgorithmCompatibility::CompatibleUnknownMetadata
+    } else {
+        AlgorithmCompatibility::Compatible
+    };
+    let algorithm_compatible = compatibility.is_compatible();
+
+    for entry in diff.iter_files() {
+        inspect_diff_file(
+            entry,
+            algorithm_compatible,
+            options,
+            tolerance,
+            &mut summary,
+            &mut findings,
+        );
+    }
+
+    let mut reliability_notes = collect_reliability_notes(diff, compatibility);
 
     if summary.unverifiable_missing_timestamp_files > 0 {
         reliability_notes.push(format!(
@@ -818,34 +904,42 @@ pub fn check_archive_integrity_live(
     })
 }
 
+#[derive(Clone, Copy)]
+enum AlgorithmCompatibility {
+    Compatible,
+    CompatibleUnknownMetadata,
+    IncompatibleOrMixedLengths,
+    UnverifiedUnknownAlgorithm,
+}
+
+impl AlgorithmCompatibility {
+    const fn is_compatible(self) -> bool {
+        matches!(self, Self::Compatible | Self::CompatibleUnknownMetadata)
+    }
+}
+
 fn collect_reliability_notes(
     diff: &TreeDiff,
-    algorithm_compatible: bool,
-    left_hash_lengths: &BTreeSet<usize>,
-    right_hash_lengths: &BTreeSet<usize>,
+    compatibility: AlgorithmCompatibility,
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    if !algorithm_compatible {
-        notes.push(String::from(
-            "Baseline and target used incompatible hash algorithms or disjoint hash lengths; bitrot findings are not reliable.",
-        ));
-    }
-
-    let any_hashed_files = !left_hash_lengths.is_empty() || !right_hash_lengths.is_empty();
-    let has_any_metadata = diff.left_info().format_version.is_some()
-        || diff.right_info().format_version.is_some()
-        || diff.left_info().os.is_some()
-        || diff.right_info().os.is_some()
-        || diff.left_info().algorithm.is_some()
-        || diff.right_info().algorithm.is_some();
-    let unknown_algorithm = algorithm_compatible
-        && any_hashed_files
-        && has_any_metadata
-        && (diff.left_info().algorithm.is_none() || diff.right_info().algorithm.is_none());
-    if diff.has_warning(WarningCode::UnknownHashAlgorithm) || unknown_algorithm {
-        notes.push(String::from(
-            "Hash algorithm metadata is missing for at least one side; ensure both sides were hashed with the same algorithm.",
-        ));
+    match compatibility {
+        AlgorithmCompatibility::IncompatibleOrMixedLengths => {
+            notes.push(String::from(
+                "Baseline and target used incompatible hash algorithms or inconsistent/mixed hash lengths; hash-based bitrot findings are not reliable and were suppressed.",
+            ));
+        }
+        AlgorithmCompatibility::UnverifiedUnknownAlgorithm => {
+            notes.push(String::from(
+                "Hash algorithm metadata is missing for at least one side and no common file hashes matched; unable to distinguish bitrot from an algorithm mismatch, so hash-based bitrot findings were suppressed.",
+            ));
+        }
+        AlgorithmCompatibility::CompatibleUnknownMetadata => {
+            notes.push(String::from(
+                "Hash algorithm metadata is missing for at least one side; ensure both sides were hashed with the same algorithm.",
+            ));
+        }
+        AlgorithmCompatibility::Compatible => {}
     }
 
     let os_mismatch = matches!(
@@ -878,6 +972,7 @@ fn collect_reliability_notes(
 
 fn inspect_diff_file(
     entry: &DiffFileEntry,
+    algorithm_compatible: bool,
     options: &IntegrityCheckOptions,
     tolerance: TimeDelta,
     summary: &mut IntegritySummary,
@@ -894,7 +989,10 @@ fn inspect_diff_file(
 
     summary.total_common_files = summary.total_common_files.saturating_add(1);
 
-    match (left.hash(), right.hash()) {
+    let left_hash = entry.left_hash().map(str::trim);
+    let right_hash = entry.right_hash().map(str::trim);
+
+    match (left_hash, right_hash) {
         (None, _) => {
             summary.unverifiable_baseline_error_files =
                 summary.unverifiable_baseline_error_files.saturating_add(1);
@@ -915,6 +1013,14 @@ fn inspect_diff_file(
                     findings,
                 );
             }
+        }
+        (Some(_), Some(_)) if !algorithm_compatible => {
+            // Hash comparison is unreliable (incompatible algorithms, mixed/disjoint hash lengths,
+            // or unverified unknown algorithm); suppress false-positive bitrot findings.
+        }
+        (Some(lh), Some(rh)) if lh.len() != rh.len() => {
+            // Defensive per-file guard: hashes of differing lengths cannot represent the same
+            // algorithm and must never be flagged as bitrot.
         }
         (Some(lh), Some(rh)) if lh.eq_ignore_ascii_case(rh) => {
             if let (Some(ls), Some(rs)) = (left.size(), right.size())
@@ -1068,9 +1174,8 @@ fn record_finding(
 
     let left_size = entry.left().and_then(FileEntry::size);
     let right_size = entry.right().and_then(FileEntry::size);
-    if let Some(bytes) = right_size.or(left_size) {
-        summary.affected_bytes = summary.affected_bytes.saturating_add(bytes);
-    }
+    let bytes = finding_affected_bytes(left_size, right_size);
+    summary.affected_bytes = summary.affected_bytes.saturating_add(bytes);
 
     let rel_path = entry.relative_path().to_string();
     let parent_path = match rel_path.rsplit_once('/') {
@@ -1095,38 +1200,24 @@ fn record_finding(
     });
 }
 
+const fn finding_affected_bytes(left_size: Option<u64>, right_size: Option<u64>) -> u64 {
+    match (right_size, left_size) {
+        (Some(0), Some(ls)) if ls > 0 => ls,
+        (Some(rs), _) => rs,
+        (None, Some(ls)) => ls,
+        (None, None) => 0,
+    }
+}
+
 fn compute_timestamp_delta(
     left: DateTime<Utc>,
     right: DateTime<Utc>,
     ignore_subsec: bool,
 ) -> TimeDelta {
+    let delta = right.signed_duration_since(left);
     if ignore_subsec {
-        TimeDelta::seconds(right.timestamp().saturating_sub(left.timestamp()))
+        TimeDelta::seconds(delta.num_seconds())
     } else {
-        right.signed_duration_since(left)
-    }
-}
-
-fn normalize_rel_path(path: &str) -> String {
-    path.split(['/', '\\'])
-        .filter(|segment| !segment.is_empty() && *segment != ".")
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-fn for_each_ancestor_folder<'a>(folder_rel_path: &'a str, mut visit: impl FnMut(&'a str)) {
-    if folder_rel_path.is_empty() {
-        visit("");
-        return;
-    }
-
-    let mut current = folder_rel_path;
-    loop {
-        visit(current);
-        let Some((parent, _)) = current.rsplit_once('/') else {
-            visit("");
-            break;
-        };
-        current = parent;
+        delta
     }
 }

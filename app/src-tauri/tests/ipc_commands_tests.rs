@@ -15,8 +15,9 @@ use bulk_hash_lib::{
     },
     core::{
         diff::{
-            BitrotConfidence, DiffStatistics, FileStatus, FolderStatus, FolderStorageStats,
-            IntegrityFindingKind, IntegrityStatus, PrecheckReport, TreeDiff, WarningCode,
+            BitrotConfidence, DiffStatistics, FileStatus, FileStatusDetail, FolderStatus,
+            FolderStorageStats, IntegrityFindingKind, IntegrityStatus, PrecheckReport, TreeDiff,
+            WarningCode,
         },
         hash_manager::HashAlgorithm,
         io::{
@@ -1427,8 +1428,8 @@ fn ipc_error_paths_ignore_files_archive_diff_and_secret_redaction() {
     let ignore_file = fixture.path().join(".bulkhashignore");
     fs::write(&ignore_file, "# comment\n*.tmp\n").expect("write ignore file");
 
-    let dir_a_str = dir_a.to_string_lossy().into_owned();
-    let dir_b_str = dir_b.to_string_lossy().into_owned();
+    let left_dir_path = dir_a.to_string_lossy().into_owned();
+    let right_dir_path = dir_b.to_string_lossy().into_owned();
     let ignore_file_str = ignore_file.to_string_lossy().into_owned();
     let arch_a = out_dir.join("a.hashed").to_string_lossy().into_owned();
     let arch_b_enc = out_dir.join("b_enc.hashed").to_string_lossy().into_owned();
@@ -1441,7 +1442,7 @@ fn ipc_error_paths_ignore_files_archive_diff_and_secret_redaction() {
             "scan_directory",
             json!({
                 "request": {
-                    "path": dir_a_str,
+                    "path": left_dir_path,
                     "ignore": {
                         "ignore_files": [ignore_file_str],
                         "case_insensitive": true
@@ -1460,7 +1461,7 @@ fn ipc_error_paths_ignore_files_archive_diff_and_secret_redaction() {
             "scan_directory",
             json!({
                 "request": {
-                    "path": dir_b_str,
+                    "path": right_dir_path,
                     "store_in_session": false,
                     "save_to_path": arch_b_enc,
                     "encryption": {
@@ -1588,5 +1589,385 @@ fn ipc_error_paths_ignore_files_archive_diff_and_secret_redaction() {
             }),
         );
         assert_eq!(err_migrate_conflict["kind"], "InvalidArgument");
+    });
+}
+
+#[test]
+fn ipc_regression_path_traversal_policy_detail_save_meta_cas_and_unicode_search() {
+    let fixture = TempDir::new("ipc_regressions");
+    let left_dir = fixture.path().join("left");
+    let right_dir = fixture.path().join("right");
+    let out_dir = fixture.path().join("out");
+    fs::create_dir_all(left_dir.join("Unter")).expect("create left Unter");
+    fs::create_dir_all(right_dir.join("Unter")).expect("create right Unter");
+    fs::create_dir_all(&out_dir).expect("create out");
+
+    let t1 = UNIX_EPOCH + Duration::from_secs(1_730_000_000);
+    let t2 = UNIX_EPOCH + Duration::from_secs(1_730_003_600);
+
+    let left_meta_file = left_dir.join("meta_only.txt");
+    let right_meta_file = right_dir.join("meta_only.txt");
+    fs::write(&left_meta_file, b"identical payload").expect("write left meta_only");
+    fs::write(&right_meta_file, b"identical payload").expect("write right meta_only");
+    File::options()
+        .write(true)
+        .open(&left_meta_file)
+        .expect("open left")
+        .set_modified(t1)
+        .expect("set t1");
+    File::options()
+        .write(true)
+        .open(&right_meta_file)
+        .expect("open right")
+        .set_modified(t2)
+        .expect("set t2");
+
+    fs::write(left_dir.join("Unter").join("Äpfel.TXT"), b"unicode file").expect("write left unicode");
+    fs::write(left_dir.join("Unter").join("birne.log"), b"parent match").expect("write left birne");
+    fs::write(right_dir.join("Unter").join("Äpfel.TXT"), b"unicode file")
+        .expect("write right unicode");
+    fs::write(right_dir.join("Unter").join("birne.log"), b"parent match")
+        .expect("write right birne");
+
+    let left_path_str = left_dir.to_string_lossy().into_owned();
+    let right_path_str = right_dir.to_string_lossy().into_owned();
+    let enc_save_path = out_dir
+        .join("saved_encrypted.hashed")
+        .to_string_lossy()
+        .into_owned();
+    let scan_enc_path = out_dir
+        .join("scanned_encrypted.hashed")
+        .to_string_lossy()
+        .into_owned();
+
+    run_mock_ipc(AppState::new(), move |app_handle, webview, origin| {
+        // 1. Scan left unencrypted, then save encrypted with `update_source_path: true` and verify
+        //    the in-memory session snapshot summary & details immediately reflect encryption + level.
+        let left_scan: ScanDirectoryResponse = invoke_ok(
+            webview,
+            origin,
+            "scan_directory",
+            json!({
+                "request": {
+                    "path": left_path_str,
+                    "algorithm": "Blake3"
+                }
+            }),
+        );
+        let left_snap_id = left_scan.snapshot_id.expect("left snap id");
+        assert!(!left_scan.summary.expect("left summary").encrypted);
+
+        let saved_resp: SaveSnapshotResponse = invoke_ok(
+            webview,
+            origin,
+            "save_snapshot",
+            json!({
+                "request": {
+                    "snapshot_id": left_snap_id,
+                    "destination_path": enc_save_path,
+                    "compression_level": 9,
+                    "update_source_path": true,
+                    "encryption": {
+                        "password": "save-meta-secret",
+                        "kdf_params": fast_kdf_json()
+                    }
+                }
+            }),
+        );
+        assert!(saved_resp.encrypted);
+        assert!(saved_resp.summary.encrypted);
+        assert_eq!(saved_resp.summary.compression_level, Some(CompressionLevel::BEST));
+        assert_eq!(saved_resp.summary.source_path.as_deref(), Some(enc_save_path.as_str()));
+
+        let details: SnapshotDetailsResponse = invoke_ok(
+            webview,
+            origin,
+            "get_snapshot_details",
+            json!({ "snapshot_id": left_snap_id }),
+        );
+        assert!(details.summary.encrypted);
+        assert_eq!(details.summary.compression_level, Some(CompressionLevel::BEST));
+        assert!(details.meta.is_encrypted());
+
+        // Scan right directly to an encrypted archive with `store_in_session: true`.
+        let right_scan: ScanDirectoryResponse = invoke_ok(
+            webview,
+            origin,
+            "scan_directory",
+            json!({
+                "request": {
+                    "path": right_path_str,
+                    "algorithm": "Blake3",
+                    "save_to_path": scan_enc_path,
+                    "compression_level": 1,
+                    "encryption": {
+                        "password": "scan-meta-secret",
+                        "kdf_params": fast_kdf_json()
+                    }
+                }
+            }),
+        );
+        let right_snap_id = right_scan.snapshot_id.expect("right snap id");
+        let right_summary = right_scan.summary.expect("right summary");
+        assert!(right_summary.encrypted);
+        assert_eq!(right_summary.compression_level, Some(CompressionLevel::FAST));
+
+        // 2. `search_snapshot_files` iterative DFS: slash queries, parent-directory matching, and
+        //    Unicode case-insensitive matching.
+        let slash_unicode: SearchSnapshotFilesResponse = invoke_ok(
+            webview,
+            origin,
+            "search_snapshot_files",
+            json!({
+                "request": {
+                    "snapshot_id": left_snap_id,
+                    "query": "unter/äpfel"
+                }
+            }),
+        );
+        assert_eq!(slash_unicode.total_matched, 1);
+        assert_eq!(slash_unicode.items[0].relative_path, "Unter/Äpfel.TXT");
+
+        let parent_match: SearchSnapshotFilesResponse = invoke_ok(
+            webview,
+            origin,
+            "search_snapshot_files",
+            json!({
+                "request": {
+                    "snapshot_id": left_snap_id,
+                    "query": "UNTER"
+                }
+            }),
+        );
+        assert_eq!(parent_match.total_matched, 2);
+        let parent_names: Vec<&str> = parent_match
+            .items
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect();
+        assert_eq!(parent_names, vec!["birne.log", "Äpfel.TXT"]);
+
+        // 3. `get_diff_file_detail` respects active `FileStatusPolicy` after `reclassify_diff`,
+        //    idempotent `reclassify_diff` fast path works, and `replace_diff_if_revision` rejects
+        //    stale revisions.
+        let cmp: CompareSnapshotsResponse = invoke_ok(
+            webview,
+            origin,
+            "compare_snapshots",
+            json!({
+                "request": {
+                    "left": { "kind": "loaded", "snapshot_id": left_snap_id },
+                    "right": { "kind": "loaded", "snapshot_id": right_snap_id }
+                }
+            }),
+        );
+        let diff_id = cmp.diff_id.expect("diff id");
+
+        let detail_before: DiffFileDetailResponse = invoke_ok(
+            webview,
+            origin,
+            "get_diff_file_detail",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "relative_path": "meta_only.txt"
+                }
+            }),
+        );
+        assert_eq!(detail_before.entry.status(), FileStatus::Modified);
+        assert!(matches!(
+            detail_before.status_detail,
+            FileStatusDetail::Modified {
+                content_changed: false,
+                modified_changed: Some(true),
+                ..
+            }
+        ));
+
+        let reclass: ReclassifyDiffResponse = invoke_ok(
+            webview,
+            origin,
+            "reclassify_diff",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "policy": {
+                        "treat_metadata_only_as_modified": false,
+                        "treat_single_side_errors_as_error": true
+                    }
+                }
+            }),
+        );
+        assert_eq!(reclass.statistics.files.modified, 0);
+        assert_eq!(reclass.statistics.files.unchanged, 3);
+
+        let detail_after: DiffFileDetailResponse = invoke_ok(
+            webview,
+            origin,
+            "get_diff_file_detail",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "relative_path": "meta_only.txt"
+                }
+            }),
+        );
+        assert_eq!(detail_after.entry.status(), FileStatus::Unchanged);
+        assert!(matches!(
+            detail_after.status_detail,
+            FileStatusDetail::Unchanged {
+                metadata_differs: true,
+                ..
+            }
+        ));
+
+        // Second identical `reclassify_diff` hits the idempotent fast path.
+        let reclass_same: ReclassifyDiffResponse = invoke_ok(
+            webview,
+            origin,
+            "reclassify_diff",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "policy": {
+                        "treat_metadata_only_as_modified": false,
+                        "treat_single_side_errors_as_error": true
+                    }
+                }
+            }),
+        );
+        assert_eq!(reclass_same.statistics, reclass.statistics);
+        assert_eq!(reclass_same.options, reclass.options);
+
+        // Verify `AppState::replace_diff_if_revision` optimistic CAS directly.
+        let state = app_handle.state::<AppState>();
+        let (diff_arc, rev0) = state
+            .get_diff_with_revision(diff_id)
+            .expect("get diff with revision");
+        let swapped = state
+            .replace_diff_if_revision(diff_id, rev0, (*diff_arc).clone())
+            .expect("cas swap");
+        assert!(swapped.is_some());
+        let stale_swap = state
+            .replace_diff_if_revision(diff_id, rev0, (*diff_arc).clone())
+            .expect("stale cas check");
+        assert!(stale_swap.is_none());
+
+        // 4. Path traversal (`..`) and NUL-byte (`\0`) rejection across IPC commands.
+        for bad_rel in ["Unter/../secret", r"Unter\..\secret", "Unter/a\0b.txt"] {
+            let snap_dir_err = invoke_err_json(
+                webview,
+                origin,
+                "get_snapshot_directory",
+                json!({ "request": { "snapshot_id": left_snap_id, "relative_path": bad_rel } }),
+            );
+            assert_eq!(snap_dir_err["kind"], "InvalidArgument", "snapshot_dir: {bad_rel}");
+
+            let snap_file_err = invoke_err_json(
+                webview,
+                origin,
+                "get_snapshot_file",
+                json!({ "request": { "snapshot_id": left_snap_id, "relative_path": bad_rel } }),
+            );
+            assert_eq!(snap_file_err["kind"], "InvalidArgument", "snapshot_file: {bad_rel}");
+
+            let diff_dir_err = invoke_err_json(
+                webview,
+                origin,
+                "get_diff_directory",
+                json!({ "request": { "diff_id": diff_id, "relative_path": bad_rel } }),
+            );
+            assert_eq!(diff_dir_err["kind"], "InvalidArgument", "diff_dir: {bad_rel}");
+
+            let diff_file_err = invoke_err_json(
+                webview,
+                origin,
+                "get_diff_file_detail",
+                json!({ "request": { "diff_id": diff_id, "relative_path": bad_rel } }),
+            );
+            assert_eq!(diff_file_err["kind"], "InvalidArgument", "diff_file: {bad_rel}");
+
+            let diff_stats_err = invoke_err_json(
+                webview,
+                origin,
+                "get_diff_statistics",
+                json!({ "request": { "diff_id": diff_id, "relative_path": bad_rel } }),
+            );
+            assert_eq!(diff_stats_err["kind"], "InvalidArgument", "diff_stats: {bad_rel}");
+
+            let storage_err = invoke_err_json(
+                webview,
+                origin,
+                "get_diff_folder_storage_stats",
+                json!({
+                    "request": {
+                        "diff_id": diff_id,
+                        "mode": "children",
+                        "parent_relative_path": bad_rel
+                    }
+                }),
+            );
+            assert_eq!(storage_err["kind"], "InvalidArgument", "folder_storage: {bad_rel}");
+        }
+
+        for bad_fs in ["/tmp/../etc/passwd.hashed", "dir\0bad.hashed"] {
+            let err_insp = invoke_err_json(
+                webview,
+                origin,
+                "inspect_snapshot",
+                json!({ "path": bad_fs }),
+            );
+            assert_eq!(err_insp["kind"], "InvalidArgument", "inspect: {bad_fs}");
+
+            let err_load = invoke_err_json(
+                webview,
+                origin,
+                "load_snapshot",
+                json!({ "request": { "path": bad_fs } }),
+            );
+            assert_eq!(err_load["kind"], "InvalidArgument", "load: {bad_fs}");
+
+            let err_scan_ign = invoke_err_json(
+                webview,
+                origin,
+                "scan_directory",
+                json!({
+                    "request": {
+                        "path": left_path_str,
+                        "ignore": { "ignore_files": [bad_fs] }
+                    }
+                }),
+            );
+            assert_eq!(err_scan_ign["kind"], "InvalidArgument", "scan ignore_files: {bad_fs}");
+
+            let err_save_dest = invoke_err_json(
+                webview,
+                origin,
+                "save_snapshot",
+                json!({
+                    "request": {
+                        "snapshot_id": left_snap_id,
+                        "destination_path": bad_fs
+                    }
+                }),
+            );
+            assert_eq!(err_save_dest["kind"], "InvalidArgument", "save dest: {bad_fs}");
+
+            let err_live_ign = invoke_err_json(
+                webview,
+                origin,
+                "precheck_live_compare",
+                json!({
+                    "request": {
+                        "baseline": { "kind": "loaded", "snapshot_id": left_snap_id },
+                        "target_path": right_path_str,
+                        "options": {
+                            "ignore_override": { "ignore_files": [bad_fs] }
+                        }
+                    }
+                }),
+            );
+            assert_eq!(err_live_ign["kind"], "InvalidArgument", "live ignore_files: {bad_fs}");
+        }
     });
 }

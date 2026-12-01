@@ -1,5 +1,6 @@
 use crate::app::{
     commands::{
+        contains_ignore_case,
         dto::{
             CheckIntegrityRequest, CheckLiveIntegrityRequest, CompareLiveFolderRequest,
             CompareLiveFolderResponse, CompareSnapshotsRequest, CompareSnapshotsResponse,
@@ -12,14 +13,14 @@ use crate::app::{
             ReclassifyDiffRequest, ReclassifyDiffResponse, SecretString, SnapshotInput,
         },
         file_matches_extension, normalize_extension_filter, normalize_relative_path,
-        normalize_search_query, run_blocking, validate_non_empty_path,
+        normalize_search_query, run_blocking, validate_ignore_config, validate_non_empty_path,
     },
     state::{AppState, LoadedDiffSummary, ScanJobKind},
 };
 use crate::core::{
     diff::{
-        DiffStatistics, FileStatusFilter, FolderStatusFilter, FolderStorageStats,
-        LiveComparisonResult, PrecheckReport, TreeComparer, TreeDiff,
+        DiffDirectoryNode, DiffStatistics, FileStatusFilter, FolderStatusFilter,
+        FolderStorageStats, LiveComparisonResult, PrecheckReport, TreeComparer, TreeDiff,
         check_diff_integrity_with_options, compare_archive_with_folder_with_options,
         compare_snapshot_with_folder_with_options, find_duplicates_in_archive_with_password,
         find_duplicates_in_diff_with_options, find_duplicates_in_snapshot_with_options,
@@ -36,6 +37,9 @@ use crate::core::{
     structs::bulk_hash_file_struct::BulkHashFileStruct,
 };
 use std::sync::Arc;
+use tauri::ipc::{InvokeResponseBody, Response};
+
+const MAX_RECLASSIFY_ATTEMPTS: usize = 8;
 
 enum ResolvedSnapshotSource {
     Loaded {
@@ -49,22 +53,47 @@ enum ResolvedSnapshotSource {
 }
 
 impl ResolvedSnapshotSource {
-    fn from_input(state: &AppState, input: SnapshotInput, field_name: &str) -> Result<Self, BulkHashError> {
+    fn from_input(
+        state: &AppState,
+        input: SnapshotInput,
+        field_name: &str,
+    ) -> Result<Self, BulkHashError> {
         match input {
             SnapshotInput::Loaded { snapshot_id } => {
-                let snapshot = state.get_snapshot(snapshot_id)?;
-                let label = state
-                    .get_snapshot_summary(snapshot_id)
-                    .ok()
-                    .and_then(|summary| summary.source_path)
+                let (snapshot, summary, _) = state.get_snapshot_record(snapshot_id)?;
+                let label = summary
+                    .source_path
                     .unwrap_or_else(|| format!("snapshot:{snapshot_id}"));
                 Ok(Self::Loaded { snapshot, label })
             }
             SnapshotInput::File { path, password } => {
-                let valid = validate_non_empty_path(&path, field_name)?.to_owned();
+                let _ = validate_non_empty_path(&path, field_name)?;
+                Ok(Self::File { path, password })
+            }
+        }
+    }
+
+    /// Resolves a snapshot input for passwordless precheck commands, dropping and zeroizing any
+    /// caller-supplied `SecretString` immediately before `.await`.
+    fn from_input_passwordless(
+        state: &AppState,
+        input: SnapshotInput,
+        field_name: &str,
+    ) -> Result<Self, BulkHashError> {
+        match input {
+            SnapshotInput::Loaded { snapshot_id } => {
+                let (snapshot, summary, _) = state.get_snapshot_record(snapshot_id)?;
+                let label = summary
+                    .source_path
+                    .unwrap_or_else(|| format!("snapshot:{snapshot_id}"));
+                Ok(Self::Loaded { snapshot, label })
+            }
+            SnapshotInput::File { path, password } => {
+                drop(password);
+                let _ = validate_non_empty_path(&path, field_name)?;
                 Ok(Self::File {
-                    path: valid,
-                    password,
+                    path,
+                    password: None,
                 })
             }
         }
@@ -92,6 +121,7 @@ impl ResolvedSnapshotSource {
                     Some(secret) => FileManager::open_file_with_password(&path, secret.as_str())?,
                     None => FileManager::open_file(&path)?,
                 };
+                drop(password);
                 Ok(Arc::new(loaded))
             }
         }
@@ -110,42 +140,67 @@ fn finalize_comparison_response(
     state: &AppState,
     diff: TreeDiff,
     statistics: DiffStatistics,
+    inline_root: Option<DiffDirectoryNode>,
     opts: DiffFinalizeOptions,
 ) -> CompareSnapshotsResponse {
-    let options = diff.options().clone();
-    let left_info = diff.left_info().clone();
-    let right_info = diff.right_info().clone();
-    let warnings = diff.warnings().to_vec();
-    let truncated = diff.is_truncated();
-    let is_identical = diff.is_identical();
-    let root = opts.include_tree.then(|| diff.root().clone());
+    if opts.store_in_session {
+        let options = diff.options().clone();
+        let left_info = diff.left_info().clone();
+        let right_info = diff.right_info().clone();
+        let warnings = diff.warnings().to_vec();
+        let truncated = diff.is_truncated();
+        let is_identical = diff.is_identical();
+        let root = inline_root.or_else(|| opts.include_tree.then(|| diff.root().clone()));
 
-    let (diff_id, summary) = if opts.store_in_session {
-        let id = state.insert_diff(opts.left_label, opts.right_label, opts.is_live_comparison, diff);
-        let summary = state.get_diff_summary(id).ok();
-        (Some(id), summary)
+        let (id, summary) = state.insert_diff_with_summary(
+            opts.left_label,
+            opts.right_label,
+            opts.is_live_comparison,
+            diff,
+        );
+
+        CompareSnapshotsResponse {
+            diff_id: Some(id),
+            summary: Some(summary),
+            options,
+            left_info,
+            right_info,
+            statistics,
+            warnings,
+            truncated,
+            is_identical,
+            root,
+        }
     } else {
-        (None, None)
-    };
+        let is_identical = diff.is_identical();
+        let TreeDiff {
+            root,
+            options,
+            left_info,
+            right_info,
+            warnings,
+            truncated,
+        } = diff;
 
-    CompareSnapshotsResponse {
-        diff_id,
-        summary,
-        options,
-        left_info,
-        right_info,
-        statistics,
-        warnings,
-        truncated,
-        is_identical,
-        root,
+        CompareSnapshotsResponse {
+            diff_id: None,
+            summary: None,
+            options,
+            left_info,
+            right_info,
+            statistics,
+            warnings,
+            truncated,
+            is_identical,
+            root: opts.include_tree.then_some(root),
+        }
     }
 }
 
-fn extract_live_scan_info(live: &LiveComparisonResult) -> LiveScanInfo {
-    LiveScanInfo {
-        target_path: live.target_path.clone(),
-        live_meta: live.live_meta.clone(),
+fn into_live_parts(live: LiveComparisonResult) -> (LiveScanInfo, TreeDiff, DiffStatistics) {
+    let live_scan = LiveScanInfo {
+        target_path: live.target_path,
+        live_meta: live.live_meta,
         effective_algorithm: live.effective_algorithm,
         inherited_algorithm: live.inherited_algorithm,
         inherited_ignore_list: live.inherited_ignore_list,
@@ -153,7 +208,8 @@ fn extract_live_scan_info(live: &LiveComparisonResult) -> LiveScanInfo {
         live_ignored_count: live.live_ignored_count,
         live_hidden_skipped_count: live.live_hidden_skipped_count,
         live_paused_time: live.live_paused_time,
-    }
+    };
+    (live_scan, live.diff, live.statistics)
 }
 
 fn precheck_loaded_and_archive(
@@ -230,8 +286,9 @@ pub async fn precheck_diff(
     state: tauri::State<'_, AppState>,
     request: PrecheckDiffRequest,
 ) -> Result<PrecheckReport, BulkHashError> {
-    let left = ResolvedSnapshotSource::from_input(&state, request.left, "left.path")?;
-    let right = ResolvedSnapshotSource::from_input(&state, request.right, "right.path")?;
+    let PrecheckDiffRequest { left, right } = request;
+    let left = ResolvedSnapshotSource::from_input_passwordless(&state, left, "left.path")?;
+    let right = ResolvedSnapshotSource::from_input_passwordless(&state, right, "right.path")?;
 
     run_blocking(move || match (left, right) {
         (
@@ -272,21 +329,29 @@ pub async fn compare_snapshots(
     state: tauri::State<'_, AppState>,
     request: CompareSnapshotsRequest,
 ) -> Result<CompareSnapshotsResponse, BulkHashError> {
-    let left = ResolvedSnapshotSource::from_input(&state, request.left, "left.path")?;
-    let right = ResolvedSnapshotSource::from_input(&state, request.right, "right.path")?;
+    let CompareSnapshotsRequest {
+        left,
+        right,
+        options,
+        store_in_session,
+        include_tree,
+    } = request;
+
+    let left = ResolvedSnapshotSource::from_input(&state, left, "left.path")?;
+    let right = ResolvedSnapshotSource::from_input(&state, right, "right.path")?;
     let left_label = Some(left.label());
     let right_label = Some(right.label());
-    let options = request.options;
-    let store_in_session = request.store_in_session;
-    let include_tree = request.include_tree;
 
-    let (diff, statistics) = run_blocking(move || {
-        let left_snap = left.load()?;
-        let right_snap = right.load()?;
-        let comparer = TreeComparer::with_options(options);
-        let diff = comparer.compare_snapshots(&left_snap, &right_snap);
+    let (diff, statistics, inline_root) = run_blocking(move || {
+        let diff = {
+            let left_snap = left.load()?;
+            let right_snap = right.load()?;
+            TreeComparer::with_options(options).compare_snapshots(&left_snap, &right_snap)
+        };
+        // Drop both snapshots immediately after diffing before computing statistics or cloning.
         let statistics = diff.statistics();
-        Ok((diff, statistics))
+        let inline_root = (store_in_session && include_tree).then(|| diff.root().clone());
+        Ok((diff, statistics, inline_root))
     })
     .await?;
 
@@ -294,6 +359,7 @@ pub async fn compare_snapshots(
         &state,
         diff,
         statistics,
+        inline_root,
         DiffFinalizeOptions {
             left_label,
             right_label,
@@ -316,16 +382,28 @@ pub async fn precheck_live_compare(
     state: tauri::State<'_, AppState>,
     request: PrecheckLiveCompareRequest,
 ) -> Result<PrecheckReport, BulkHashError> {
-    let target_path = validate_non_empty_path(&request.target_path, "target_path")?.to_owned();
-    let baseline = ResolvedSnapshotSource::from_input(&state, request.baseline, "baseline.path")?;
-    let live_options = request.options.to_live_options(None)?;
+    let PrecheckLiveCompareRequest {
+        baseline,
+        target_path,
+        options,
+    } = request;
 
-    run_blocking(move || match baseline {
-        ResolvedSnapshotSource::Loaded { snapshot, .. } => {
-            precheck_snapshot_with_folder(&snapshot, &target_path, &live_options)
-        }
-        ResolvedSnapshotSource::File { path, .. } => {
-            precheck_archive_with_folder(&path, &target_path, &live_options)
+    let _ = validate_non_empty_path(&target_path, "target_path")?;
+    let baseline =
+        ResolvedSnapshotSource::from_input_passwordless(&state, baseline, "baseline.path")?;
+    if let Some(ref ignore_cfg) = options.ignore_override {
+        validate_ignore_config(ignore_cfg, "options.ignore_override.ignore_files")?;
+    }
+
+    run_blocking(move || {
+        let live_options = options.to_live_options(None)?;
+        match baseline {
+            ResolvedSnapshotSource::Loaded { snapshot, .. } => {
+                precheck_snapshot_with_folder(&snapshot, &target_path, &live_options)
+            }
+            ResolvedSnapshotSource::File { path, .. } => {
+                precheck_archive_with_folder(&path, &target_path, &live_options)
+            }
         }
     })
     .await
@@ -344,21 +422,27 @@ pub async fn compare_live_folder(
     state: tauri::State<'_, AppState>,
     request: CompareLiveFolderRequest,
 ) -> Result<CompareLiveFolderResponse, BulkHashError> {
-    let target_path = validate_non_empty_path(&request.target_path, "target_path")?.to_owned();
-    let baseline = ResolvedSnapshotSource::from_input(&state, request.baseline, "baseline.path")?;
+    let CompareLiveFolderRequest {
+        baseline,
+        target_path,
+        options,
+        store_in_session,
+        include_tree,
+    } = request;
+
+    let _ = validate_non_empty_path(&target_path, "target_path")?;
+    let baseline = ResolvedSnapshotSource::from_input(&state, baseline, "baseline.path")?;
+    if let Some(ref ignore_cfg) = options.ignore_override {
+        validate_ignore_config(ignore_cfg, "options.ignore_override.ignore_files")?;
+    }
     let left_label = Some(baseline.label());
     let right_label = Some(target_path.clone());
 
-    let tracked_algorithm = request
-        .options
+    let tracked_algorithm = options
         .algorithm_override
         .or_else(|| baseline.known_algorithm())
-        .or(request.options.fallback_algorithm)
+        .or(options.fallback_algorithm)
         .unwrap_or_default();
-
-    let store_in_session = request.store_in_session;
-    let include_tree = request.include_tree;
-    let base_live_options = request.options.to_live_options(None)?;
 
     let guard = state.register_scan(
         ScanJobKind::LiveCompare,
@@ -367,9 +451,9 @@ pub async fn compare_live_folder(
     )?;
     let job_id = guard.job_id();
 
-    let live_result = run_blocking(move || {
+    let (live_result, inline_root) = run_blocking(move || {
         let active_guard = guard;
-        let live_options = base_live_options.with_control(active_guard.control());
+        let live_options = options.to_live_options(Some(active_guard.control()))?;
         let result = match baseline {
             ResolvedSnapshotSource::Loaded { snapshot, .. } => {
                 compare_snapshot_with_folder_with_options(&snapshot, &target_path, &live_options)?
@@ -383,16 +467,18 @@ pub async fn compare_live_folder(
                 )?
             }
         };
+        let inline_root = (store_in_session && include_tree).then(|| result.diff.root().clone());
         active_guard.finish();
-        Ok(result)
+        Ok((result, inline_root))
     })
     .await?;
 
-    let live_scan = extract_live_scan_info(&live_result);
+    let (live_scan, diff, statistics) = into_live_parts(live_result);
     let comparison = finalize_comparison_response(
         &state,
-        live_result.diff,
-        live_result.statistics,
+        diff,
+        statistics,
+        inline_root,
         DiffFinalizeOptions {
             left_label,
             right_label,
@@ -431,7 +517,8 @@ pub fn get_diff_summary(
     state.get_diff_summary(diff_id)
 }
 
-/// Returns the complete [`TreeDiff`] structure for a loaded diff session.
+/// Returns the complete [`TreeDiff`] structure for a loaded diff session as JSON, serializing
+/// directly from the shared diff on the blocking thread pool without deep-cloning the tree.
 ///
 /// For large trees (100,000+ entries), prefer [`get_diff_directory`] and [`query_diff_files`].
 ///
@@ -442,9 +529,10 @@ pub fn get_diff_summary(
 pub async fn get_diff_tree(
     state: tauri::State<'_, AppState>,
     diff_id: u64,
-) -> Result<TreeDiff, BulkHashError> {
+) -> Result<Response, BulkHashError> {
     let diff = state.get_diff(diff_id)?;
-    run_blocking(move || Ok((*diff).clone())).await
+    let json = run_blocking(move || Ok(serde_json::to_string(&*diff)?)).await?;
+    Ok(Response::new(InvokeResponseBody::Json(json)))
 }
 
 /// Returns a single-level filtered view of a directory inside a loaded diff for lazy tree
@@ -452,7 +540,8 @@ pub async fn get_diff_tree(
 ///
 /// # Errors
 ///
-/// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown, or
+/// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown,
+/// [`BulkHashError::InvalidArgument`] if `relative_path` contains `..` traversal segments, or
 /// [`BulkHashError::PathNotFound`] if `relative_path` does not exist in the diff.
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)]
@@ -460,8 +549,8 @@ pub fn get_diff_directory(
     state: tauri::State<'_, AppState>,
     request: DiffDirectoryRequest,
 ) -> Result<DiffDirectoryView, BulkHashError> {
+    let normalized = normalize_relative_path(&request.relative_path, "relative_path")?;
     let diff = state.get_diff(request.diff_id)?;
-    let normalized = normalize_relative_path(&request.relative_path);
     let dir = diff
         .find_directory(&normalized)
         .ok_or_else(|| BulkHashError::PathNotFound(request.relative_path.clone()))?;
@@ -531,13 +620,13 @@ pub fn get_diff_file_detail(
     request: DiffFileDetailRequest,
 ) -> Result<DiffFileDetailResponse, BulkHashError> {
     let _ = validate_non_empty_path(&request.relative_path, "relative_path")?;
-    let diff = state.get_diff(request.diff_id)?;
-    let normalized = normalize_relative_path(&request.relative_path);
+    let normalized = normalize_relative_path(&request.relative_path, "relative_path")?;
     if normalized.is_empty() {
         return Err(BulkHashError::InvalidArgument(String::from(
             "'relative_path' must point to a file inside the diff",
         )));
     }
+    let diff = state.get_diff(request.diff_id)?;
 
     let entry = diff
         .find_file(&normalized)
@@ -545,7 +634,7 @@ pub fn get_diff_file_detail(
 
     Ok(DiffFileDetailResponse {
         diff_id: request.diff_id,
-        status_detail: entry.status_detail(),
+        status_detail: diff.file_status_detail(entry),
         size_delta: entry.size_delta(),
         modified_changed: entry.modified_changed(),
         hashes_equal: entry.hashes_equal(),
@@ -554,7 +643,7 @@ pub fn get_diff_file_detail(
 }
 
 /// Queries, filters, searches, and paginates file entries across a loaded [`TreeDiff`] in
-/// deterministic sorted tree order.
+/// deterministic sorted tree order using zero-allocation substring/extension matching.
 ///
 /// # Errors
 ///
@@ -581,21 +670,21 @@ pub async fn query_diff_files(
 
         for entry in diff.iter_files_matching_filter(filter) {
             if let Some(ext) = ext_lower.as_deref() {
-                let right_matches = file_matches_extension(entry.name(), ext);
-                let left_matches = entry
-                    .left_name()
-                    .is_some_and(|left_name| file_matches_extension(left_name, ext));
-                if !right_matches && !left_matches {
+                let matches_ext = file_matches_extension(entry.name(), ext)
+                    || entry
+                        .left_name()
+                        .is_some_and(|left_name| file_matches_extension(left_name, ext));
+                if !matches_ext {
                     continue;
                 }
             }
 
             if let Some(q) = query_lower.as_deref() {
-                let rel_matches = entry.relative_path().to_lowercase().contains(q);
-                let left_matches = entry
-                    .left_name()
-                    .is_some_and(|left_name| left_name.to_lowercase().contains(q));
-                if !rel_matches && !left_matches {
+                let matches_query = contains_ignore_case(entry.relative_path(), q)
+                    || entry
+                        .left_name()
+                        .is_some_and(|left_name| contains_ignore_case(left_name, q));
+                if !matches_query {
                     continue;
                 }
             }
@@ -629,28 +718,31 @@ pub async fn query_diff_files(
 ///
 /// # Errors
 ///
-/// Returns [`BulkHashError::DiffNotFound`] or [`BulkHashError::PathNotFound`].
+/// Returns [`BulkHashError::DiffNotFound`], [`BulkHashError::InvalidArgument`], or
+/// [`BulkHashError::PathNotFound`].
 #[tauri::command]
 pub async fn get_diff_statistics(
     state: tauri::State<'_, AppState>,
     request: DiffStatisticsRequest,
 ) -> Result<DiffStatistics, BulkHashError> {
+    let normalized = match request.relative_path.as_deref() {
+        None => None,
+        Some(raw) => Some((raw.to_owned(), normalize_relative_path(raw, "relative_path")?)),
+    };
     let diff = state.get_diff(request.diff_id)?;
-    let relative_path = request.relative_path;
 
-    run_blocking(move || match relative_path.as_deref() {
+    run_blocking(move || match normalized {
         None => Ok(diff.statistics()),
-        Some(raw) => {
-            let normalized = normalize_relative_path(raw);
-            if normalized.is_empty() {
+        Some((raw, norm)) => {
+            if norm.is_empty() {
                 Ok(diff.statistics())
             } else {
                 let dir = diff
-                    .find_directory(&normalized)
-                    .ok_or_else(|| BulkHashError::PathNotFound(raw.to_owned()))?;
-                let mut stats = dir.statistics();
-                stats.truncated = diff.is_truncated();
-                Ok(stats)
+                    .find_directory(&norm)
+                    .ok_or(BulkHashError::PathNotFound(raw))?;
+                let mut dir_stats = dir.statistics();
+                dir_stats.truncated = diff.is_truncated();
+                Ok(dir_stats)
             }
         }
     })
@@ -662,36 +754,55 @@ pub async fn get_diff_statistics(
 ///
 /// # Errors
 ///
-/// Returns [`BulkHashError::DiffNotFound`] or [`BulkHashError::PathNotFound`] (when `mode` is
-/// `children` and `parent_relative_path` does not exist).
+/// Returns [`BulkHashError::DiffNotFound`], [`BulkHashError::InvalidArgument`], or
+/// [`BulkHashError::PathNotFound`] (when `mode` is `children` and `parent_relative_path` does not
+/// exist).
 #[tauri::command]
 pub async fn get_diff_folder_storage_stats(
     state: tauri::State<'_, AppState>,
     request: DiffFolderStorageRequest,
 ) -> Result<Vec<FolderStorageStats>, BulkHashError> {
-    let diff = state.get_diff(request.diff_id)?;
-    let query = request.query;
+    enum ValidatedStorageQuery {
+        All,
+        Children { raw: String, normalized: String },
+        TopChanges { limit: usize },
+    }
 
-    run_blocking(move || match query {
-        FolderStorageQueryMode::All => Ok(diff.folder_storage_stats()),
+    let query = match request.query {
+        FolderStorageQueryMode::All => ValidatedStorageQuery::All,
         FolderStorageQueryMode::Children {
             parent_relative_path,
         } => {
-            let normalized = normalize_relative_path(&parent_relative_path);
-            diff.child_folder_storage_stats(&normalized)
-                .ok_or(BulkHashError::PathNotFound(parent_relative_path))
+            let normalized =
+                normalize_relative_path(&parent_relative_path, "parent_relative_path")?;
+            ValidatedStorageQuery::Children {
+                raw: parent_relative_path,
+                normalized,
+            }
         }
-        FolderStorageQueryMode::TopChanges { limit } => Ok(diff.top_folder_storage_changes(limit)),
+        FolderStorageQueryMode::TopChanges { limit } => ValidatedStorageQuery::TopChanges { limit },
+    };
+    let diff = state.get_diff(request.diff_id)?;
+
+    run_blocking(move || match query {
+        ValidatedStorageQuery::All => Ok(diff.folder_storage_stats()),
+        ValidatedStorageQuery::Children { raw, normalized } => diff
+            .child_folder_storage_stats(&normalized)
+            .ok_or(BulkHashError::PathNotFound(raw)),
+        ValidatedStorageQuery::TopChanges { limit } => Ok(diff.top_folder_storage_changes(limit)),
     })
     .await
 }
 
-/// Reclassifies file and folder statuses in a loaded diff using a new [`crate::core::diff::FileStatusPolicy`],
-/// updates the diff stored in [`AppState`], and returns refreshed summary and statistics.
+/// Reclassifies file and folder statuses in a loaded diff using a new
+/// [`crate::core::diff::FileStatusPolicy`], commits the updated diff atomically via optimistic
+/// `revision` CAS in [`AppState`] (preventing lost updates under concurrent reclassification), and
+/// returns refreshed summary and statistics.
 ///
 /// # Errors
 ///
-/// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown or was closed concurrently.
+/// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown or was closed concurrently, or
+/// [`BulkHashError::InvalidArgument`] if concurrent updates persistently conflict.
 #[tauri::command]
 pub async fn reclassify_diff(
     state: tauri::State<'_, AppState>,
@@ -699,25 +810,54 @@ pub async fn reclassify_diff(
 ) -> Result<ReclassifyDiffResponse, BulkHashError> {
     let diff_id = request.diff_id;
     let policy = request.policy;
-    let current = state.get_diff(diff_id)?;
 
-    let (updated, options, statistics) = run_blocking(move || {
-        let mut cloned = (*current).clone();
-        cloned.reclassify_statuses(policy);
-        let options = cloned.options().clone();
-        let statistics = cloned.statistics();
-        Ok((cloned, options, statistics))
-    })
-    .await?;
+    for _ in 0..MAX_RECLASSIFY_ATTEMPTS {
+        let (current, expected_revision) = state.get_diff_with_revision(diff_id)?;
 
-    let summary = state.replace_diff(diff_id, updated)?;
+        // Fast path: if the diff already uses the requested status policy, skip cloning & swapping.
+        if current.options().status_policy == policy {
+            let summary = state.get_diff_summary(diff_id)?;
+            let (_, rev_check) = state.get_diff_with_revision(diff_id)?;
+            if rev_check != expected_revision {
+                continue;
+            }
+            let (options, statistics) = run_blocking(move || {
+                let options = current.options().clone();
+                let statistics = current.statistics();
+                Ok((options, statistics))
+            })
+            .await?;
+            return Ok(ReclassifyDiffResponse {
+                diff_id,
+                summary,
+                options,
+                statistics,
+            });
+        }
 
-    Ok(ReclassifyDiffResponse {
-        diff_id,
-        summary,
-        options,
-        statistics,
-    })
+        let (updated, options, statistics) = run_blocking(move || {
+            let mut cloned = (*current).clone();
+            drop(current);
+            cloned.reclassify_statuses(policy);
+            let options = cloned.options().clone();
+            let statistics = cloned.statistics();
+            Ok((cloned, options, statistics))
+        })
+        .await?;
+
+        if let Some(summary) = state.replace_diff_if_revision(diff_id, expected_revision, updated)? {
+            return Ok(ReclassifyDiffResponse {
+                diff_id,
+                summary,
+                options,
+                statistics,
+            });
+        }
+    }
+
+    Err(BulkHashError::InvalidArgument(format!(
+        "concurrent modification conflict while reclassifying diff {diff_id}"
+    )))
 }
 
 /// Removes a loaded [`TreeDiff`] from session memory by `diff_id`.
@@ -766,21 +906,25 @@ pub async fn find_duplicates(
         },
     }
 
-    let resolved = match request.target {
+    let FindDuplicatesRequest {
+        target,
+        options,
+        include_folder_summaries,
+    } = request;
+
+    let resolved = match target {
         DuplicateTarget::Snapshot { snapshot_id } => {
             ResolvedDuplicateTarget::Snapshot(state.get_snapshot(snapshot_id)?)
         }
-        DuplicateTarget::Archive { path, password } => ResolvedDuplicateTarget::Archive {
-            path: validate_non_empty_path(&path, "target.path")?.to_owned(),
-            password,
-        },
+        DuplicateTarget::Archive { path, password } => {
+            let _ = validate_non_empty_path(&path, "target.path")?;
+            ResolvedDuplicateTarget::Archive { path, password }
+        }
         DuplicateTarget::Diff { diff_id, scope } => ResolvedDuplicateTarget::Diff {
             diff: state.get_diff(diff_id)?,
             scope,
         },
     };
-    let options = request.options;
-    let include_folder_summaries = request.include_folder_summaries;
 
     run_blocking(move || {
         let report = match resolved {
@@ -831,7 +975,13 @@ pub async fn check_integrity(
         },
     }
 
-    let resolved = match request.target {
+    let CheckIntegrityRequest {
+        target,
+        options,
+        include_folder_summaries,
+    } = request;
+
+    let resolved = match target {
         IntegrityTarget::Diff { diff_id } => ResolvedIntegrityTarget::Diff(state.get_diff(diff_id)?),
         IntegrityTarget::Snapshots {
             left,
@@ -843,8 +993,6 @@ pub async fn check_integrity(
             comparison_options,
         },
     };
-    let options = request.options;
-    let include_folder_summaries = request.include_folder_summaries;
 
     run_blocking(move || {
         let report = match resolved {
@@ -856,10 +1004,13 @@ pub async fn check_integrity(
                 right,
                 comparison_options,
             } => {
-                let left_snap = left.load()?;
-                let right_snap = right.load()?;
-                let diff = TreeComparer::with_options(comparison_options)
-                    .compare_snapshots(&left_snap, &right_snap);
+                let diff = {
+                    let left_snap = left.load()?;
+                    let right_snap = right.load()?;
+                    TreeComparer::with_options(comparison_options)
+                        .compare_snapshots(&left_snap, &right_snap)
+                };
+                // Drop both snapshots immediately after diffing before integrity analysis.
                 check_diff_integrity_with_options(&diff, &options)
             }
         };
@@ -888,23 +1039,29 @@ pub async fn check_live_integrity(
     state: tauri::State<'_, AppState>,
     request: CheckLiveIntegrityRequest,
 ) -> Result<LiveIntegrityReportResponse, BulkHashError> {
-    let target_path = validate_non_empty_path(&request.target_path, "target_path")?.to_owned();
-    let baseline = ResolvedSnapshotSource::from_input(&state, request.baseline, "baseline.path")?;
+    let CheckLiveIntegrityRequest {
+        baseline,
+        target_path,
+        live_options,
+        integrity_options,
+        store_diff_in_session,
+        include_tree,
+        include_folder_summaries,
+    } = request;
+
+    let _ = validate_non_empty_path(&target_path, "target_path")?;
+    let baseline = ResolvedSnapshotSource::from_input(&state, baseline, "baseline.path")?;
+    if let Some(ref ignore_cfg) = live_options.ignore_override {
+        validate_ignore_config(ignore_cfg, "live_options.ignore_override.ignore_files")?;
+    }
     let left_label = Some(baseline.label());
     let right_label = Some(target_path.clone());
 
-    let tracked_algorithm = request
-        .live_options
+    let tracked_algorithm = live_options
         .algorithm_override
         .or_else(|| baseline.known_algorithm())
-        .or(request.live_options.fallback_algorithm)
+        .or(live_options.fallback_algorithm)
         .unwrap_or_default();
-
-    let base_live_options = request.live_options.to_live_options(None)?;
-    let integrity_options = request.integrity_options;
-    let store_diff_in_session = request.store_diff_in_session;
-    let include_tree = request.include_tree;
-    let include_folder_summaries = request.include_folder_summaries;
 
     let guard = state.register_scan(
         ScanJobKind::IntegrityCheck,
@@ -913,19 +1070,23 @@ pub async fn check_live_integrity(
     )?;
     let job_id = guard.job_id();
 
-    let (live_result, integrity, folder_summaries) = run_blocking(move || {
+    let (live_result, inline_root, integrity, folder_summaries) = run_blocking(move || {
         let active_guard = guard;
-        let live_options = base_live_options.with_control(active_guard.control());
+        let built_live_options = live_options.to_live_options(Some(active_guard.control()))?;
         let live_result = match baseline {
             ResolvedSnapshotSource::Loaded { snapshot, .. } => {
-                compare_snapshot_with_folder_with_options(&snapshot, &target_path, &live_options)?
+                compare_snapshot_with_folder_with_options(
+                    &snapshot,
+                    &target_path,
+                    &built_live_options,
+                )?
             }
             ResolvedSnapshotSource::File { path, password } => {
                 compare_archive_with_folder_with_options(
                     &path,
                     password.as_ref().map(SecretString::as_str),
                     &target_path,
-                    &live_options,
+                    &built_live_options,
                 )?
             }
         };
@@ -933,17 +1094,20 @@ pub async fn check_live_integrity(
         let integrity = check_diff_integrity_with_options(live_result.diff(), &integrity_options);
         let folder_summaries =
             include_folder_summaries.then(|| integrity.folder_integrity_summaries());
+        let inline_root =
+            (store_diff_in_session && include_tree).then(|| live_result.diff.root().clone());
 
         active_guard.finish();
-        Ok((live_result, integrity, folder_summaries))
+        Ok((live_result, inline_root, integrity, folder_summaries))
     })
     .await?;
 
-    let live_scan = extract_live_scan_info(&live_result);
+    let (live_scan, diff, statistics) = into_live_parts(live_result);
     let comparison = finalize_comparison_response(
         &state,
-        live_result.diff,
-        live_result.statistics,
+        diff,
+        statistics,
+        inline_root,
         DiffFinalizeOptions {
             left_label,
             right_label,

@@ -3,7 +3,7 @@ use bulk_hash_lib::{
     app::{
         AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, MAIN_WINDOW_LABEL,
         PlatformInfo, SNAPSHOT_FILE_EXTENSION, ScanJobKind, build_app_with_options,
-        handle_run_event,
+        collect_startup_paths_from_args, handle_run_event,
     },
     core::{
         hash_manager::HashAlgorithm,
@@ -601,4 +601,27 @@ fn closing_main_window_triggers_graceful_shutdown_and_cancels_active_scans() {
         "closing the main window should cancel active scan jobs"
     );
     guard.finish();
+}
+
+#[test]
+fn collect_startup_paths_from_args_filters_flags_and_preserves_paths_after_double_dash() {
+    let parsed = collect_startup_paths_from_args([
+        "BulkHash",
+        "--devtools",
+        "-v",
+        "",
+        "/data/backup.hashed",
+        "--",
+        "-leading-dash.hashed",
+        "--also-a-file",
+    ]);
+
+    assert_eq!(
+        parsed,
+        vec![
+            PathBuf::from("/data/backup.hashed"),
+            PathBuf::from("-leading-dash.hashed"),
+            PathBuf::from("--also-a-file"),
+        ]
+    );
 }

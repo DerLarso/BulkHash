@@ -7,7 +7,7 @@ use serde::{
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Component, Path};
 
 use crate::core::structs::file_info::FileInfo;
@@ -282,20 +282,20 @@ pub struct DirectoryNode {
 
 impl Clone for DirectoryNode {
     fn clone(&self) -> Self {
-        if self.sub_directories.is_empty() {
-            return Self {
-                name: self.name.clone(),
-                files: self.files.clone(),
-                sub_directories: BTreeMap::new(),
-            };
-        }
-
         struct CloneFrame<'a> {
             key_in_parent: Option<String>,
             name: String,
             files: BTreeMap<String, FileEntry>,
             built_subdirs: BTreeMap<String, DirectoryNode>,
             pending: std::collections::btree_map::Iter<'a, String, DirectoryNode>,
+        }
+
+        if self.sub_directories.is_empty() {
+            return Self {
+                name: self.name.clone(),
+                files: self.files.clone(),
+                sub_directories: BTreeMap::new(),
+            };
         }
 
         let mut stack = vec![CloneFrame {
@@ -649,7 +649,9 @@ impl DirectoryNode {
 
         loop {
             let Some(top) = stack.last_mut() else {
-                unreachable!("parse stack cannot empty before root completes");
+                return Err(de::Error::custom(
+                    "internal parser error: empty stack before root completion",
+                ));
             };
 
             match &mut top.phase {
@@ -657,7 +659,11 @@ impl DirectoryNode {
                     pos = skip_ws(bytes, pos);
                     if bytes.get(pos) == Some(&b'}') {
                         pos += 1;
-                        let finished = stack.pop().expect("non-empty stack");
+                        let Some(finished) = stack.pop() else {
+                            return Err(de::Error::custom(
+                                "internal parser error: empty stack on object close",
+                            ));
+                        };
                         let name = finished
                             .name
                             .ok_or_else(|| de::Error::missing_field("name"))?;
@@ -674,14 +680,17 @@ impl DirectoryNode {
                         };
 
                         if let Some(parent) = stack.last_mut() {
-                            let key = finished
-                                .key_in_parent
-                                .expect("non-root frame must carry parent key");
-                            parent
-                                .sub_directories
-                                .as_mut()
-                                .expect("parent sub_directories map initialized")
-                                .insert(key, node);
+                            let Some(key) = finished.key_in_parent else {
+                                return Err(de::Error::custom(
+                                    "internal parser error: non-root frame missing parent key",
+                                ));
+                            };
+                            let Some(parent_subdirs) = parent.sub_directories.as_mut() else {
+                                return Err(de::Error::custom(
+                                    "internal parser error: parent sub_directories map not initialized",
+                                ));
+                            };
+                            parent_subdirs.insert(key, node);
                             parent.phase = FramePhase::AfterChildSubdir;
                             continue;
                         }

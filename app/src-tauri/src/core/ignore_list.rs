@@ -699,25 +699,25 @@ fn match_segments(
     path_segs: PathSegments<'_>,
     case_insensitive: bool,
 ) -> bool {
-    let mut pat_idx = 0usize;
+    let mut pattern_idx = 0usize;
     let mut path_idx = 0usize;
-    let mut star_pat_idx: Option<usize> = None;
+    let mut star_pattern_idx: Option<usize> = None;
     let mut star_path_idx = 0usize;
 
     while path_idx < path_segs.len() {
-        if let Some(pat_seg) = pattern_segs.get(pat_idx) {
-            match pat_seg {
+        if let Some(pattern_seg) = pattern_segs.get(pattern_idx) {
+            match pattern_seg {
                 Segment::DoubleStar => {
-                    star_pat_idx = Some(pat_idx);
+                    star_pattern_idx = Some(pattern_idx);
                     star_path_idx = path_idx;
-                    pat_idx += 1;
+                    pattern_idx += 1;
                     continue;
                 }
                 Segment::Glob(tokens) => {
                     if let Some(seg) = path_segs.get(path_idx)
                         && match_segment(tokens, seg, case_insensitive)
                     {
-                        pat_idx += 1;
+                        pattern_idx += 1;
                         path_idx += 1;
                         continue;
                     }
@@ -725,21 +725,21 @@ fn match_segments(
             }
         }
 
-        if let Some(saved_pat_idx) = star_pat_idx {
+        if let Some(saved_pattern_idx) = star_pattern_idx {
             star_path_idx += 1;
             path_idx = star_path_idx;
-            pat_idx = saved_pat_idx + 1;
+            pattern_idx = saved_pattern_idx + 1;
             continue;
         }
 
         return false;
     }
 
-    while matches!(pattern_segs.get(pat_idx), Some(Segment::DoubleStar)) {
-        pat_idx += 1;
+    while matches!(pattern_segs.get(pattern_idx), Some(Segment::DoubleStar)) {
+        pattern_idx += 1;
     }
 
-    pat_idx == pattern_segs.len()
+    pattern_idx == pattern_segs.len()
 }
 
 fn match_segment(tokens: &[GlobToken], text: &str, case_insensitive: bool) -> bool {

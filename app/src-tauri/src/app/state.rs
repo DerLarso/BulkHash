@@ -4,12 +4,17 @@ use crate::app::info::{
 use crate::core::{
     diff::{FileStatusCounts, FolderStatus, FolderStatusCounts, TreeDiff, WarningSeverity},
     hash_manager::HashAlgorithm,
-    io::bulk_hash_error::BulkHashError,
+    io::{
+        bulk_hash_error::BulkHashError,
+        compression::CompressionLevel,
+        directory_node::{DirectoryNode, DirectoryTreeCounts},
+        meta_data::MetaData,
+    },
     scan_control::{ScanControl, ScanControlState},
     structs::bulk_hash_file_struct::BulkHashFileStruct,
 };
 use chrono::{DateTime, Utc};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +62,12 @@ pub struct ActiveScanSummary {
     pub algorithm: HashAlgorithm,
     pub state: ScanControlState,
     pub started_at_utc: DateTime<Utc>,
+    #[serde(default)]
+    pub files_discovered: usize,
+    #[serde(default)]
+    pub files_completed: usize,
+    #[serde(default)]
+    pub bytes_hashed: u64,
 }
 
 /// Serializable summary of a `.hashed` snapshot currently loaded in [`AppState`].
@@ -72,10 +83,133 @@ pub struct LoadedSnapshotSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub algorithm: Option<HashAlgorithm>,
     pub encrypted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compression_level: Option<CompressionLevel>,
     pub version: usize,
     pub was_migrated: bool,
     /// Hex SHA-256 digest of the snapshot's plaintext `tree.json` payload.
     pub tree_hash: String,
+}
+
+/// Precomputed per-directory subtree counts for a loaded snapshot, enabling $O(1)$ lookups
+/// during lazy directory browsing and snapshot detail inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotSubtreeIndex {
+    root: DirectoryTreeCounts,
+    by_path: HashMap<String, DirectoryTreeCounts>,
+}
+
+impl SnapshotSubtreeIndex {
+    /// Computes subtree counts for `root` and every descendant directory in a single stack-safe
+    /// iterative pass (BFS discovery followed by bottom-up reverse accumulation).
+    #[must_use]
+    pub fn build(root: &DirectoryNode) -> Self {
+        struct Frame<'a> {
+            node: &'a DirectoryNode,
+            rel_path: String,
+            parent_idx: Option<usize>,
+            counts: DirectoryTreeCounts,
+        }
+
+        let mut frames = vec![Frame {
+            node: root,
+            rel_path: String::new(),
+            parent_idx: None,
+            counts: direct_file_counts(root),
+        }];
+
+        let mut cursor = 0usize;
+        while cursor < frames.len() {
+            let node = frames[cursor].node;
+            if !node.sub_directories.is_empty() {
+                let parent_path = frames[cursor].rel_path.clone();
+                frames.reserve(node.sub_directories.len());
+                for (name, child) in &node.sub_directories {
+                    let child_rel = if parent_path.is_empty() {
+                        name.clone()
+                    } else {
+                        let mut combined =
+                            String::with_capacity(parent_path.len() + 1 + name.len());
+                        combined.push_str(&parent_path);
+                        combined.push('/');
+                        combined.push_str(name);
+                        combined
+                    };
+                    frames.push(Frame {
+                        node: child,
+                        rel_path: child_rel,
+                        parent_idx: Some(cursor),
+                        counts: direct_file_counts(child),
+                    });
+                }
+            }
+            cursor += 1;
+        }
+
+        for idx in (1..frames.len()).rev() {
+            let child_counts = frames[idx].counts;
+            if let Some(parent_idx) = frames[idx].parent_idx {
+                accumulate_counts(&mut frames[parent_idx].counts, child_counts);
+            }
+        }
+
+        let root_counts = frames[0].counts;
+        let mut by_path = HashMap::with_capacity(frames.len().saturating_sub(1));
+        for frame in frames.into_iter().skip(1) {
+            by_path.insert(frame.rel_path, frame.counts);
+        }
+
+        Self {
+            root: root_counts,
+            by_path,
+        }
+    }
+
+    /// Returns aggregate file counts and byte totals for the snapshot root in $O(1)$ time.
+    #[must_use]
+    pub const fn root_counts(&self) -> DirectoryTreeCounts {
+        self.root
+    }
+
+    /// Looks up precomputed subtree counts for a canonical `/`-separated relative directory path
+    /// (`""` for root) in $O(1)$ time.
+    #[must_use]
+    pub fn get(&self, relative_path: &str) -> Option<DirectoryTreeCounts> {
+        if relative_path.is_empty() {
+            Some(self.root)
+        } else {
+            self.by_path.get(relative_path).copied()
+        }
+    }
+}
+
+fn direct_file_counts(node: &DirectoryNode) -> DirectoryTreeCounts {
+    let mut counts = DirectoryTreeCounts {
+        file_count: node.files.len(),
+        ..DirectoryTreeCounts::default()
+    };
+    for entry in node.files.values() {
+        if let Some(size) = entry.size {
+            counts.total_size = counts.total_size.saturating_add(size);
+            if entry.is_ok() {
+                counts.hashed_size = counts.hashed_size.saturating_add(size);
+            }
+        }
+        if entry.is_ok() {
+            counts.hashed_file_count = counts.hashed_file_count.saturating_add(1);
+        } else {
+            counts.error_count = counts.error_count.saturating_add(1);
+        }
+    }
+    counts
+}
+
+const fn accumulate_counts(target: &mut DirectoryTreeCounts, child: DirectoryTreeCounts) {
+    target.file_count = target.file_count.saturating_add(child.file_count);
+    target.hashed_file_count = target.hashed_file_count.saturating_add(child.hashed_file_count);
+    target.error_count = target.error_count.saturating_add(child.error_count);
+    target.total_size = target.total_size.saturating_add(child.total_size);
+    target.hashed_size = target.hashed_size.saturating_add(child.hashed_size);
 }
 
 /// Serializable summary of a [`TreeDiff`] session currently held in [`AppState`].
@@ -118,6 +252,9 @@ impl ActiveScanRecord {
             algorithm: self.algorithm,
             state: self.control.state(),
             started_at_utc: self.started_at_utc,
+            files_discovered: self.control.files_discovered(),
+            files_completed: self.control.files_completed(),
+            bytes_hashed: self.control.bytes_hashed(),
         }
     }
 }
@@ -143,6 +280,7 @@ struct LoadedSnapshotRecord {
     source_path: Option<PathBuf>,
     opened_at_utc: DateTime<Utc>,
     snapshot: Arc<BulkHashFileStruct>,
+    subtree_index: Arc<SnapshotSubtreeIndex>,
 }
 
 impl LoadedSnapshotRecord {
@@ -159,6 +297,7 @@ impl LoadedSnapshotRecord {
             total_size: meta.get_total_size(),
             algorithm: meta.get_algorithm(),
             encrypted: self.snapshot.is_encrypted(),
+            compression_level: self.snapshot.get_compression_level(),
             version: meta.get_version(),
             was_migrated: self.snapshot.was_migrated(),
             tree_hash: self.snapshot.get_hash().to_owned(),
@@ -181,40 +320,50 @@ impl SnapshotStore {
     }
 }
 
-#[derive(Debug)]
-struct LoadedDiffRecord {
+fn count_critical_warnings(diff: &TreeDiff) -> usize {
+    diff.warnings()
+        .iter()
+        .filter(|warning| warning.severity == WarningSeverity::Critical)
+        .count()
+}
+
+fn build_diff_summary(
     diff_id: u64,
     created_at_utc: DateTime<Utc>,
     left_label: Option<String>,
     right_label: Option<String>,
     is_live_comparison: bool,
+    diff: &TreeDiff,
+    critical_warning_count: usize,
+) -> LoadedDiffSummary {
+    LoadedDiffSummary {
+        diff_id,
+        created_at_utc,
+        left_label,
+        right_label,
+        left_root_name: diff.left_info().root_name.clone(),
+        right_root_name: diff.right_info().root_name.clone(),
+        is_live_comparison,
+        is_identical: diff.is_identical(),
+        truncated: diff.is_truncated(),
+        root_status: diff.root_status(),
+        file_counts: diff.status_counts(),
+        directory_counts: diff.directory_status_counts(),
+        warning_count: diff.warnings().len(),
+        critical_warning_count,
+    }
+}
+
+#[derive(Debug)]
+struct LoadedDiffRecord {
+    revision: u64,
     diff: Arc<TreeDiff>,
+    summary: LoadedDiffSummary,
 }
 
 impl LoadedDiffRecord {
     fn summary(&self) -> LoadedDiffSummary {
-        let warnings = self.diff.warnings();
-        let critical_warning_count = warnings
-            .iter()
-            .filter(|warning| warning.severity == WarningSeverity::Critical)
-            .count();
-
-        LoadedDiffSummary {
-            diff_id: self.diff_id,
-            created_at_utc: self.created_at_utc,
-            left_label: self.left_label.clone(),
-            right_label: self.right_label.clone(),
-            left_root_name: self.diff.left_info().root_name.clone(),
-            right_root_name: self.diff.right_info().root_name.clone(),
-            is_live_comparison: self.is_live_comparison,
-            is_identical: self.diff.is_identical(),
-            truncated: self.diff.is_truncated(),
-            root_status: self.diff.root_status(),
-            file_counts: self.diff.status_counts(),
-            directory_counts: self.diff.directory_status_counts(),
-            warning_count: warnings.len(),
-            critical_warning_count,
-        }
+        self.summary.clone()
     }
 }
 
@@ -627,27 +776,46 @@ impl AppState {
             .collect()
     }
 
-    /// Stores a loaded `.hashed` snapshot in session memory and returns its assigned handle ID.
+    /// Stores a loaded `.hashed` snapshot in session memory, pre-indexing per-directory subtree
+    /// counts for $O(1)$ lazy browsing, and returns its assigned handle ID.
     #[must_use]
     pub fn insert_snapshot(
         &self,
         source_path: Option<PathBuf>,
         snapshot: BulkHashFileStruct,
     ) -> u64 {
+        let subtree_index = SnapshotSubtreeIndex::build(snapshot.get_tree());
+        self.insert_snapshot_with_index_and_summary(source_path, snapshot, subtree_index)
+            .0
+    }
+
+    /// Stores a loaded `.hashed` snapshot together with a prebuilt [`SnapshotSubtreeIndex`]
+    /// (computed off the main thread) and returns its assigned handle ID and summary.
+    #[must_use]
+    pub fn insert_snapshot_with_index_and_summary(
+        &self,
+        source_path: Option<PathBuf>,
+        snapshot: BulkHashFileStruct,
+        subtree_index: SnapshotSubtreeIndex,
+    ) -> (u64, LoadedSnapshotSummary) {
+        let snapshot = Arc::new(snapshot);
+        let subtree_index = Arc::new(subtree_index);
+        let opened_at_utc = Utc::now();
+
         let mut store = self.lock_snapshots();
         let snapshot_id = store.next_snapshot_id;
         store.next_snapshot_id = store.next_snapshot_id.saturating_add(1);
 
-        store.entries.insert(
+        let record = LoadedSnapshotRecord {
             snapshot_id,
-            LoadedSnapshotRecord {
-                snapshot_id,
-                source_path,
-                opened_at_utc: Utc::now(),
-                snapshot: Arc::new(snapshot),
-            },
-        );
-        snapshot_id
+            source_path,
+            opened_at_utc,
+            snapshot,
+            subtree_index,
+        };
+        let summary = record.summary();
+        store.entries.insert(snapshot_id, record);
+        (snapshot_id, summary)
     }
 
     /// Retrieves a shared reference to a loaded snapshot by `snapshot_id`.
@@ -661,6 +829,55 @@ impl AppState {
             .entries
             .get(&snapshot_id)
             .map(|entry| Arc::clone(&entry.snapshot))
+            .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))
+    }
+
+    /// Retrieves both a loaded snapshot and its precomputed [`SnapshotSubtreeIndex`] in a single
+    /// lock acquisition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::SnapshotNotFound`] if no loaded snapshot matches `snapshot_id`.
+    pub fn get_snapshot_with_index(
+        &self,
+        snapshot_id: u64,
+    ) -> Result<(Arc<BulkHashFileStruct>, Arc<SnapshotSubtreeIndex>), BulkHashError> {
+        let store = self.lock_snapshots();
+        store
+            .entries
+            .get(&snapshot_id)
+            .map(|entry| (Arc::clone(&entry.snapshot), Arc::clone(&entry.subtree_index)))
+            .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))
+    }
+
+    /// Retrieves a loaded snapshot, its summary, and its precomputed [`SnapshotSubtreeIndex`]
+    /// atomically in a single lock acquisition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::SnapshotNotFound`] if no loaded snapshot matches `snapshot_id`.
+    pub fn get_snapshot_record(
+        &self,
+        snapshot_id: u64,
+    ) -> Result<
+        (
+            Arc<BulkHashFileStruct>,
+            LoadedSnapshotSummary,
+            Arc<SnapshotSubtreeIndex>,
+        ),
+        BulkHashError,
+    > {
+        let store = self.lock_snapshots();
+        store
+            .entries
+            .get(&snapshot_id)
+            .map(|entry| {
+                (
+                    Arc::clone(&entry.snapshot),
+                    entry.summary(),
+                    Arc::clone(&entry.subtree_index),
+                )
+            })
             .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))
     }
 
@@ -698,6 +915,56 @@ impl AppState {
             .get_mut(&snapshot_id)
             .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
         entry.source_path = source_path;
+        Ok(entry.summary())
+    }
+
+    /// Updates a loaded snapshot after saving it to disk: records its new `source_path` (when
+    /// supplied) and updates its persisted [`MetaData`] (including `encryption` and `compression`
+    /// headers), returning the refreshed [`LoadedSnapshotSummary`].
+    ///
+    /// Mutates the stored snapshot in place via [`Arc::get_mut`] when no concurrent reader holds a
+    /// reference; if a concurrent reader is active, clones outside the lock before swapping.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::SnapshotNotFound`] if no loaded snapshot matches `snapshot_id`.
+    pub fn update_snapshot_after_save(
+        &self,
+        snapshot_id: u64,
+        source_path: Option<PathBuf>,
+        effective_meta: MetaData,
+    ) -> Result<LoadedSnapshotSummary, BulkHashError> {
+        let shared = {
+            let mut store = self.lock_snapshots();
+            let entry = store
+                .entries
+                .get_mut(&snapshot_id)
+                .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
+
+            if let Some(snap) = Arc::get_mut(&mut entry.snapshot) {
+                snap.set_meta(effective_meta);
+                if let Some(path) = source_path {
+                    entry.source_path = Some(path);
+                }
+                return Ok(entry.summary());
+            }
+
+            Arc::clone(&entry.snapshot)
+        };
+
+        let mut cloned = (*shared).clone();
+        cloned.set_meta(effective_meta);
+        let updated = Arc::new(cloned);
+
+        let mut store = self.lock_snapshots();
+        let entry = store
+            .entries
+            .get_mut(&snapshot_id)
+            .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
+        entry.snapshot = updated;
+        if let Some(path) = source_path {
+            entry.source_path = Some(path);
+        }
         Ok(entry.summary())
     }
 
@@ -740,7 +1007,8 @@ impl AppState {
             .collect()
     }
 
-    /// Stores a computed [`TreeDiff`] in session memory and returns its assigned handle ID.
+    /// Stores a computed [`TreeDiff`] in session memory with a precomputed cached
+    /// [`LoadedDiffSummary`] and returns its assigned handle ID.
     #[must_use]
     pub fn insert_diff(
         &self,
@@ -749,22 +1017,48 @@ impl AppState {
         is_live_comparison: bool,
         diff: TreeDiff,
     ) -> u64 {
+        self.insert_diff_with_summary(left_label, right_label, is_live_comparison, diff)
+            .0
+    }
+
+    /// Stores a computed [`TreeDiff`] in session memory with a precomputed cached
+    /// [`LoadedDiffSummary`] and returns both the assigned handle ID and the cached summary.
+    #[must_use]
+    pub fn insert_diff_with_summary(
+        &self,
+        left_label: Option<String>,
+        right_label: Option<String>,
+        is_live_comparison: bool,
+        diff: TreeDiff,
+    ) -> (u64, LoadedDiffSummary) {
+        let created_at_utc = Utc::now();
+        let critical_warning_count = count_critical_warnings(&diff);
+        let mut summary = build_diff_summary(
+            0,
+            created_at_utc,
+            left_label,
+            right_label,
+            is_live_comparison,
+            &diff,
+            critical_warning_count,
+        );
+        let diff = Arc::new(diff);
+
         let mut store = self.lock_diffs();
         let diff_id = store.next_diff_id;
         store.next_diff_id = store.next_diff_id.saturating_add(1);
+        summary.diff_id = diff_id;
+        let returned_summary = summary.clone();
 
         store.entries.insert(
             diff_id,
             LoadedDiffRecord {
-                diff_id,
-                created_at_utc: Utc::now(),
-                left_label,
-                right_label,
-                is_live_comparison,
-                diff: Arc::new(diff),
+                revision: 0,
+                diff,
+                summary,
             },
         );
-        diff_id
+        (diff_id, returned_summary)
     }
 
     /// Retrieves a shared reference to a loaded [`TreeDiff`] by `diff_id`.
@@ -781,7 +1075,25 @@ impl AppState {
             .ok_or(BulkHashError::DiffNotFound(diff_id))
     }
 
-    /// Retrieves metadata summary information for a loaded [`TreeDiff`] by `diff_id`.
+    /// Retrieves a shared reference to a loaded [`TreeDiff`] together with its monotonic
+    /// `revision` token for optimistic concurrency control (e.g. `reclassify_diff`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn get_diff_with_revision(
+        &self,
+        diff_id: u64,
+    ) -> Result<(Arc<TreeDiff>, u64), BulkHashError> {
+        let store = self.lock_diffs();
+        store
+            .entries
+            .get(&diff_id)
+            .map(|entry| (Arc::clone(&entry.diff), entry.revision))
+            .ok_or(BulkHashError::DiffNotFound(diff_id))
+    }
+
+    /// Retrieves the cached metadata summary for a loaded [`TreeDiff`] by `diff_id` in $O(1)$ time.
     ///
     /// # Errors
     ///
@@ -795,8 +1107,8 @@ impl AppState {
             .ok_or(BulkHashError::DiffNotFound(diff_id))
     }
 
-    /// Replaces the stored [`TreeDiff`] for an existing `diff_id` (for example, after status
-    /// reclassification) while preserving its session metadata and returning the updated summary.
+    /// Replaces the stored [`TreeDiff`] for an existing `diff_id` unconditionally, bumping its
+    /// `revision` and refreshing its cached [`LoadedDiffSummary`].
     ///
     /// # Errors
     ///
@@ -806,13 +1118,62 @@ impl AppState {
         diff_id: u64,
         diff: TreeDiff,
     ) -> Result<LoadedDiffSummary, BulkHashError> {
+        let critical_warning_count = count_critical_warnings(&diff);
         let mut store = self.lock_diffs();
         let entry = store
             .entries
             .get_mut(&diff_id)
             .ok_or(BulkHashError::DiffNotFound(diff_id))?;
+        entry.revision = entry.revision.wrapping_add(1);
+        entry.summary = build_diff_summary(
+            entry.summary.diff_id,
+            entry.summary.created_at_utc,
+            entry.summary.left_label.clone(),
+            entry.summary.right_label.clone(),
+            entry.summary.is_live_comparison,
+            &diff,
+            critical_warning_count,
+        );
         entry.diff = Arc::new(diff);
         Ok(entry.summary())
+    }
+
+    /// Atomically replaces the stored [`TreeDiff`] for `diff_id` only if its current revision
+    /// matches `expected_revision`, preventing lost updates across concurrent mutations.
+    ///
+    /// Returns `Ok(Some(summary))` when the swap succeeded (bumping `revision` and refreshing the
+    /// cached summary), or `Ok(None)` if a concurrent modification already advanced `revision`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn replace_diff_if_revision(
+        &self,
+        diff_id: u64,
+        expected_revision: u64,
+        diff: TreeDiff,
+    ) -> Result<Option<LoadedDiffSummary>, BulkHashError> {
+        let critical_warning_count = count_critical_warnings(&diff);
+        let mut store = self.lock_diffs();
+        let entry = store
+            .entries
+            .get_mut(&diff_id)
+            .ok_or(BulkHashError::DiffNotFound(diff_id))?;
+        if entry.revision != expected_revision {
+            return Ok(None);
+        }
+        entry.revision = entry.revision.wrapping_add(1);
+        entry.summary = build_diff_summary(
+            entry.summary.diff_id,
+            entry.summary.created_at_utc,
+            entry.summary.left_label.clone(),
+            entry.summary.right_label.clone(),
+            entry.summary.is_live_comparison,
+            &diff,
+            critical_warning_count,
+        );
+        entry.diff = Arc::new(diff);
+        Ok(Some(entry.summary()))
     }
 
     /// Removes a loaded [`TreeDiff`] from session memory by `diff_id`.

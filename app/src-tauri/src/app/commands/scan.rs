@@ -5,9 +5,10 @@ use crate::app::{
             HashSingleFileRequest, HashSingleFileResponse, ScanDirectoryRequest,
             ScanDirectoryResponse,
         },
-        run_blocking, validate_non_empty_path, validate_save_destination,
+        parse_save_destination, run_blocking, validate_ignore_config, validate_non_empty_path,
+        verify_save_destination_fs,
     },
-    state::{ActiveScanSummary, AppState, ScanJobKind},
+    state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex},
 };
 use crate::core::{
     hash_manager::HashAlgorithm,
@@ -29,6 +30,8 @@ use std::time::Duration;
 
 struct CompletedDirectoryScan {
     snapshot: BulkHashFileStruct,
+    subtree_index: Option<SnapshotSubtreeIndex>,
+    inline_tree: Option<DirectoryNode>,
     saved_path: Option<PathBuf>,
     file_count: usize,
     hashed_file_count: usize,
@@ -54,45 +57,58 @@ pub async fn scan_directory(
     state: tauri::State<'_, AppState>,
     request: ScanDirectoryRequest,
 ) -> Result<ScanDirectoryResponse, BulkHashError> {
-    let target_path = validate_non_empty_path(&request.path, "path")?.to_owned();
-    let algorithm = request.algorithm.unwrap_or_default();
-    let thread_count = request.thread_count.filter(|&count| count > 0);
-    let hidden_filter = request
-        .hidden_filter
-        .unwrap_or_else(HiddenFileFilter::include_all);
-    let ignore_list = match &request.ignore {
-        Some(cfg) => cfg.build_ignore_list()?,
-        None => IgnoreList::new(),
-    };
+    let ScanDirectoryRequest {
+        path,
+        algorithm,
+        thread_count,
+        ignore,
+        hidden_filter,
+        store_in_session,
+        include_tree,
+        save_to_folder,
+        save_to_path,
+        compression_level,
+        encryption,
+    } = request;
 
-    let save_dest = validate_save_destination(
-        request.save_to_folder.as_deref(),
-        request.save_to_path.as_deref(),
+    let _ = validate_non_empty_path(&path, "path")?;
+    let target_path = path;
+    let algorithm = algorithm.unwrap_or_default();
+    let thread_count = thread_count.filter(|&count| count > 0);
+    let hidden_filter = hidden_filter.unwrap_or_else(HiddenFileFilter::include_all);
+
+    if let Some(ref cfg) = ignore {
+        validate_ignore_config(cfg, "ignore.ignore_files")?;
+    }
+
+    let save_dest = parse_save_destination(
+        save_to_folder.as_deref(),
+        save_to_path.as_deref(),
         "save_to_folder",
         "save_to_path",
         false,
     )?;
 
-    if save_dest.is_none() && request.encryption.is_some() {
+    if save_dest.is_none() && encryption.is_some() {
         return Err(BulkHashError::InvalidArgument(String::from(
             "'encryption' requires either 'save_to_folder' or 'save_to_path'",
         )));
     }
 
+    // Convert and explicitly drop `EncryptionRequest` (and its `SecretString`) before `.await`
+    // so the raw password wrapper never stays alive in the async state machine.
     let save_options = if save_dest.is_some() {
-        let mut opts =
-            SaveOptions::new().with_compression(request.compression_level.unwrap_or_default());
-        if let Some(enc) = &request.encryption {
+        let mut opts = SaveOptions::new().with_compression(compression_level.unwrap_or_default());
+        if let Some(enc) = encryption {
             opts = opts.with_encryption(enc.to_encryption_options()?);
+            drop(enc);
         }
         opts.validate()?;
         Some(opts)
     } else {
+        drop(encryption);
         None
     };
-
-    let store_in_session = request.store_in_session;
-    let include_tree = request.include_tree;
 
     let guard = state.register_scan(ScanJobKind::Directory, target_path.clone(), algorithm)?;
     let job_id = guard.job_id();
@@ -103,10 +119,21 @@ pub async fn scan_directory(
         let active_guard = guard;
         let control = active_guard.control();
 
+        if let Some(ref dest) = save_dest {
+            verify_save_destination_fs(dest)?;
+        }
+
+        let ignore_list = match ignore {
+            Some(cfg) => cfg.build_ignore_list()?,
+            None => IgnoreList::new(),
+        };
+
         let mut scanner = ScanManager::new(algorithm)
             .with_control(control.clone())
-            .with_ignore_list(ignore_list.clone())
             .with_hidden_filter(hidden_filter);
+        if !ignore_list.is_empty() {
+            scanner = scanner.with_ignore_list(ignore_list.clone());
+        }
         if let Some(threads) = thread_count {
             scanner.set_thread_count(Some(threads));
         }
@@ -115,9 +142,13 @@ pub async fn scan_directory(
         control.checkpoint()?;
 
         let tree = DirectoryNode::build_tree(scanner.get_path(), scanner.get_list());
-        let file_count = tree.file_count();
-        let hashed_file_count = tree.hashed_file_count();
-        let error_count = tree.error_count();
+        let (subtree_index, counts) = if store_in_session {
+            let index = SnapshotSubtreeIndex::build(&tree);
+            let counts = index.root_counts();
+            (Some(index), counts)
+        } else {
+            (None, tree.summary_counts())
+        };
         let total_size = scanner.get_total_size();
         let ignored_count = scanner.get_ignored_count();
         let hidden_skipped_count = scanner.get_hidden_skipped_count();
@@ -135,33 +166,38 @@ pub async fn scan_directory(
             meta = meta.with_ignore_list(ignore_list);
         }
 
-        let tree_hash = compute_tree_sha256(&tree)?;
-
-        let saved_path = match (save_dest, save_options) {
-            (Some(SaveDestination::Folder(folder)), Some(opts)) => {
-                control.checkpoint()?;
-                Some(FileManager::save_file_with_options(
-                    folder, &tree, &meta, &opts,
-                )?)
-            }
-            (Some(SaveDestination::ExactFile(dest)), Some(opts)) => {
-                control.checkpoint()?;
-                Some(FileManager::save_file_to_path_with_options(
-                    dest, &tree, &meta, &opts,
-                )?)
-            }
-            _ => None,
+        let (saved_path, snapshot) = if let (Some(dest), Some(opts)) = (save_dest, save_options) {
+            control.checkpoint()?;
+            let saved = match dest {
+                SaveDestination::Folder(folder) => {
+                    FileManager::save_snapshot_with_options(folder, &tree, &meta, &opts)?
+                }
+                SaveDestination::ExactFile(dest_path) => {
+                    FileManager::save_snapshot_to_path_with_options(
+                        dest_path, &tree, &meta, &opts,
+                    )?
+                }
+            };
+            drop(opts);
+            let mut snap = BulkHashFileStruct::new(meta, tree, saved.tree_hash);
+            snap.set_meta(saved.meta);
+            (Some(saved.path), snap)
+        } else {
+            let tree_hash = compute_tree_sha256(&tree)?;
+            (None, BulkHashFileStruct::new(meta, tree, tree_hash))
         };
 
-        let snapshot = BulkHashFileStruct::new(meta, tree, tree_hash);
+        let inline_tree = (store_in_session && include_tree).then(|| snapshot.get_tree().clone());
         active_guard.finish();
 
         Ok(CompletedDirectoryScan {
             snapshot,
+            subtree_index,
+            inline_tree,
             saved_path,
-            file_count,
-            hashed_file_count,
-            error_count,
+            file_count: counts.file_count,
+            hashed_file_count: counts.hashed_file_count,
+            error_count: counts.error_count,
             total_size,
             ignored_count,
             hidden_skipped_count,
@@ -170,21 +206,33 @@ pub async fn scan_directory(
     })
     .await?;
 
-    let root_name = completed.snapshot.get_tree().name.clone();
-    let meta = completed.snapshot.get_meta().clone();
-    let tree_hash = completed.snapshot.get_hash().to_owned();
-    let tree = include_tree.then(|| completed.snapshot.get_tree().clone());
     let saved_path_str = completed
         .saved_path
         .as_ref()
         .map(|path| path.to_string_lossy().into_owned());
 
-    let (snapshot_id, summary) = if store_in_session {
-        let id = state.insert_snapshot(completed.saved_path, completed.snapshot);
-        let summary = state.get_snapshot_summary(id).ok();
-        (Some(id), summary)
+    let (snapshot_id, summary, root_name, meta, tree_hash, tree) = if store_in_session {
+        let root_name = completed.snapshot.get_tree().name.clone();
+        let meta = completed.snapshot.get_meta().clone();
+        let tree_hash = completed.snapshot.get_hash().to_owned();
+        let index = completed
+            .subtree_index
+            .unwrap_or_else(|| SnapshotSubtreeIndex::build(completed.snapshot.get_tree()));
+        let (id, summary) =
+            state.insert_snapshot_with_index_and_summary(completed.saved_path, completed.snapshot, index);
+        (
+            Some(id),
+            Some(summary),
+            root_name,
+            meta,
+            tree_hash,
+            completed.inline_tree,
+        )
     } else {
-        (None, None)
+        let (meta, tree_node, tree_hash, _) = completed.snapshot.into_parts();
+        let root_name = tree_node.name.clone();
+        let tree = include_tree.then_some(tree_node);
+        (None, None, root_name, meta, tree_hash, tree)
     };
 
     Ok(ScanDirectoryResponse {
@@ -221,9 +269,16 @@ pub async fn hash_single_file(
     state: tauri::State<'_, AppState>,
     request: HashSingleFileRequest,
 ) -> Result<HashSingleFileResponse, BulkHashError> {
-    let target_path = validate_non_empty_path(&request.path, "path")?.to_owned();
-    let algorithm: HashAlgorithm = request.algorithm.unwrap_or_default();
-    let expected_hash = match request.expected_hash {
+    let HashSingleFileRequest {
+        path,
+        algorithm,
+        expected_hash,
+    } = request;
+
+    let _ = validate_non_empty_path(&path, "path")?;
+    let target_path = path;
+    let algorithm: HashAlgorithm = algorithm.unwrap_or_default();
+    let expected_hash = match expected_hash {
         Some(raw) => {
             let trimmed = raw.trim();
             if trimmed.is_empty() {

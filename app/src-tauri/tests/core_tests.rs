@@ -491,8 +491,8 @@ fn all_hash_algorithms_stream_empty_and_multichunk_files_identically() {
     fs::write(&empty_file, b"").expect("write empty file");
 
     // 200 KiB deterministic payload (> 3x 64 KiB read buffer)
-    let large_payload: Vec<u8> = (0..(200 * 1024))
-        .map(|i| ((i * 31 + 17) % 256) as u8)
+    let large_payload: Vec<u8> = (0u32..(200 * 1024))
+        .map(|i| u8::try_from((i * 31 + 17) % 256).expect("byte value"))
         .collect();
     let large_file = dir.path().join("large.bin");
     fs::write(&large_file, &large_payload).expect("write large file");
@@ -658,7 +658,7 @@ fn parallel_directory_scan_matches_single_threaded_across_all_algorithms() {
     for idx in 0..4usize {
         let size = (70 + idx * 25) * 1024;
         let payload: Vec<u8> = (0..size)
-            .map(|b| ((b * (idx + 7) + idx * 19) % 256) as u8)
+            .map(|b| u8::try_from((b * (idx + 7) + idx * 19) % 256).expect("byte value"))
             .collect();
         let path = nested.join(format!("chunked_{idx}.bin"));
         fs::write(&path, &payload).expect("write chunked file");
@@ -777,8 +777,8 @@ fn hash_files_in_parallel_preserves_order_and_isolates_errors() {
     let small_b = dir.path().join("03_small_b.txt");
     let missing_file = dir.path().join("99_missing.txt");
 
-    let large_payload: Vec<u8> = (0..(150 * 1024))
-        .map(|i| ((i * 13 + 7) % 256) as u8)
+    let large_payload: Vec<u8> = (0u32..(150 * 1024))
+        .map(|i| u8::try_from((i * 13 + 7) % 256).expect("byte value"))
         .collect();
 
     fs::write(&empty_file, b"").expect("write empty");
@@ -1031,8 +1031,8 @@ fn hash_manager_cancellable_methods_respect_flag_and_preserve_order() {
     let missing = dir.path().join("03_missing.txt");
     let f3 = dir.path().join("04_three.txt");
 
-    let chunked_payload: Vec<u8> = (0..(140 * 1024))
-        .map(|i| ((i * 29 + 3) % 256) as u8)
+    let chunked_payload: Vec<u8> = (0u32..(140 * 1024))
+        .map(|i| u8::try_from((i * 29 + 3) % 256).expect("byte value"))
         .collect();
     fs::write(&f1, b"first-item").expect("write f1");
     fs::write(&f2, &chunked_payload).expect("write f2");
@@ -1595,7 +1595,10 @@ fn live_pause_and_resume_preserves_exact_hashes_across_multithreaded_and_single_
     for idx in 0..4usize {
         let mut payload = vec![0u8; file_len];
         for (offset, byte) in payload.iter_mut().enumerate() {
-            *byte = ((offset.wrapping_mul(31 + idx * 7) ^ (offset >> 8) ^ (idx * 53)) & 0xFF) as u8;
+            *byte = u8::try_from(
+                (offset.wrapping_mul(31 + idx * 7) ^ (offset >> 8) ^ (idx * 53)) & 0xFF,
+            )
+            .expect("masked byte");
         }
         let path = if idx % 2 == 0 {
             dir.path().join(format!("chunked_{idx}.bin"))
@@ -1758,8 +1761,8 @@ fn hash_manager_controlled_methods_support_pause_resume_cancel_and_error_isolati
     let missing = dir.path().join("03_missing.txt");
     let f3 = dir.path().join("04_c.txt");
 
-    let payload_b: Vec<u8> = (0..(180 * 1024))
-        .map(|i| ((i * 17 + 11) % 256) as u8)
+    let payload_b: Vec<u8> = (0u32..(180 * 1024))
+        .map(|i| u8::try_from((i * 17 + 11) % 256).expect("byte value"))
         .collect();
     fs::write(&f1, b"controlled-a").expect("write f1");
     fs::write(&f2, &payload_b).expect("write f2");
@@ -3279,7 +3282,7 @@ fn file_entry_serde_supports_extended_format_legacy_v1_and_rejects_invalid_json(
 
     // 6. Invalid JSON payloads must be rejected
     let invalid_cases = [
-        r#"{}"#,
+        r"{}",
         r#"{"size":100}"#,
         r#"{"hash":"abc","error":"boom"}"#,
         r#"{"Ok":"abc","Err":"boom"}"#,
@@ -3309,10 +3312,11 @@ fn extended_file_metadata_captured_across_scans_and_persisted_in_hashed_archive(
     let blob_path = deep.join("blob.bin");
 
     let notes_bytes = b"Extended metadata test notes!";
-    let blob_bytes: Vec<u8> = (0..(150 * 1024))
-        .map(|i| ((i * 29 + 11) % 256) as u8)
+    let blob_bytes: Vec<u8> = (0u32..(150 * 1024))
+        .map(|i| u8::try_from((i * 29 + 11) % 256).expect("byte value"))
         .collect();
 
+    #[allow(clippy::duration_suboptimal_units)]
     let empty_mtime = UNIX_EPOCH + Duration::from_secs(1_700_000_100);
     let notes_mtime = UNIX_EPOCH + Duration::from_secs(1_710_000_200);
     let blob_mtime = UNIX_EPOCH + Duration::from_secs(1_720_000_300);
@@ -5582,10 +5586,8 @@ fn build_compressible_test_tree(ts: DateTime<Utc>) -> (DirectoryNode, usize, u64
         let module = format!("module_alpha_beta_{:02}", dir_idx % 4);
         let sub = format!("subcomponent_archive_layer_{dir_idx:02}");
         for file_idx in 0..40u32 {
-            let file_name = format!(
-                "asset_resource_document_entry_{:02}_{:03}.json",
-                dir_idx, file_idx
-            );
+            let file_name =
+                format!("asset_resource_document_entry_{dir_idx:02}_{file_idx:03}.json");
             let hash_seed = format!("payload-{dir_idx}-{file_idx}-repeat-{}", file_idx % 5);
             let hash = HashAlgorithm::Sha256.get_hash_from_bytes(hash_seed.as_bytes());
             let size = u64::from((dir_idx * 100 + file_idx) * 64 + 128);
@@ -6525,4 +6527,188 @@ fn scan_manager_hash_files_excludes_system_paths_without_user_filters() {
         normal.to_string_lossy().as_ref()
     );
     assert!(scanner.get_list()[0].get_result().is_ok());
+}
+
+#[test]
+fn file_manager_regression_fast_not_encrypted_entry_cap_inspect_and_v2_local_time() {
+    let dir = TempDir::new("file_mgr_regressions");
+    let ts = Utc::now();
+
+    // 1. `decrypt_file` and `reencrypt_file` must fail fast with `SnapshotNotEncrypted` on a
+    //    plaintext archive even if `hash.sha256` does not match `tree.json`.
+    let corrupt_plain = dir.path().join("corrupt_plain.hashed");
+    {
+        let file = File::create(&corrupt_plain).expect("create corrupt plain archive");
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+
+        let meta_json = format!(
+            r#"{{"version":{CURRENT_FORMAT_VERSION},"files_hashed":1,"hash_time":{{"secs":0,"nanos":1}},"date_utc":"{}","local_time":"2026-01-01T00:00:00Z","os":"linux"}}"#,
+            ts.to_rfc3339()
+        );
+        zip.start_file("meta.json", opts).expect("start meta");
+        zip.write_all(meta_json.as_bytes()).expect("write meta");
+        zip.start_file("tree.json", opts).expect("start tree");
+        zip.write_all(br#"{"name":"root","files":{},"sub_directories":{}}"#)
+            .expect("write tree");
+        zip.start_file("hash.sha256", opts).expect("start hash");
+        zip.write_all(b"0000000000000000000000000000000000000000000000000000000000000000")
+            .expect("write mismatched hash");
+        zip.finish().expect("finish corrupt plain archive");
+    }
+
+    let dec_out = dir.path().join("dec_out.hashed");
+    assert!(matches!(
+        FileManager::decrypt_file(&corrupt_plain, &dec_out, "secret"),
+        Err(BulkHashError::SnapshotNotEncrypted(_))
+    ));
+    let fast_kdf = KdfParams::new(8 * 1024, 1, 1).expect("fast kdf");
+    let new_enc = EncryptionOptions::new("new-secret")
+        .expect("new enc opts")
+        .with_kdf_params(fast_kdf)
+        .expect("apply kdf");
+    let reenc_out = dir.path().join("reenc_out.hashed");
+    assert!(matches!(
+        FileManager::reencrypt_file(&corrupt_plain, &reenc_out, "secret", &new_enc),
+        Err(BulkHashError::SnapshotNotEncrypted(_))
+    ));
+
+    // 2. Archives with more than MAX_ARCHIVE_ENTRIES (64) entries are rejected as corrupted.
+    let bloated_archive = dir.path().join("bloated.hashed");
+    {
+        let file = File::create(&bloated_archive).expect("create bloated archive");
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+
+        let meta_json = format!(
+            r#"{{"version":{CURRENT_FORMAT_VERSION},"files_hashed":0,"hash_time":{{"secs":0,"nanos":1}},"date_utc":"{}","local_time":"2026-01-01T00:00:00Z","os":"linux"}}"#,
+            ts.to_rfc3339()
+        );
+        let tree_bytes = br#"{"name":"root","files":{},"sub_directories":{}}"#;
+        let tree_hash = HashAlgorithm::Sha256.get_hash_from_bytes(tree_bytes);
+
+        zip.start_file("meta.json", opts).expect("start meta");
+        zip.write_all(meta_json.as_bytes()).expect("write meta");
+        zip.start_file("tree.json", opts).expect("start tree");
+        zip.write_all(tree_bytes).expect("write tree");
+        zip.start_file("hash.sha256", opts).expect("start hash");
+        zip.write_all(tree_hash.as_bytes()).expect("write hash");
+        for idx in 0..62usize {
+            zip.start_file(format!("extra_{idx:02}.txt"), opts)
+                .expect("start extra");
+            zip.write_all(b"x").expect("write extra");
+        }
+        zip.finish().expect("finish bloated archive");
+    }
+    match FileManager::open_file(&bloated_archive) {
+        Err(BulkHashError::FileIsCorrupted(msg)) => {
+            assert!(
+                msg.contains("too many entries"),
+                "expected entry-cap error message, got: {msg}"
+            );
+        }
+        other => panic!("expected FileIsCorrupted for >64 entries, got: {other:?}"),
+    }
+
+    // 3. `save_snapshot_to_path_with_options` returns persisted effective meta + plaintext hash,
+    //    and single-open `inspect_archive` agrees on plaintext, encrypted, and future-v99 archives.
+    let mut tree = DirectoryNode::new(String::from("project"));
+    tree.insert_path(
+        &["src", "main.rs"],
+        FileEntry::from_hash(
+            HashAlgorithm::Blake3.get_hash_from_bytes(b"fn main() {}"),
+            Some(12),
+            Some(ts),
+        ),
+    );
+    let base_meta = MetaData::new(1, Duration::from_millis(5), ts)
+        .with_os("linux")
+        .with_algorithm(HashAlgorithm::Blake3);
+    let enc_path = dir.path().join("saved_enc.hashed");
+    let save_opts = SaveOptions::new()
+        .with_compression(CompressionLevel::BEST)
+        .with_encryption(new_enc);
+    let saved =
+        FileManager::save_snapshot_to_path_with_options(&enc_path, &tree, &base_meta, &save_opts)
+            .expect("save encrypted snapshot");
+    assert_eq!(saved.path, enc_path);
+    assert!(saved.meta.is_encrypted());
+    assert_eq!(
+        saved.meta.get_compression_level(),
+        Some(CompressionLevel::BEST)
+    );
+
+    let reloaded =
+        FileManager::open_file_with_password(&enc_path, "new-secret").expect("reopen encrypted");
+    assert_eq!(saved.tree_hash, reloaded.get_hash());
+
+    let inspected_enc = FileManager::inspect_archive(&enc_path).expect("inspect encrypted archive");
+    assert!(inspected_enc.version_info.encrypted);
+    assert!(inspected_enc.version_info.is_supported());
+    assert_eq!(
+        inspected_enc.compression_stats.declared,
+        Some(CompressionLevel::BEST.to_metadata())
+    );
+    let inspected_meta = inspected_enc.metadata.expect("supported metadata present");
+    assert!(inspected_meta.meta.is_encrypted());
+    assert!(!inspected_meta.needs_migration);
+
+    let future_archive = dir.path().join("future_v99.hashed");
+    {
+        let file = File::create(&future_archive).expect("create future archive");
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+        let future_meta = format!(
+            r#"{{"version":99,"files_hashed":0,"hash_time":{{"secs":0,"nanos":0}},"date_utc":"{}","local_time":"2026-01-01T00:00:00Z","os":"linux"}}"#,
+            ts.to_rfc3339()
+        );
+        zip.start_file("meta.json", opts).expect("start meta");
+        zip.write_all(future_meta.as_bytes()).expect("write meta");
+        zip.start_file("tree.json", opts).expect("start tree");
+        zip.write_all(b"{}").expect("write tree");
+        zip.start_file("hash.sha256", opts).expect("start hash");
+        zip.write_all(b"deadbeef").expect("write hash");
+        zip.finish().expect("finish future archive");
+    }
+    let inspected_future =
+        FileManager::inspect_archive(&future_archive).expect("inspect future archive");
+    assert!(!inspected_future.version_info.is_supported());
+    assert!(matches!(
+        inspected_future.version_info.compatibility,
+        VersionCompatibility::Unsupported {
+            found_version: 99,
+            ..
+        }
+    ));
+    assert!(inspected_future.metadata.is_none());
+
+    // 4. v2 fast-path migration and v3 fast-path both normalize missing `local_time` post-migration.
+    for (label, version, expect_migrated) in [
+        ("v2_missing_local_time.hashed", FORMAT_VERSION_V2, true),
+        ("v3_missing_local_time.hashed", FORMAT_VERSION_V3, false),
+    ] {
+        let arch_path = dir.path().join(label);
+        let file = File::create(&arch_path).expect("create archive");
+        let mut zip = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+        let meta_json = format!(
+            r#"{{"version":{version},"files_hashed":1,"hash_time":{{"secs":0,"nanos":5}},"date_utc":"{}","os":"linux","algorithm":"Blake3"}}"#,
+            ts.to_rfc3339()
+        );
+        let tree_bytes = serde_json::to_vec(&tree).expect("serialize tree");
+        let tree_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
+
+        zip.start_file("meta.json", opts).expect("start meta");
+        zip.write_all(meta_json.as_bytes()).expect("write meta");
+        zip.start_file("tree.json", opts).expect("start tree");
+        zip.write_all(&tree_bytes).expect("write tree");
+        zip.start_file("hash.sha256", opts).expect("start hash");
+        zip.write_all(tree_hash.as_bytes()).expect("write hash");
+        zip.finish().expect("finish archive");
+
+        let opened = FileManager::open_file(&arch_path).expect("open archive without local_time");
+        assert_eq!(opened.was_migrated(), expect_migrated);
+        assert_eq!(opened.get_meta().get_version(), CURRENT_FORMAT_VERSION);
+        assert_eq!(opened.get_tree(), &tree);
+    }
 }

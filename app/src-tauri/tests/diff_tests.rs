@@ -32,6 +32,7 @@ use bulk_hash_lib::core::{
         encryption::{EncryptionOptions, KdfParams},
         file_manager::FileManager,
         meta_data::MetaData,
+        migration::MigrationReport,
     },
     scan_manager::{ScanControl, ScanManager},
     structs::bulk_hash_file_struct::BulkHashFileStruct,
@@ -3011,4 +3012,552 @@ fn integrity_check_detects_incompatible_algorithms_even_when_warnings_disabled()
     let report_len = diff_len.check_integrity();
     assert_eq!(report_len.status(), IntegrityStatus::Unreliable);
     assert!(!report_len.is_algorithm_compatible());
+}
+
+#[test]
+fn duplicates_handle_partial_sizes_empty_or_whitespace_hashes_and_known_empty_digests() {
+    let t = utc(2026, 11, 5, 10, 0, 0);
+    let mut tree = DirectoryNode::new(String::from("/dup_edges"));
+
+    // 1. Partial size metadata: [Some(1000), None] and [Some(1000), Some(1000), None]
+    tree.insert_path(&["partial2", "a.bin"], file_entry(hash64('a'), 1_000, t));
+    tree.insert_path(
+        &["partial2", "b.bin"],
+        FileEntry::from_hash(hash64('a'), None, None),
+    );
+    tree.insert_path(&["partial3", "x.bin"], file_entry(hash64('b'), 1_000, t));
+    tree.insert_path(&["partial3", "y.bin"], file_entry(hash64('b'), 1_000, t));
+    tree.insert_path(
+        &["partial3", "z.bin"],
+        FileEntry::from_hash(hash64('b'), None, None),
+    );
+
+    // 2. Empty and whitespace-only hashes must be skipped as errored, never grouped as duplicates.
+    tree.insert_path(
+        &["broken", "empty_hash.bin"],
+        FileEntry::from_hash(String::new(), Some(100), Some(t)),
+    );
+    tree.insert_path(
+        &["broken", "ws_hash.bin"],
+        FileEntry::from_hash(String::from("  \t\n "), Some(100), Some(t)),
+    );
+
+    // 3. Known empty-file digests without size metadata (legacy v1 snapshots), mixed case.
+    let sha256_empty = HashAlgorithm::Sha256.get_hash_from_bytes(b"");
+    let blake3_empty = HashAlgorithm::Blake3.get_hash_from_bytes(b"");
+    tree.insert_path(
+        &["legacy_empty", "e1.txt"],
+        FileEntry::from_hash(sha256_empty.clone(), None, None),
+    );
+    tree.insert_path(
+        &["legacy_empty", "e2.txt"],
+        FileEntry::from_hash(sha256_empty.to_ascii_uppercase(), None, None),
+    );
+    tree.insert_path(
+        &["legacy_empty", "b1.txt"],
+        FileEntry::from_hash(blake3_empty.clone(), None, None),
+    );
+    tree.insert_path(
+        &["legacy_empty", "b2.txt"],
+        FileEntry::from_hash(blake3_empty, None, None),
+    );
+
+    // 4. Non-empty file whose hash happens to match an empty digest (e.g. non-crypto collision)
+    //    must NOT be skipped when `size` is explicitly non-zero.
+    let xxh64_empty = HashAlgorithm::XxHash64.get_hash_from_bytes(b"");
+    tree.insert_path(
+        &["collision", "c1.bin"],
+        file_entry(xxh64_empty.clone(), 42, t),
+    );
+    tree.insert_path(
+        &["collision", "c2.bin"],
+        file_entry(xxh64_empty, 42, t),
+    );
+
+    // 5. Literal backslash filename on Unix still resolves via `group_for_path`.
+    tree.insert_path(
+        &["unix_bs", r"file\with\bs.bin"],
+        file_entry(hash64('u'), 250, t),
+    );
+    tree.insert_path(
+        &["unix_bs", "copy.bin"],
+        file_entry(hash64('u'), 250, t),
+    );
+
+    let opts = DuplicateOptions::new().with_ignore_empty_files(true);
+    let report = find_duplicates_in_tree_with_options(&tree, &opts);
+
+    assert_eq!(report.summary().errored_files_skipped, 2);
+    assert_eq!(report.summary().empty_files_skipped, 4);
+    assert_eq!(report.summary().groups_with_unknown_size, 2);
+    assert!(!report.summary().is_size_complete());
+    // Known wasted bytes only from complete-size groups: collision (42) + unix_bs (250) = 292.
+    assert_eq!(report.summary().total_wasted_bytes, 292);
+
+    let p2 = report.group_for_path("partial2/a.bin").expect("partial2");
+    assert_eq!(p2.file_size, Some(1_000));
+    assert_eq!(p2.total_bytes, Some(1_000));
+    assert_eq!(p2.wasted_bytes, None);
+    assert_eq!(
+        report.group_for_path(r"partial2\b.bin").expect("win sep").group_id,
+        p2.group_id
+    );
+
+    let p3 = report.group_for_path("./partial3/z.bin").expect("partial3");
+    assert_eq!(p3.file_size, Some(1_000));
+    assert_eq!(p3.total_bytes, Some(2_000));
+    assert_eq!(p3.wasted_bytes, None);
+
+    // Non-empty files with xxHash64 empty digest are still reported.
+    assert!(report.group_for_path("collision/c1.bin").is_some());
+    // Literal backslash filename resolves cleanly.
+    assert!(report.group_for_path(r"unix_bs/file\with\bs.bin").is_some());
+    // Broken empty/whitespace hashes never appear in any group.
+    assert!(report.group_for_path("broken/empty_hash.bin").is_none());
+
+    // When `ignore_empty_files` is false, legacy empty files are reported as duplicate groups.
+    let all_report = find_duplicates_in_tree(&tree);
+    assert_eq!(all_report.summary().empty_files_skipped, 0);
+    assert_eq!(all_report.summary().errored_files_skipped, 2);
+    assert!(all_report.group_for_path("legacy_empty/e1.txt").is_some());
+    assert!(all_report.group_for_path("legacy_empty/b1.txt").is_some());
+}
+
+#[test]
+fn live_compare_validates_target_before_decryption_propagates_migration_infers_algo_and_syncs_diff_mut() {
+    let data_dir = TempDir::new("live_reg_data");
+    let archive_dir = TempDir::new("live_reg_arch");
+    fs::write(data_dir.path().join("doc.txt"), b"hello live engine").expect("write doc");
+    fs::write(data_dir.path().join("empty.txt"), b"").expect("write empty");
+
+    // 1. Target path validation runs BEFORE opening/decrypting an encrypted archive:
+    //    even without a password (or with a wrong password), missing target returns PathNotFound!
+    let fast_kdf = KdfParams::new(8 * 1024, 1, 1).expect("fast test kdf");
+    let enc_opts = EncryptionOptions::new("top-secret")
+        .expect("enc opts")
+        .with_kdf_params(fast_kdf)
+        .expect("kdf");
+    let enc_archive = scan_and_save_snapshot(
+        data_dir.path(),
+        archive_dir.path(),
+        HashAlgorithm::Blake3,
+        IgnoreList::new(),
+        HiddenFileFilter::include_all(),
+        Some(&enc_opts),
+    );
+    let missing_dir = data_dir.path().join("no_such_target");
+    let missing_no_pwd =
+        compare_archive_with_folder(&enc_archive, &missing_dir).expect_err("expected PathNotFound");
+    assert!(
+        matches!(missing_no_pwd, BulkHashError::PathNotFound(_)),
+        "expected PathNotFound before PasswordRequired, got {missing_no_pwd:?}"
+    );
+    let missing_wrong_pwd = compare_archive_with_folder_with_options(
+        &enc_archive,
+        Some("wrong-password"),
+        &missing_dir,
+        &LiveComparisonOptions::new(),
+    )
+    .expect_err("expected PathNotFound");
+    assert!(
+        matches!(missing_wrong_pwd, BulkHashError::PathNotFound(_)),
+        "expected PathNotFound before Argon2id decryption, got {missing_wrong_pwd:?}"
+    );
+
+    // 2. `snapshot.get_migration()` is propagated even when `meta.get_migrated_from()` is None.
+    let mut migrated_tree = DirectoryNode::new(data_dir.path().to_string_lossy().into_owned());
+    migrated_tree.insert_path(
+        &["doc.txt"],
+        FileEntry::from_hash(
+            HashAlgorithm::Sha512.get_hash_from_bytes(b"hello live engine"),
+            None,
+            None,
+        ),
+    );
+    migrated_tree.insert_path(
+        &["empty.txt"],
+        FileEntry::from_hash(HashAlgorithm::Sha512.get_hash_from_bytes(b""), None, None),
+    );
+    let legacy_meta = MetaData::new(2, Duration::from_millis(2), utc(2026, 1, 1, 0, 0, 0));
+    let migration_report = MigrationReport {
+        original_version: 1,
+        target_version: 2,
+        steps: Vec::new(),
+        backup_path: None,
+    };
+    let migrated_sha512_snap =
+        BulkHashFileStruct::new(legacy_meta, migrated_tree, hash64('m'))
+            .with_migration(migration_report);
+
+    // 3a. Missing metadata algorithm is unambiguously inferred as SHA-512 (128 hex chars).
+    let sha512_live = compare_snapshot_with_folder(&migrated_sha512_snap, data_dir.path())
+        .expect("inferred sha512 live compare");
+    assert_eq!(sha512_live.effective_algorithm(), HashAlgorithm::Sha512);
+    assert!(sha512_live.inherited_algorithm);
+    assert!(sha512_live.is_clean_match());
+    assert_eq!(sha512_live.diff().left_info().migrated_from, Some(1));
+    assert!(sha512_live.diff().has_warning(WarningCode::MigratedSnapshot));
+
+    // 3b. Missing metadata algorithm for 64-char SHA-256 is inferred via the empty-file hash!
+    let mut sha256_tree = DirectoryNode::new(data_dir.path().to_string_lossy().into_owned());
+    sha256_tree.insert_path(
+        &["doc.txt"],
+        FileEntry::from_hash(
+            HashAlgorithm::Sha256.get_hash_from_bytes(b"hello live engine"),
+            None,
+            None,
+        ),
+    );
+    sha256_tree.insert_path(
+        &["empty.txt"],
+        FileEntry::from_hash(HashAlgorithm::Sha256.get_hash_from_bytes(b""), None, None),
+    );
+    let sha256_snap = BulkHashFileStruct::new(
+        MetaData::new(2, Duration::from_millis(2), utc(2026, 1, 1, 0, 0, 0)),
+        sha256_tree,
+        hash64('s'),
+    );
+    let sha256_pre = precheck_snapshot_with_folder(
+        &sha256_snap,
+        data_dir.path(),
+        &LiveComparisonOptions::new(),
+    )
+    .expect("sha256 precheck");
+    assert_eq!(sha256_pre.right().algorithm, Some(HashAlgorithm::Sha256));
+
+    let sha256_live = compare_snapshot_with_folder(&sha256_snap, data_dir.path())
+        .expect("inferred sha256 live compare");
+    assert_eq!(sha256_live.effective_algorithm(), HashAlgorithm::Sha256);
+    assert!(sha256_live.inherited_algorithm);
+    assert!(sha256_live.is_clean_match());
+
+    // 3c. Mixed hash lengths in baseline without algorithm metadata fall back safely to fallback_algorithm.
+    let mut mixed_tree = DirectoryNode::new(data_dir.path().to_string_lossy().into_owned());
+    mixed_tree.insert_path(&["doc.txt"], FileEntry::from_hash(hash64('a'), None, None));
+    mixed_tree.insert_path(&["empty.txt"], FileEntry::from_hash(hash32('b'), None, None));
+    let mixed_snap = BulkHashFileStruct::new(
+        MetaData::new(2, Duration::from_millis(2), utc(2026, 1, 1, 0, 0, 0)),
+        mixed_tree,
+        hash64('x'),
+    );
+    let mixed_live = compare_snapshot_with_folder_with_options(
+        &mixed_snap,
+        data_dir.path(),
+        &LiveComparisonOptions::new().with_fallback_algorithm(HashAlgorithm::XxHash3),
+    )
+    .expect("mixed fallback live compare");
+    assert_eq!(mixed_live.effective_algorithm(), HashAlgorithm::XxHash3);
+    assert!(!mixed_live.inherited_algorithm);
+
+    // 4. `diff_mut()` RAII guard automatically refreshes `statistics` when dropped.
+    let mut sync_tree = DirectoryNode::new(data_dir.path().to_string_lossy().into_owned());
+    sync_tree.insert_path(
+        &["doc.txt"],
+        file_entry(
+            HashAlgorithm::Blake3.get_hash_from_bytes(b"hello live engine"),
+            17,
+            utc(2020, 1, 1, 0, 0, 0),
+        ),
+    );
+    sync_tree.insert_path(
+        &["empty.txt"],
+        file_entry(
+            HashAlgorithm::Blake3.get_hash_from_bytes(b""),
+            0,
+            utc(2020, 1, 1, 0, 0, 0),
+        ),
+    );
+    let sync_snap = BulkHashFileStruct::new(
+        MetaData::new(2, Duration::from_millis(2), utc(2020, 1, 1, 0, 0, 0))
+            .with_algorithm(HashAlgorithm::Blake3),
+        sync_tree,
+        hash64('k'),
+    );
+    let mut live = compare_snapshot_with_folder_with_options(
+        &sync_snap,
+        data_dir.path(),
+        &LiveComparisonOptions::new().with_status_policy(FileStatusPolicy::content_only()),
+    )
+    .expect("sync live");
+    assert_eq!(live.statistics().total_file_changes(), 0);
+    assert!(!live.has_changes());
+
+    live.diff_mut()
+        .reclassify_statuses(FileStatusPolicy::strict());
+    assert_eq!(live.statistics().total_file_changes(), 2);
+    assert!(live.has_changes());
+}
+
+#[test]
+fn integrity_guards_against_unknown_algo_and_mixed_lengths_and_fixes_subsec_boundary_and_zero_truncation() {
+    let t = utc(2026, 11, 10, 12, 0, 0);
+
+    // 1. Unknown algorithm (legacy v1 SHA-256) vs BLAKE3 (both 64 hex chars, 0 matching hashes):
+    //    must mark Unreliable and NOT emit false-positive SilentCorruption findings!
+    let mut left_sha = DirectoryNode::new(String::from("/vol"));
+    let mut right_b3 = DirectoryNode::new(String::from("/vol"));
+    for (name, bytes) in [("a.bin", b"alpha".as_slice()), ("b.bin", b"bravo".as_slice())] {
+        left_sha.insert_path(
+            &[name],
+            file_entry(
+                HashAlgorithm::Sha256.get_hash_from_bytes(bytes),
+                bytes.len() as u64,
+                t,
+            ),
+        );
+        right_b3.insert_path(
+            &[name],
+            file_entry(
+                HashAlgorithm::Blake3.get_hash_from_bytes(bytes),
+                bytes.len() as u64,
+                t,
+            ),
+        );
+    }
+    let left_unknown_meta = MetaData::new(2, Duration::from_millis(1), t).with_os("linux");
+    let right_b3_meta = sample_meta("linux", HashAlgorithm::Blake3, t);
+    let unknown_diff = TreeComparer::new().compare_trees_with_metadata(
+        &left_sha,
+        Some(&left_unknown_meta),
+        &right_b3,
+        Some(&right_b3_meta),
+    );
+    let unknown_report = unknown_diff.check_integrity();
+    assert_eq!(unknown_report.status(), IntegrityStatus::Unreliable);
+    assert!(!unknown_report.is_algorithm_compatible());
+    assert_eq!(unknown_report.summary().silent_corruption_files, 0);
+    assert!(unknown_report.findings().is_empty());
+    assert!(
+        unknown_report
+            .reliability_notes()
+            .iter()
+            .any(|note| note.contains("no common file hashes matched"))
+    );
+
+    // 2. Unknown algorithm WITH intact matching files confirms compatibility and still catches bitrot.
+    let mut left_compat = DirectoryNode::new(String::from("/vol"));
+    let mut right_compat = DirectoryNode::new(String::from("/vol"));
+    left_compat.insert_path(&["ok.bin"], file_entry(hash64('a'), 100, t));
+    left_compat.insert_path(&["rot.bin"], file_entry(hash64('b'), 100, t));
+    right_compat.insert_path(&["ok.bin"], file_entry(hash64('a'), 100, t));
+    right_compat.insert_path(&["rot.bin"], file_entry(hash64('z'), 100, t));
+    let compat_diff = TreeComparer::new().compare_trees_with_metadata(
+        &left_compat,
+        Some(&left_unknown_meta),
+        &right_compat,
+        Some(&right_b3_meta),
+    );
+    let compat_report = compat_diff.check_integrity();
+    assert_eq!(compat_report.status(), IntegrityStatus::IssuesDetected);
+    assert!(compat_report.is_algorithm_compatible());
+    assert_eq!(compat_report.summary().verified_intact_files, 1);
+    assert_eq!(compat_report.summary().silent_corruption_files, 1);
+    assert!(compat_report.finding_for_path("rot.bin").is_some());
+
+    // 3. Intra-tree mixed hash lengths ({32, 64} vs {64}), even with warnings disabled:
+    //    Unreliable, zero false-positive SilentCorruption, while target ReadError is still kept.
+    let mut left_mixed = DirectoryNode::new(String::from("/vol"));
+    let mut right_uniform = DirectoryNode::new(String::from("/vol"));
+    left_mixed.insert_path(&["same.bin"], file_entry(hash64('a'), 100, t));
+    left_mixed.insert_path(&["md5_entry.bin"], file_entry(hash32('b'), 100, t));
+    left_mixed.insert_path(&["io_fail.bin"], file_entry(hash64('c'), 512, t));
+    right_uniform.insert_path(&["same.bin"], file_entry(hash64('a'), 100, t));
+    right_uniform.insert_path(&["md5_entry.bin"], file_entry(hash64('d'), 100, t));
+    right_uniform.insert_path(
+        &["io_fail.bin"],
+        FileEntry::from_error(String::from("EIO"), None, None),
+    );
+    let no_warn = TreeComparer::with_options(ComparisonOptions::new().with_collect_warnings(false));
+    let mixed_diff = no_warn.compare_trees(&left_mixed, &right_uniform);
+    let mixed_report = mixed_diff.check_integrity();
+    assert_eq!(mixed_report.status(), IntegrityStatus::Unreliable);
+    assert!(!mixed_report.is_algorithm_compatible());
+    assert_eq!(mixed_report.summary().silent_corruption_files, 0);
+    assert_eq!(mixed_report.summary().read_error_files, 1);
+    assert_eq!(
+        mixed_report
+            .finding_for_path("io_fail.bin")
+            .expect("read error")
+            .kind,
+        IntegrityFindingKind::ReadError
+    );
+
+    // 4. Subsecond boundary in `compute_timestamp_delta` (`ignore_subsec_timestamps = true`)
+    //    AND 0-byte truncation `affected_bytes` calculation!
+    let t_before_boundary = DateTime::parse_from_rfc3339("2026-11-10T12:00:00.950Z")
+        .expect("valid")
+        .with_timezone(&Utc);
+    let t_after_boundary = DateTime::parse_from_rfc3339("2026-11-10T12:00:01.050Z")
+        .expect("valid")
+        .with_timezone(&Utc);
+    let t_plus_one_sec = DateTime::parse_from_rfc3339("2026-11-10T12:00:01.950Z")
+        .expect("valid")
+        .with_timezone(&Utc);
+
+    let mut left_sub = DirectoryNode::new(String::from("/vol"));
+    let mut right_sub = DirectoryNode::new(String::from("/vol"));
+    // +100ms across whole-second boundary -> subsecond diff ignored -> SilentCorruption!
+    left_sub.insert_path(&["fwd_cross.bin"], file_entry(hash64('1'), 200, t_before_boundary));
+    right_sub.insert_path(&["fwd_cross.bin"], file_entry(hash64('a'), 200, t_after_boundary));
+    // -100ms across whole-second boundary -> subsecond diff ignored -> SilentCorruption (NOT Regression)!
+    left_sub.insert_path(&["bwd_cross.bin"], file_entry(hash64('2'), 300, t_after_boundary));
+    right_sub.insert_path(&["bwd_cross.bin"], file_entry(hash64('b'), 300, t_before_boundary));
+    // Exact +1.000s -> legitimate edit, NOT flagged!
+    left_sub.insert_path(&["full_sec.bin"], file_entry(hash64('3'), 150, t_before_boundary));
+    right_sub.insert_path(&["full_sec.bin"], file_entry(hash64('c'), 150, t_plus_one_sec));
+    // 0-byte truncation with unchanged timestamp -> affected_bytes uses baseline size (4_096 B), not 0!
+    left_sub.insert_path(
+        &["db", "zeroed.db"],
+        file_entry(hash64('4'), 4_096, t_before_boundary),
+    );
+    right_sub.insert_path(
+        &["db", "zeroed.db"],
+        file_entry(hash64('d'), 0, t_before_boundary),
+    );
+
+    let sub_diff = compare_trees(&left_sub, &right_sub);
+    let sub_report = check_diff_integrity_with_options(
+        &sub_diff,
+        &IntegrityCheckOptions::new().with_ignore_subsec_timestamps(true),
+    );
+    assert_eq!(sub_report.summary().silent_corruption_files, 2);
+    assert_eq!(sub_report.summary().timestamp_regressed_files, 0);
+    assert_eq!(sub_report.summary().expected_modified_files, 1);
+    assert_eq!(sub_report.summary().unchanged_timestamp_mismatch_files, 1);
+    assert_eq!(
+        sub_report
+            .finding_for_path("fwd_cross.bin")
+            .expect("fwd")
+            .kind,
+        IntegrityFindingKind::SilentCorruption
+    );
+    assert_eq!(
+        sub_report
+            .finding_for_path("bwd_cross.bin")
+            .expect("bwd")
+            .kind,
+        IntegrityFindingKind::SilentCorruption
+    );
+    assert!(sub_report.finding_for_path("full_sec.bin").is_none());
+    assert_eq!(
+        sub_report
+            .finding_for_path(r"db\zeroed.db")
+            .expect("zeroed")
+            .kind,
+        IntegrityFindingKind::UnchangedTimestampContentMismatch
+    );
+    // affected_bytes: 200 + 300 + 4_096 = 4_596!
+    assert_eq!(sub_report.summary().affected_bytes, 4_596);
+    let folders = sub_report.folder_integrity_summaries();
+    assert_eq!(folders.get("db").expect("db folder").recursive_affected_bytes, 4_096);
+    assert_eq!(folders.get("").expect("root folder").recursive_affected_bytes, 4_596);
+}
+
+#[test]
+fn warnings_detect_intra_tree_mixed_hash_lengths_harden_basenames_and_cap_samples() {
+    let t = utc(2026, 11, 15, 9, 0, 0);
+
+    // 1. Intra-tree mixed hash lengths trigger Critical InconsistentHashLengths even when
+    //    the two trees overlap on length 64 or declare the same metadata algorithm.
+    let mut left_mixed = DirectoryNode::new(String::from("/data"));
+    let mut right_ok = DirectoryNode::new(String::from("/data"));
+    left_mixed.insert_path(&["a.bin"], file_entry(hash64('a'), 10, t));
+    left_mixed.insert_path(&["b.bin"], file_entry(hash32('b'), 10, t));
+    right_ok.insert_path(&["a.bin"], file_entry(hash64('a'), 10, t));
+    right_ok.insert_path(&["b.bin"], file_entry(hash64('b'), 10, t));
+
+    let same_meta = sample_meta("linux", HashAlgorithm::Blake3, t);
+    let mixed_diff = TreeComparer::new().compare_trees_with_metadata(
+        &left_mixed,
+        Some(&same_meta),
+        &right_ok,
+        Some(&same_meta),
+    );
+    assert!(mixed_diff.has_critical_warnings());
+    assert!(mixed_diff.has_warning(WarningCode::InconsistentHashLengths));
+
+    // Also catches intra-tree mixed hash lengths when right tree is empty.
+    let empty_right = DirectoryNode::new(String::from("/data"));
+    let one_sided_mixed = compare_trees(&left_mixed, &empty_right);
+    assert!(one_sided_mixed.has_warning(WarningCode::InconsistentHashLengths));
+
+    // 2. `extract_path_basename` edge cases: `/.`, `.`, and Windows `\\?\` / `\\?\UNC\` prefixes.
+    assert_eq!(extract_path_basename("/."), "/");
+    assert_eq!(extract_path_basename("/./"), "/");
+    assert_eq!(extract_path_basename("/./."), "/");
+    assert_eq!(extract_path_basename("."), "");
+    assert_eq!(extract_path_basename("./"), "");
+    assert_eq!(extract_path_basename("./."), "");
+    assert_eq!(extract_path_basename(r".\"), "");
+    assert_eq!(extract_path_basename("/home/lars/Downloads/."), "Downloads");
+    assert_eq!(extract_path_basename("/home/lars/Downloads/./"), "Downloads");
+    assert_eq!(extract_path_basename("./Downloads/."), "Downloads");
+    assert_eq!(extract_path_basename("/.hidden"), ".hidden");
+    assert_eq!(extract_path_basename(r"\\?\C:\Users\Lars\Downloads\"), "Downloads");
+    assert_eq!(extract_path_basename(r"\\?\C:\Users\Lars\Downloads\."), "Downloads");
+    assert_eq!(extract_path_basename(r"\\?\c:\"), "C:");
+    assert_eq!(extract_path_basename(r"\\?\c:\."), "C:");
+    assert_eq!(extract_path_basename(r"\\?\c:"), "C:");
+    assert_eq!(extract_path_basename(r"\\?\UNC\server\share\Backups\"), "Backups");
+    assert_eq!(extract_path_basename(r"\\?\Unc\server\share\."), "share");
+    assert_eq!(extract_path_basename(r"\\?\UNC\"), r"\\");
+    assert_eq!(extract_path_basename(r"\\?\UNC"), r"\\");
+    assert_eq!(extract_path_basename(r"\\?\"), r"\\");
+    assert_eq!(extract_path_basename(r"\\?"), r"\\");
+    assert_eq!(extract_path_basename(r"\\?\."), r"\\");
+    assert_eq!(extract_path_basename("//?/C:/Users/Lars/."), "Lars");
+    assert_eq!(infer_os_from_path("//?/C:/Users/Lars"), Some("windows"));
+
+    // `.` root compared against `/data/project` must NOT emit a spurious DifferentRootName warning.
+    let dot_left = DirectoryNode::new(String::from("."));
+    let named_right = DirectoryNode::new(String::from("/data/project"));
+    assert!(!compare_trees(&dot_left, &named_right).has_warning(WarningCode::DifferentRootName));
+
+    // 3. Warning sample capping preserves exact total counts while capping samples at MAX_WARNING_SAMPLES.
+    let mut left_many = DirectoryNode::new(String::from("/many"));
+    let mut right_many = DirectoryNode::new(String::from("/many"));
+    for i in 0..(MAX_WARNING_SAMPLES + 7) {
+        let lower = format!("item_{i:02}.txt");
+        let upper = format!("ITEM_{i:02}.TXT");
+        left_many.insert_path(&[&lower], file_entry(hash64('a'), 10, t));
+        right_many.insert_path(&[&upper], file_entry(hash64('a'), 10, t));
+    }
+
+    let exact_many = compare_trees(&left_many, &right_many);
+    let case_diff_warning = exact_many
+        .warnings()
+        .iter()
+        .find(|w| w.code == WarningCode::CaseOnlyPathDifference)
+        .expect("CaseOnlyPathDifference");
+    match &case_diff_warning.details {
+        WarningDetails::CaseOnlyPathDifference {
+            count,
+            sample_pairs,
+        } => {
+            assert_eq!(*count, MAX_WARNING_SAMPLES + 7);
+            assert_eq!(sample_pairs.len(), MAX_WARNING_SAMPLES);
+        }
+        other => panic!("unexpected details: {other:?}"),
+    }
+
+    let ci_many = compare_trees_with_options(
+        &left_many,
+        &right_many,
+        &ComparisonOptions::new().with_case_insensitive(true),
+    );
+    let case_matched_warning = ci_many
+        .warnings()
+        .iter()
+        .find(|w| w.code == WarningCode::CaseOnlyNameMatched)
+        .expect("CaseOnlyNameMatched");
+    match &case_matched_warning.details {
+        WarningDetails::CaseOnlyNameMatched {
+            count,
+            sample_pairs,
+        } => {
+            assert_eq!(*count, MAX_WARNING_SAMPLES + 7);
+            assert_eq!(sample_pairs.len(), MAX_WARNING_SAMPLES);
+        }
+        other => panic!("unexpected details: {other:?}"),
+    }
 }
