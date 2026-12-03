@@ -1,12 +1,10 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isBulkHashIpcError } from "./dialogs";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { SNAPSHOT_FILE_EXTENSION, formatIpcError, invokeIpc, listenIpc } from "./client";
 
 /** Tauri event emitted when `.hashed` files or directories are opened at runtime. */
 export const FILES_OPENED_EVENT = "bulkhash:files-opened" as const;
 
-/** Registered snapshot file extension (without leading dot). */
-export const SNAPSHOT_FILE_EXTENSION = "hashed" as const;
+export { SNAPSHOT_FILE_EXTENSION };
 
 /** Registered MIME type for `.hashed` snapshot archives. */
 export const SNAPSHOT_MIME_TYPE = "application/x-bulkhash-snapshot" as const;
@@ -58,30 +56,22 @@ export interface FileAssociationActionResult {
 
 /** Formats an IPC or runtime file-association error into a clean user-facing message. */
 export function formatFileAssociationError(err: unknown): string {
-  if (isBulkHashIpcError(err)) {
-    return err.message;
-  }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return String(err);
+  return formatIpcError(err);
 }
 
 /** Drains and returns any queued externally opened files/directories in FIFO order. */
 export async function takePendingOpenFiles(): Promise<OpenedFileEntry[]> {
-  return invoke<OpenedFileEntry[]>("take_pending_open_files");
+  return invokeIpc<OpenedFileEntry[]>("take_pending_open_files");
 }
 
 /** Inspects whether `.hashed` is currently registered with BulkHash on the host OS. */
 export async function getFileAssociationStatus(): Promise<FileAssociationStatus> {
-  return invoke<FileAssociationStatus>("get_file_association_status");
+  return invokeIpc<FileAssociationStatus>("get_file_association_status");
 }
 
 /** Subscribes to live `bulkhash:files-opened` events (e.g. double-clicking `.hashed` while open). */
 export async function onFilesOpened(
   handler: (event: FilesOpenedEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<FilesOpenedEvent>(FILES_OPENED_EVENT, (event) => {
-    handler(event.payload);
-  });
+  return listenIpc<FilesOpenedEvent>(FILES_OPENED_EVENT, handler);
 }

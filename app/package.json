@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "High-performance directory snapshot hashing, integrity verification, and visual diff desktop app",
   "type": "module",
+  "imports": {
+    "#lib": "./src/lib/index.ts",
+    "#lib/api": "./src/lib/api/index.ts",
+    "#lib/components": "./src/lib/components/index.ts",
+    "#lib/stores": "./src/lib/stores/index.ts",
+    "#lib/types": "./src/lib/types/index.ts",
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",

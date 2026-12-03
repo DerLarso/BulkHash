@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isBulkHashIpcError } from "./dialogs";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { formatIpcError, invokeIpc, listenIpc } from "./client";
 
 /** Tauri event emitted when the user clicks a delivered OS notification or one of its actions. */
 export const NOTIFICATION_ACTION_EVENT = "bulkhash:notification-action" as const;
@@ -114,18 +113,12 @@ export interface NotificationActionEvent {
 
 /** Formats an IPC or runtime notification error into a clean user-facing message. */
 export function formatNotificationError(err: unknown): string {
-  if (isBulkHashIpcError(err)) {
-    return err.message;
-  }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return String(err);
+  return formatIpcError(err);
 }
 
 /** Reads the current OS notification settings from the Rust backend. */
 export async function getNotificationSettings(): Promise<NotificationSettings> {
-  return invoke<NotificationSettings>("get_notification_settings");
+  return invokeIpc<NotificationSettings>("get_notification_settings");
 }
 
 /** Applies a partial patch to the OS notification settings and returns the normalized result. */
@@ -151,17 +144,17 @@ export async function updateNotificationSettings(
   if ("sound" in patch && patch.sound !== undefined) {
     request.sound = patch.sound;
   }
-  return invoke<NotificationSettings>("update_notification_settings", { request });
+  return invokeIpc<NotificationSettings>("update_notification_settings", { request });
 }
 
 /** Checks the current OS notification permission state without prompting the user. */
 export async function getNotificationPermission(): Promise<NotificationPermissionResponse> {
-  return invoke<NotificationPermissionResponse>("get_notification_permission");
+  return invokeIpc<NotificationPermissionResponse>("get_notification_permission");
 }
 
 /** Requests OS notification permission from the operating system. */
 export async function requestNotificationPermission(): Promise<NotificationPermissionResponse> {
-  return invoke<NotificationPermissionResponse>("request_notification_permission");
+  return invokeIpc<NotificationPermissionResponse>("request_notification_permission");
 }
 
 /** Ensures OS notification permission is granted, requesting it only when needed. */
@@ -193,7 +186,7 @@ export async function sendNotification(
   if (options.respect_enabled_setting !== undefined) {
     request.respect_enabled_setting = options.respect_enabled_setting;
   }
-  return invoke<SendNotificationResponse>("send_notification", { request });
+  return invokeIpc<SendNotificationResponse>("send_notification", { request });
 }
 
 /** Sends an immediate localized test OS notification to verify desktop delivery. */
@@ -201,7 +194,7 @@ export async function sendTestNotification(
   options?: SendTestNotificationRequest,
 ): Promise<SendNotificationResponse> {
   const request = options?.locale ? { locale: options.locale } : undefined;
-  return invoke<SendNotificationResponse>(
+  return invokeIpc<SendNotificationResponse>(
     "send_test_notification",
     request ? { request } : {},
   );
@@ -214,7 +207,5 @@ export async function sendTestNotification(
 export async function onNotificationAction(
   handler: (event: NotificationActionEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<NotificationActionEvent>(NOTIFICATION_ACTION_EVENT, (event) => {
-    handler(event.payload);
-  });
+  return listenIpc<NotificationActionEvent>(NOTIFICATION_ACTION_EVENT, handler);
 }

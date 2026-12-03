@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isBulkHashIpcError } from "./dialogs";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { formatIpcError, invokeIpc, listenIpc } from "./client";
 import type { NotificationSettings, UpdateNotificationSettingsRequest } from "./notifications";
 
 /** Tauri event emitted whenever persisted local settings or recent files change. */
@@ -158,23 +157,17 @@ export interface PruneRecentFilesResponse {
 
 /** Formats an IPC or runtime settings error into a clean user-facing message. */
 export function formatSettingsError(err: unknown): string {
-  if (isBulkHashIpcError(err)) {
-    return err.message;
-  }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return String(err);
+  return formatIpcError(err);
 }
 
 /** Reads the current local settings from the Rust backend. */
 export async function getSettings(): Promise<AppSettings> {
-  return invoke<AppSettings>("get_settings");
+  return invokeIpc<AppSettings>("get_settings");
 }
 
 /** Reads the current local settings along with the `settings.json` path and persistence status. */
 export async function getSettingsInfo(): Promise<SettingsInfoResponse> {
-  return invoke<SettingsInfoResponse>("get_settings_info");
+  return invokeIpc<SettingsInfoResponse>("get_settings_info");
 }
 
 /** Applies a partial update to local settings, persists `settings.json`, and returns the result. */
@@ -231,57 +224,57 @@ export async function updateSettings(patch: UpdateSettingsRequest): Promise<AppS
   if (patch.notifications !== undefined) {
     request.notifications = patch.notifications;
   }
-  return invoke<AppSettings>("update_settings", { request });
+  return invokeIpc<AppSettings>("update_settings", { request });
 }
 
 /** Resets local settings back to factory defaults (optionally keeping `recent_files`). */
 export async function resetSettings(options?: ResetSettingsRequest): Promise<AppSettings> {
-  return invoke<AppSettings>("reset_settings", options ? { request: options } : {});
+  return invokeIpc<AppSettings>("reset_settings", options ? { request: options } : {});
 }
 
 /** Reloads `settings.json` from disk into backend memory. */
 export async function reloadSettings(): Promise<AppSettings> {
-  return invoke<AppSettings>("reload_settings");
+  return invokeIpc<AppSettings>("reload_settings");
 }
 
 /** Lists persisted recent files/directories, optionally filtered by kind and limit. */
 export async function listRecentFiles(
   options?: ListRecentFilesRequest,
 ): Promise<RecentFileEntry[]> {
-  return invoke<RecentFileEntry[]>("list_recent_files", options ? { request: options } : {});
+  return invokeIpc<RecentFileEntry[]>("list_recent_files", options ? { request: options } : {});
 }
 
 /** Adds or updates an entry in the persisted recent files list. */
 export async function addRecentFile(request: AddRecentFileRequest): Promise<RecentFileEntry[]> {
-  return invoke<RecentFileEntry[]>("add_recent_file", { request });
+  return invokeIpc<RecentFileEntry[]>("add_recent_file", { request });
 }
 
 /** Removes matching entries from the persisted recent files list. */
 export async function removeRecentFile(
   request: RemoveRecentFileRequest,
 ): Promise<RecentFileEntry[]> {
-  return invoke<RecentFileEntry[]>("remove_recent_file", { request });
+  return invokeIpc<RecentFileEntry[]>("remove_recent_file", { request });
 }
 
 /** Pins or unpins a matching entry in the persisted recent files list. */
 export async function togglePinRecentFile(
   request: PinRecentFileRequest,
 ): Promise<RecentFileEntry[]> {
-  return invoke<RecentFileEntry[]>("toggle_pin_recent_file", { request });
+  return invokeIpc<RecentFileEntry[]>("toggle_pin_recent_file", { request });
 }
 
 /** Clears persisted recent entries (optionally preserving pinned entries). */
 export async function clearRecentFiles(
   options?: ClearRecentFilesRequest,
 ): Promise<RecentFileEntry[]> {
-  return invoke<RecentFileEntry[]>("clear_recent_files", options ? { request: options } : {});
+  return invokeIpc<RecentFileEntry[]>("clear_recent_files", options ? { request: options } : {});
 }
 
 /** Removes recent entries whose paths no longer exist on disk. */
 export async function pruneMissingRecentFiles(
   options?: PruneRecentFilesRequest,
 ): Promise<PruneRecentFilesResponse> {
-  return invoke<PruneRecentFilesResponse>(
+  return invokeIpc<PruneRecentFilesResponse>(
     "prune_missing_recent_files",
     options ? { request: options } : {},
   );
@@ -291,7 +284,5 @@ export async function pruneMissingRecentFiles(
 export async function onSettingsChanged(
   handler: (settings: AppSettings) => void,
 ): Promise<UnlistenFn> {
-  return listen<AppSettings>(SETTINGS_CHANGED_EVENT, (event) => {
-    handler(event.payload);
-  });
+  return listenIpc<AppSettings>(SETTINGS_CHANGED_EVENT, handler);
 }

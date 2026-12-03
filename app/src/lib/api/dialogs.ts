@@ -1,16 +1,15 @@
-import { invoke } from "@tauri-apps/api/core";
+import {
+  SNAPSHOT_FILE_EXTENSION,
+  formatIpcError,
+  invokeIpc,
+  isBulkHashIpcError,
+  type BulkHashIpcError,
+} from "./client";
 
-/** Canonical file extension (without leading dot) for BulkHash snapshot archives. */
-export const SNAPSHOT_FILE_EXTENSION = "hashed" as const;
+export { SNAPSHOT_FILE_EXTENSION, isBulkHashIpcError, type BulkHashIpcError };
 
 /** Human-readable filter label matching the Rust dialog backend. */
 export const SNAPSHOT_DIALOG_FILTER_NAME = "BulkHash Snapshot (*.hashed)" as const;
-
-/** Structured error object serialized by Rust's `BulkHashError`. */
-export interface BulkHashIpcError {
-  kind: string;
-  message: string;
-}
 
 /** Single extension filter entry for `pickFile` / `pickFileDialog`. */
 export interface DialogFileFilter {
@@ -80,27 +79,9 @@ export interface DialogSavePathResponse {
   already_exists: boolean;
 }
 
-/** Type guard for structured `BulkHashError` IPC rejections. */
-export function isBulkHashIpcError(err: unknown): err is BulkHashIpcError {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "kind" in err &&
-    "message" in err &&
-    typeof (err as { kind?: unknown }).kind === "string" &&
-    typeof (err as { message?: unknown }).message === "string"
-  );
-}
-
 /** Formats an IPC or runtime error into a clean user-facing message. */
 export function formatDialogError(err: unknown): string {
-  if (isBulkHashIpcError(err)) {
-    return err.message;
-  }
-  if (err instanceof Error) {
-    return err.message;
-  }
-  return String(err);
+  return formatIpcError(err);
 }
 
 /** Checks case-insensitively whether a file path carries the `.hashed` extension. */
@@ -217,7 +198,7 @@ export async function pickFolderDialog(
   options?: PickFolderRequest,
 ): Promise<DialogPathResponse> {
   const request = buildFolderPayload(options);
-  return invoke<DialogPathResponse>("pick_folder", request ? { request } : {});
+  return invokeIpc<DialogPathResponse>("pick_folder", request ? { request } : {});
 }
 
 /**
@@ -239,7 +220,7 @@ export async function pickSnapshotFileDialog(
   options?: PickSnapshotFileRequest,
 ): Promise<DialogPathResponse> {
   const request = buildSnapshotOpenPayload(options);
-  return invoke<DialogPathResponse>("pick_snapshot_file", request ? { request } : {});
+  return invokeIpc<DialogPathResponse>("pick_snapshot_file", request ? { request } : {});
 }
 
 /**
@@ -260,7 +241,7 @@ export async function pickSnapshotFilesDialog(
   options?: PickSnapshotFileRequest,
 ): Promise<DialogPathsResponse> {
   const request = buildSnapshotOpenPayload(options);
-  return invoke<DialogPathsResponse>("pick_snapshot_files", request ? { request } : {});
+  return invokeIpc<DialogPathsResponse>("pick_snapshot_files", request ? { request } : {});
 }
 
 /**
@@ -284,7 +265,7 @@ export async function pickSaveSnapshotFile(
   options?: SaveSnapshotDialogRequest,
 ): Promise<DialogSavePathResponse> {
   const request = buildSaveSnapshotPayload(options);
-  return invoke<DialogSavePathResponse>("pick_save_snapshot_file", request ? { request } : {});
+  return invokeIpc<DialogSavePathResponse>("pick_save_snapshot_file", request ? { request } : {});
 }
 
 /**
@@ -292,7 +273,7 @@ export async function pickSaveSnapshotFile(
  */
 export async function pickFileDialog(options?: PickFileRequest): Promise<DialogPathResponse> {
   const request = buildPickFilePayload(options);
-  return invoke<DialogPathResponse>("pick_file", request ? { request } : {});
+  return invokeIpc<DialogPathResponse>("pick_file", request ? { request } : {});
 }
 
 /**
@@ -329,7 +310,7 @@ export async function pickSaveExportFile(
   if (options.can_create_directories !== undefined) {
     request.can_create_directories = options.can_create_directories;
   }
-  return invoke<DialogSavePathResponse>("pick_save_export_file", { request });
+  return invokeIpc<DialogSavePathResponse>("pick_save_export_file", { request });
 }
 
 // ---------------------------------------------------------------------------

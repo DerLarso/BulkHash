@@ -1,0 +1,46 @@
+import { getContext, setContext } from "svelte";
+import { AppStore } from "./app.svelte";
+import { SettingsStore } from "./settings.svelte";
+import { WorkspaceStore } from "./workspace.svelte";
+
+const APP_STORES_CONTEXT_KEY = Symbol("bulkhash:app-stores");
+
+/** Root reactive state container shared across the Svelte component tree via context. */
+export interface AppStores {
+  readonly app: AppStore;
+  readonly settings: SettingsStore;
+  readonly workspace: WorkspaceStore;
+  bootstrap(): Promise<void>;
+  destroy(): void;
+}
+
+/** Instantiates a fresh, wired set of BulkHash stores (`app`, `settings`, `workspace`). */
+export function createAppStores(): AppStores {
+  const workspace = new WorkspaceStore();
+  const settings = new SettingsStore();
+  const app = new AppStore(settings, workspace);
+
+  return {
+    app,
+    settings,
+    workspace,
+    bootstrap: () => app.bootstrap(),
+    destroy: () => app.destroy(),
+  };
+}
+
+/** Registers the root `AppStores` instance in Svelte's component context (call in `+layout.svelte`). */
+export function setAppStores(stores: AppStores): AppStores {
+  return setContext(APP_STORES_CONTEXT_KEY, stores);
+}
+
+/** Retrieves the root `AppStores` instance from Svelte's component context. */
+export function getAppStores(): AppStores {
+  const stores = getContext<AppStores | undefined>(APP_STORES_CONTEXT_KEY);
+  if (!stores) {
+    throw new Error(
+      "AppStores context is not initialized. Ensure components render inside the root +layout.svelte.",
+    );
+  }
+  return stores;
+}

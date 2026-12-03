@@ -52,7 +52,7 @@ Backend - Tauri, IPC & System-Integration:
 	[#] Lokale Einstellungsverwaltung: Speichern von Nutzer-Präferenzen und letzten Dateien als JSON ; Rust
 
 Frontend - Grundgerüst, Layout & Design:
-	[X] Svelte + TypeScript Setup: Basis-Architektur mit Komponenten-Struktur und State-Management ; Svelte / TypeScript
+	[#] Svelte + TypeScript Setup: Basis-Architektur mit Komponenten-Struktur und State-Management ; Svelte / TypeScript
 	[X] TypeScript-Datenmodelle: Interfaces passend zu allen Rust-Structs (MetaData, DirectoryNode, Diff) ; TypeScript
 	[X] Theme-Umschalter: Wechsel zwischen Dark-Mode, Light-Mode und automatischem System-Theme ; Svelte / CSS
 	[X] Mehrsprachigkeit (i18n): Sprachauswahl für Deutsch und Englisch in der gesamten Oberfläche ; TypeScript
