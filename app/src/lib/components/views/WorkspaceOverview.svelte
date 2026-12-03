@@ -2,13 +2,21 @@
   import { getAppStores } from "../../stores";
   import { Badge, Button, Card, EmptyState, SectionHeader } from "../ui";
 
-  const { app, settings, workspace } = getAppStores();
+  const { app, settings, theme, workspace } = getAppStores();
 
   let refreshing = $state(false);
 
   const activeAlgorithm = $derived(
     settings.settings?.default_algorithm ?? app.info?.capabilities.default_algorithm ?? "Blake3",
   );
+
+  const activeThemeLabel = $derived.by(() => {
+    const resolvedLabel = theme.resolved === "dark" ? "Dunkel" : "Hell";
+    if (theme.mode === "system") {
+      return `System (${resolvedLabel})`;
+    }
+    return resolvedLabel;
+  });
 
   async function handleRefresh() {
     if (refreshing) {
@@ -155,6 +163,10 @@
       subtitle="Synchronisiert über SettingsStore & WorkspaceStore"
     >
       <dl class="kv-list">
+        <div class="kv-row">
+          <dt>Design</dt>
+          <dd>{activeThemeLabel}</dd>
+        </div>
         <div class="kv-row">
           <dt>Konfiguration</dt>
           <dd>

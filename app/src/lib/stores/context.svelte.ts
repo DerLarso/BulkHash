@@ -1,6 +1,7 @@
 import { getContext, setContext } from "svelte";
 import { AppStore } from "./app.svelte";
 import { SettingsStore } from "./settings.svelte";
+import { ThemeStore } from "./theme.svelte";
 import { WorkspaceStore } from "./workspace.svelte";
 
 const APP_STORES_CONTEXT_KEY = Symbol("bulkhash:app-stores");
@@ -9,23 +10,32 @@ const APP_STORES_CONTEXT_KEY = Symbol("bulkhash:app-stores");
 export interface AppStores {
   readonly app: AppStore;
   readonly settings: SettingsStore;
+  readonly theme: ThemeStore;
   readonly workspace: WorkspaceStore;
   bootstrap(): Promise<void>;
   destroy(): void;
 }
 
-/** Instantiates a fresh, wired set of BulkHash stores (`app`, `settings`, `workspace`). */
+/** Instantiates a fresh, wired set of BulkHash stores (`app`, `settings`, `theme`, `workspace`). */
 export function createAppStores(): AppStores {
   const workspace = new WorkspaceStore();
   const settings = new SettingsStore();
+  const theme = new ThemeStore(settings);
   const app = new AppStore(settings, workspace);
 
   return {
     app,
     settings,
+    theme,
     workspace,
-    bootstrap: () => app.bootstrap(),
-    destroy: () => app.destroy(),
+    bootstrap: async () => {
+      theme.init();
+      await app.bootstrap();
+    },
+    destroy: () => {
+      theme.destroy();
+      app.destroy();
+    },
   };
 }
 

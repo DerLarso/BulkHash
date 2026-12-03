@@ -9,6 +9,9 @@ export type BackendConnectionState =
   | "browser_preview"
   | "error";
 
+/** Resolved effective color theme applied to the document root. */
+export type ResolvedTheme = "light" | "dark";
+
 /** Semantic visual tone shared across UI primitives (badges, buttons, toasts). */
 export type SemanticTone = "neutral" | "info" | "success" | "warning" | "danger";
 

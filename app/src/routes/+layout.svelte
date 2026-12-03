@@ -3,7 +3,8 @@
   import "#lib/styles/base.css";
 
   import { onMount, type Snippet } from "svelte";
-  import { AppShell, Badge, ToastHost } from "#lib/components";
+  import type { ThemeMode } from "#lib/api";
+  import { AppShell, Badge, ThemeSwitcher, ToastHost } from "#lib/components";
   import { createAppStores, setAppStores } from "#lib/stores";
   import type { SemanticTone } from "#lib/types";
 
@@ -14,7 +15,17 @@
   let { children }: Props = $props();
 
   const stores = setAppStores(createAppStores());
-  const { app } = stores;
+  const { app, settings, theme } = stores;
+
+  let lastSyncedSettingsTheme: ThemeMode | null = null;
+
+  $effect(() => {
+    const remoteTheme = settings.settings?.theme;
+    if (remoteTheme && remoteTheme !== lastSyncedSettingsTheme) {
+      lastSyncedSettingsTheme = remoteTheme;
+      theme.syncFromSettings(remoteTheme);
+    }
+  });
 
   const statusBadge = $derived.by<{ label: string; tone: SemanticTone }>(() => {
     switch (app.connection) {
@@ -48,6 +59,8 @@
       </div>
 
       <div class="topbar-meta">
+        <ThemeSwitcher />
+        <span class="topbar-divider" aria-hidden="true"></span>
         <Badge tone={statusBadge.tone} dot>{statusBadge.label}</Badge>
       </div>
     </div>
@@ -107,6 +120,12 @@
   .topbar-meta {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-3);
+  }
+
+  .topbar-divider {
+    width: 1px;
+    height: 18px;
+    background-color: var(--border-subtle);
   }
 </style>
