@@ -1,4 +1,11 @@
 export { AppStore } from "./app.svelte";
+export {
+  DragDropStore,
+  type DragHoverSummary,
+  type DropHoverVerdict,
+  type DropZoneAccept,
+  type RegisteredDropZone,
+} from "./dragDrop.svelte";
 export { I18nStore } from "./i18n.svelte";
 export { SettingsStore } from "./settings.svelte";
 export { ShortcutStore, type SetComboResult } from "./shortcuts.svelte";
@@ -19,7 +26,11 @@ export {
   isThemeMode,
   resolveThemeMode,
 } from "./theme.svelte";
-export { WorkspaceStore } from "./workspace.svelte";
+export {
+  WorkspaceStore,
+  type SnapshotOpenHandler,
+  type StagedScanTarget,
+} from "./workspace.svelte";
 export {
   createAppStores,
   getAppStores,

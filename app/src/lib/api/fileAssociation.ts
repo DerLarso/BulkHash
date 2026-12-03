@@ -24,6 +24,14 @@ export interface OpenedFileEntry {
   source: FileOpenSource;
 }
 
+/** Lightweight filesystem classification returned by `classifyPaths` (e.g. for Drag & Drop). */
+export interface ClassifiedPathEntry {
+  path: string;
+  kind: OpenedPathKind;
+  is_snapshot: boolean;
+  exists: boolean;
+}
+
 /** Payload emitted on `bulkhash:files-opened` when new paths arrive while BulkHash is running. */
 export interface FilesOpenedEvent {
   source: FileOpenSource;
@@ -67,6 +75,14 @@ export async function takePendingOpenFiles(): Promise<OpenedFileEntry[]> {
 /** Inspects whether `.hashed` is currently registered with BulkHash on the host OS. */
 export async function getFileAssociationStatus(): Promise<FileAssociationStatus> {
   return invokeIpc<FileAssociationStatus>("get_file_association_status");
+}
+
+/** Classifies raw filesystem paths into snapshots (`.hashed`), directories, or regular files. */
+export async function classifyPaths(paths: string[]): Promise<ClassifiedPathEntry[]> {
+  if (paths.length === 0) {
+    return [];
+  }
+  return invokeIpc<ClassifiedPathEntry[]>("classify_paths", { paths });
 }
 
 /** Subscribes to live `bulkhash:files-opened` events (e.g. double-clicking `.hashed` while open). */

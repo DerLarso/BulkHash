@@ -162,6 +162,54 @@ export const de: TranslationCatalog = {
   "snapshotOpen.passwordWrong": "Falsches Passwort oder beschädigtes Archiv. Bitte erneut versuchen.",
   "snapshotOpen.unlockAction": "Entsperren",
 
+  // Drag & Drop zones and global drop overlay
+  "dropzone.any.title": "Ordner zum Scannen oder .hashed-Snapshot zum Öffnen ablegen",
+  "dropzone.any.description":
+    "Ziehe Dateien direkt aus dem Dateimanager hierher oder wähle unten ein Ziel aus.",
+  "dropzone.scan.title": "Ordner oder Einzeldatei zum Scannen ablegen",
+  "dropzone.scan.description":
+    "Ziehe ein Verzeichnis oder eine einzelne Datei aus dem Dateimanager hierher.",
+  "dropzone.snapshot.title": ".hashed-Snapshots hier ablegen",
+  "dropzone.snapshot.description":
+    "Ziehe eine oder mehrere .hashed-Dateien hierher, um Metadaten, Dateibaum und Prüfsummen zu erkunden.",
+  "dropzone.hover.release": "Zum Fortfahren loslassen",
+  "dropzone.hover.releaseHint": "Jetzt loslassen, um die Auswahl zu übernehmen.",
+  "dropzone.hover.openSnapshot": "Loslassen, um .hashed-Snapshot zu öffnen",
+  "dropzone.hover.openSnapshotNamed": "Loslassen, um „{name}“ zu öffnen",
+  "dropzone.hover.openSnapshotsCount": "Loslassen, um {count} .hashed-Snapshots zu öffnen",
+  "dropzone.hover.scanFolder": "Loslassen, um Ordner zum Scannen auszuwählen",
+  "dropzone.hover.scanFolderNamed": "Loslassen, um Ordner „{name}“ zu scannen",
+  "dropzone.hover.scanFile": "Loslassen, um Datei zum Hashen auszuwählen",
+  "dropzone.hover.scanFileNamed": "Loslassen, um Datei „{name}“ zu hashen",
+  "dropzone.hover.redirectExplorerHint": "Wird direkt im Snapshot-Explorer geöffnet.",
+  "dropzone.hover.onlySnapshots": "Hier werden nur .hashed-Snapshots unterstützt",
+  "dropzone.hover.onlySnapshotsHint":
+    "Lege hier eine .hashed-Datei ab oder ziehe Ordner auf den Scanner bzw. das Start-Dashboard.",
+  "dropzone.overlay.title": "Ordner oder .hashed-Snapshot ablegen",
+  "dropzone.overlay.subtitle":
+    "Ordner werden im Scanner vorbereitet · .hashed-Archive im Explorer geöffnet",
+  "dropzone.overlay.snapshotHint": "Wird direkt im Snapshot-Explorer geöffnet",
+  "dropzone.overlay.scanHint": "Wird im Scanner als Ziel vorbereitet",
+  "dropzone.actions.chooseFolder": "Ordner wählen",
+  "dropzone.actions.chooseFile": "Einzeldatei",
+  "dropzone.actions.chooseSnapshot": ".hashed öffnen",
+  "dropzone.previewTitle": "Desktop-Runtime erforderlich",
+  "dropzone.previewMessage":
+    "Natives Drag & Drop aus dem Dateimanager ist in der Tauri-Desktop-App verfügbar.",
+  "dropzone.stagedFolderTitle": "Ordner im Scanner vorbereitet",
+  "dropzone.stagedFileTitle": "Einzeldatei im Scanner vorbereitet",
+  "dropzone.browseErrorTitle": "Auswahl fehlgeschlagen",
+  "dropzone.missingPathTitle": "Pfad nicht gefunden",
+  "dropzone.missingPathMessage":
+    "Die abgelegte Datei oder der Ordner existiert nicht auf dem Datenträger.",
+  "dropzone.onlySnapshotsTitle": "Nicht unterstützter Dateityp",
+  "dropzone.onlySnapshotsMessage":
+    "Dieses Feld akzeptiert nur .hashed-Snapshot-Archive.",
+  "dropzone.classifyErrorTitle": "Abgelegte Pfade konnten nicht geprüft werden",
+  "dropzone.multiSnapshotsTitle": "Weitere Snapshots geladen",
+  "dropzone.multiSnapshotsMessage":
+    "{count} weitere .hashed-Snapshot(s) wurden im Explorer geladen.",
+
   // Scanner page
   "scanner.title": "Scanner",
   "scanner.description":
@@ -171,6 +219,9 @@ export const de: TranslationCatalog = {
     "Hier erscheinen der interaktive Scan-Konfigurator, die Drag-&-Drop-Zone und die Live-Fortschrittsanzeige.",
   "scanner.activeTitle": "Aktive Scans ({count})",
   "scanner.activeSubtitle": "Laufende Vorgänge im Rust-Backend",
+  "scanner.targetCard.title": "Ausgewähltes Scan-Ziel",
+  "scanner.targetCard.subtitle": "Bereit für die Konfiguration im Scanner",
+  "scanner.targetCard.clearAction": "Entfernen",
   "scanner.defaultsCard.title": "Aktive Scan-Standardwerte",
   "scanner.defaultsCard.subtitle": "Geladen aus lokalen Einstellungen und Systemerkennung",
   "scanner.defaultsCard.compression": "Komprimierungsgrad",

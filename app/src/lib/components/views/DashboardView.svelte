@@ -6,7 +6,7 @@
   import { isMacPlatform } from "../../shortcuts";
   import { getAppStores } from "../../stores";
   import { formatAlgorithmName, getBaseName, getParentDir, normalizePathKey } from "../../utils/paths";
-  import { Badge, Button, Card, EmptyState, SectionHeader } from "../ui";
+  import { Badge, Button, Card, DropZone, EmptyState, SectionHeader } from "../ui";
 
   type RecentFilterTab = "snapshot" | "directory";
 
@@ -124,6 +124,7 @@
       await workspace.openSnapshot(entry.path);
       return;
     }
+    workspace.setStagedScanTarget(entry.path, entry.kind === "file" ? "file" : "directory");
     await goto(getSectionHref("scanner"));
   }
 
@@ -237,6 +238,7 @@
     if (entry.is_snapshot) {
       await workspace.openSnapshot(entry.path);
     } else {
+      workspace.setStagedScanTarget(entry.path, entry.kind === "file" ? "file" : "directory");
       await goto(getSectionHref("scanner"));
     }
   }
@@ -402,6 +404,8 @@
       </div>
     </button>
   </section>
+
+  <DropZone accept="any" variant="compact" />
 
   {#if hasActiveSession}
     <section class="session-strip" aria-label={i18n.t("dashboard.session.ariaLabel")}>

@@ -21,7 +21,9 @@ pub use diff::{
     list_loaded_diffs, precheck_diff, precheck_live_compare, query_diff_files, reclassify_diff,
 };
 pub use dto::*;
-pub use file_association::{get_file_association_status, take_pending_open_files};
+pub use file_association::{
+    ClassifiedPathEntry, classify_paths, get_file_association_status, take_pending_open_files,
+};
 pub use notification::{
     get_notification_permission, get_notification_settings, request_notification_permission,
     send_notification, send_test_notification, update_notification_settings,

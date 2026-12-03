@@ -160,6 +160,51 @@ export const en = {
   "snapshotOpen.passwordWrong": "Incorrect password or damaged archive. Please try again.",
   "snapshotOpen.unlockAction": "Unlock",
 
+  // Drag & Drop zones and global drop overlay
+  "dropzone.any.title": "Drop a folder to scan or a .hashed snapshot to open",
+  "dropzone.any.description":
+    "Drag files directly from your file manager or pick a target below.",
+  "dropzone.scan.title": "Drop a folder or file here to scan",
+  "dropzone.scan.description":
+    "Drag a directory or individual file from your file manager to stage it for hashing.",
+  "dropzone.snapshot.title": "Drop .hashed snapshot archives here",
+  "dropzone.snapshot.description":
+    "Drag one or more .hashed files to inspect their metadata, tree, and checksums.",
+  "dropzone.hover.release": "Release to continue",
+  "dropzone.hover.releaseHint": "Drop now to handle the selected item.",
+  "dropzone.hover.openSnapshot": "Release to open .hashed snapshot",
+  "dropzone.hover.openSnapshotNamed": "Release to open “{name}”",
+  "dropzone.hover.openSnapshotsCount": "Release to open {count} .hashed snapshots",
+  "dropzone.hover.scanFolder": "Release to select folder for scanning",
+  "dropzone.hover.scanFolderNamed": "Release to scan folder “{name}”",
+  "dropzone.hover.scanFile": "Release to select file for hashing",
+  "dropzone.hover.scanFileNamed": "Release to hash file “{name}”",
+  "dropzone.hover.redirectExplorerHint": "Opens directly in Snapshot Explorer.",
+  "dropzone.hover.onlySnapshots": "Only .hashed snapshots are accepted here",
+  "dropzone.hover.onlySnapshotsHint":
+    "Drop a .hashed archive here, or drop folders onto the Scanner or Start Dashboard.",
+  "dropzone.overlay.title": "Drop folder or .hashed snapshot",
+  "dropzone.overlay.subtitle":
+    "Folders open in Scanner · .hashed archives open in Explorer",
+  "dropzone.overlay.snapshotHint": "Opens directly in Snapshot Explorer",
+  "dropzone.overlay.scanHint": "Stages target in Scanner",
+  "dropzone.actions.chooseFolder": "Choose folder",
+  "dropzone.actions.chooseFile": "Single file",
+  "dropzone.actions.chooseSnapshot": "Open .hashed",
+  "dropzone.previewTitle": "Desktop runtime required",
+  "dropzone.previewMessage":
+    "Native filesystem drag-and-drop and pickers require the Tauri desktop app.",
+  "dropzone.stagedFolderTitle": "Folder ready in Scanner",
+  "dropzone.stagedFileTitle": "File ready in Scanner",
+  "dropzone.browseErrorTitle": "Selection failed",
+  "dropzone.missingPathTitle": "Path not found",
+  "dropzone.missingPathMessage": "The dropped file or folder does not exist on disk.",
+  "dropzone.onlySnapshotsTitle": "Unsupported file type",
+  "dropzone.onlySnapshotsMessage": "This drop zone only accepts .hashed snapshot archives.",
+  "dropzone.classifyErrorTitle": "Could not verify dropped paths",
+  "dropzone.multiSnapshotsTitle": "Additional snapshots loaded",
+  "dropzone.multiSnapshotsMessage": "Loaded {count} additional .hashed snapshot(s) in Explorer.",
+
   // Scanner page
   "scanner.title": "Scanner",
   "scanner.description":
@@ -169,6 +214,9 @@ export const en = {
     "The interactive scan configurator, drag-and-drop dropzone, and live progress view will appear here.",
   "scanner.activeTitle": "Active scans ({count})",
   "scanner.activeSubtitle": "Live jobs currently tracked by the Rust backend",
+  "scanner.targetCard.title": "Selected Scan Target",
+  "scanner.targetCard.subtitle": "Ready to configure and hash in the Scanner",
+  "scanner.targetCard.clearAction": "Clear",
   "scanner.defaultsCard.title": "Active Scan Defaults",
   "scanner.defaultsCard.subtitle": "Loaded from local settings and platform detection",
   "scanner.defaultsCard.compression": "Compression level",

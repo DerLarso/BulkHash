@@ -62,7 +62,7 @@ Frontend - Grundgerüst, Layout & Design:
 
 Frontend - Scanner & Snapshot-Explorer:
 	[#] Start-Dashboard: Schnellstart-Kacheln und Liste der zuletzt geöffneten .hashed-Snapshots ; Svelte 
-	[X] Drag & Drop Zone: Hineinziehen von Ordnern zum Scannen oder .hashed-Dateien zum Öffnen ; Svelte / TypeScript
+	[#] Drag & Drop Zone: Hineinziehen von Ordnern zum Scannen oder .hashed-Dateien zum Öffnen ; Svelte / TypeScript
 	[X] Scan-Konfigurator: Auswahl von Zielordner, Hash-Algorithmus und Ignore-Optionen vor dem Start ; Svelte / TypeScript
 	[X] Animierte Fortschrittsanzeige: Live-Ladebalken mit Dateizähler, Geschwindigkeit und Restzeit (ETA) ; Svelte / CSS
 	[X] Metadaten-Karten: Visuelle Darstellung von OS, Scan-Dauer, Datum und Prüfsumme des Snapshots ; Svelte 

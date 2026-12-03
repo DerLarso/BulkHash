@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getAppStores } from "../../stores";
-  import { Badge, Card, EmptyState, SectionHeader } from "../ui";
+  import { getBaseName } from "../../utils/paths";
+  import { Badge, Button, Card, DropZone, SectionHeader } from "../ui";
 
   const { app, i18n, settings, workspace } = getAppStores();
 
@@ -33,6 +34,53 @@
 <SectionHeader title={i18n.t("scanner.title")} description={i18n.t("scanner.description")} />
 
 <div class="stack">
+  <DropZone
+    accept="scan"
+    variant={workspace.stagedScanTarget || workspace.activeScans.length > 0 ? "compact" : "default"}
+  />
+
+  {#if workspace.stagedScanTarget}
+    {@const target = workspace.stagedScanTarget}
+    <Card
+      title={i18n.t("scanner.targetCard.title")}
+      subtitle={i18n.t("scanner.targetCard.subtitle")}
+    >
+      {#snippet actions()}
+        <Badge tone="info">
+          {target.kind === "directory"
+            ? i18n.t("common.pathKind.directory")
+            : i18n.t("common.pathKind.file")}
+        </Badge>
+        <Button
+          variant="ghost"
+          size="sm"
+          onclick={() => workspace.clearStagedScanTarget()}
+        >
+          {i18n.t("scanner.targetCard.clearAction")}
+        </Button>
+      {/snippet}
+
+      <div class="target-row">
+        <span class="target-icon" aria-hidden="true">
+          {#if target.kind === "directory"}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+            </svg>
+          {:else}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+          {/if}
+        </span>
+        <div class="item-main">
+          <span class="target-name">{getBaseName(target.path)}</span>
+          <code class="path-code" title={target.path}>{target.path}</code>
+        </div>
+      </div>
+    </Card>
+  {/if}
+
   {#if workspace.activeScans.length > 0}
     <Card
       title={i18n.t("scanner.activeTitle", {
@@ -52,11 +100,6 @@
         {/each}
       </ul>
     </Card>
-  {:else}
-    <EmptyState
-      title={i18n.t("scanner.emptyTitle")}
-      description={i18n.t("scanner.emptyDescription")}
-    />
   {/if}
 
   <Card
@@ -109,6 +152,41 @@
     padding: var(--space-3);
     border-radius: var(--radius-md);
     background-color: var(--bg-subtle);
+  }
+
+  .target-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-subtle);
+  }
+
+  .target-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-md);
+    background-color: var(--accent-soft);
+    color: var(--accent-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .target-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .target-name {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .item-main {

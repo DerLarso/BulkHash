@@ -7,7 +7,13 @@
   import { onMount, type Snippet } from "svelte";
   import { getSectionHref, resolveSectionFromPath } from "#lib";
   import type { AppLocale, ThemeMode } from "#lib/api";
-  import { AppShell, Sidebar, SnapshotOpenHost, ToastHost } from "#lib/components";
+  import {
+    AppShell,
+    DragDropHost,
+    Sidebar,
+    SnapshotOpenHost,
+    ToastHost,
+  } from "#lib/components";
   import { isMacPlatform } from "#lib/shortcuts";
   import { createAppStores, setAppStores } from "#lib/stores";
 
@@ -82,5 +88,6 @@
   {/if}
 </AppShell>
 
+<DragDropHost />
 <SnapshotOpenHost />
 <ToastHost />

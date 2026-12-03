@@ -13,6 +13,13 @@ import { normalizePathKey } from "../utils/paths";
 /** Callback registered by the root UI host to open a `.hashed` snapshot (with file picker / password modal). */
 export type SnapshotOpenHandler = (path?: string) => Promise<boolean>;
 
+/** Directory or regular file staged via Drag & Drop or picker for the Scanner view. */
+export interface StagedScanTarget {
+  path: string;
+  kind: "directory" | "file";
+  addedAt: number;
+}
+
 const DEFAULT_TOAST_DURATION_MS = 4_500;
 const MAX_VISIBLE_TOASTS = 5;
 
@@ -29,6 +36,7 @@ export class WorkspaceStore {
   loadedDiffs = $state<LoadedDiffSummary[]>([]);
   selectedSnapshotId = $state<number | null>(null);
   selectedDiffId = $state<number | null>(null);
+  stagedScanTarget = $state<StagedScanTarget | null>(null);
   openingSnapshotPath = $state<string | null>(null);
   toasts = $state<ToastItem[]>([]);
 
@@ -102,6 +110,24 @@ export class WorkspaceStore {
 
   selectDiff(diffId: number | null): void {
     this.selectedDiffId = diffId;
+  }
+
+  /** Stages a folder or single file to be configured and scanned in the Scanner view. */
+  setStagedScanTarget(path: string, kind: "directory" | "file"): void {
+    const trimmed = path.trim();
+    if (!trimmed) {
+      return;
+    }
+    this.stagedScanTarget = {
+      path: trimmed,
+      kind,
+      addedAt: Date.now(),
+    };
+  }
+
+  /** Clears the currently staged Scanner target path. */
+  clearStagedScanTarget(): void {
+    this.stagedScanTarget = null;
   }
 
   /** Finds a currently loaded snapshot session matching the given filesystem path, if any. */

@@ -198,6 +198,7 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             // File type association & external open-file queue
             commands::file_association::take_pending_open_files,
             commands::file_association::get_file_association_status,
+            commands::file_association::classify_paths,
             // Native file & folder dialogs
             commands::dialog::pick_folder,
             commands::dialog::pick_snapshot_file,
