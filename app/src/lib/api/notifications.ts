@@ -1,5 +1,8 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import type { ScanJobKind } from "../types/scan";
 import { formatIpcError, invokeIpc, listenIpc } from "./client";
+
+export type { ScanJobKind };
 
 /** Tauri event emitted when the user clicks a delivered OS notification or one of its actions. */
 export const NOTIFICATION_ACTION_EVENT = "bulkhash:notification-action" as const;
@@ -42,9 +45,6 @@ export type NotificationDispatchOutcome =
   | "suppressed_error_notifications_disabled"
   | "suppressed_permission_denied"
   | "failed";
-
-/** Scan job kind matching `app::state::ScanJobKind`. */
-export type ScanJobKind = "directory" | "single_file" | "live_compare" | "integrity_check";
 
 /** Active runtime settings controlling automatic OS desktop notifications. */
 export interface NotificationSettings {

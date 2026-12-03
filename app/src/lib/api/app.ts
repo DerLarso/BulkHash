@@ -1,5 +1,6 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import type { AppInfo, AppStatus, ScanProgressEvent } from "../types/app";
+import type { AppInfo, AppStatus } from "../types/app";
+import type { ScanProgressEvent } from "../types/scan";
 import { invokeIpc, listenIpc } from "./client";
 
 /** Tauri event emitted for live scan, single-file, live-compare, and integrity progress updates. */

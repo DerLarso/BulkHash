@@ -15,7 +15,7 @@ import {
   type NotificationActionEvent,
   type OpenedFileEntry,
 } from "../api";
-import type { AppInfo, AppStatus } from "../types/app";
+import { isTerminalScanPhase, type AppInfo, type AppStatus } from "../types";
 import type { AppSection, BackendConnectionState } from "../types/ui";
 import type { SettingsStore } from "./settings.svelte";
 import type { WorkspaceStore } from "./workspace.svelte";
@@ -180,11 +180,7 @@ export class AppStore {
       }),
       onScanProgress((event) => {
         this.#workspace.applyScanProgress(event);
-        if (
-          event.phase === "completed" ||
-          event.phase === "cancelled" ||
-          event.phase === "failed"
-        ) {
+        if (isTerminalScanPhase(event.phase)) {
           void this.refreshStatus();
         }
       }),

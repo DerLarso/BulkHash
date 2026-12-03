@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { BulkHashIpcError } from "../types/app";
+import type { BulkHashIpcError } from "../types/common";
 
 /** Canonical file extension (without leading dot) for BulkHash snapshot archives. */
 export const SNAPSHOT_FILE_EXTENSION = "hashed" as const;

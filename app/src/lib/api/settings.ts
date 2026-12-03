@@ -1,25 +1,17 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  CompressionLevelInput,
+  CompressionPreset,
+  HashAlgorithm,
+  HiddenFileFilter,
+} from "../types/common";
 import { formatIpcError, invokeIpc, listenIpc } from "./client";
 import type { NotificationSettings, UpdateNotificationSettingsRequest } from "./notifications";
 
 /** Tauri event emitted whenever persisted local settings or recent files change. */
 export const SETTINGS_CHANGED_EVENT = "bulkhash:settings-changed" as const;
 
-/** Supported hash algorithms matching `core::hash_manager::HashAlgorithm`. */
-export type HashAlgorithm =
-  | "Sha256"
-  | "Sha512"
-  | "Blake3"
-  | "Md5"
-  | "XxHash64"
-  | "XxHash3"
-  | "XxHash128";
-
-/** Named compression presets accepted when updating `default_compression_level`. */
-export type CompressionPreset = "none" | "fast" | "balanced" | "best";
-
-/** Compression level input (`0..=9` or preset name). */
-export type CompressionLevelInput = number | CompressionPreset;
+export type { CompressionLevelInput, CompressionPreset, HashAlgorithm, HiddenFileFilter };
 
 /** Preferred UI color theme. */
 export type ThemeMode = "system" | "light" | "dark";
@@ -32,13 +24,6 @@ export type DiffViewMode = "unified" | "side_by_side";
 
 /** Category of a recent file/folder entry. */
 export type RecentEntryKind = "snapshot" | "directory" | "file";
-
-/** Hidden/system file exclusion filter matching `core::hidden_filter::HiddenFileFilter`. */
-export interface HiddenFileFilter {
-  exclude_dotfiles: boolean;
-  exclude_os_hidden: boolean;
-  exclude_system_files: boolean;
-}
 
 /** Single entry in the persisted recent files & directories list. */
 export interface RecentFileEntry {

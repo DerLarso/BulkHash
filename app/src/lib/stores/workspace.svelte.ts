@@ -1,11 +1,13 @@
-import type {
-  ActiveScanSummary,
-  AppStatus,
-  LoadedDiffSummary,
-  LoadedSnapshotSummary,
-  ScanProgressEvent,
-} from "../types/app";
-import type { ToastInput, ToastItem } from "../types/ui";
+import {
+  isTerminalScanPhase,
+  type ActiveScanSummary,
+  type AppStatus,
+  type LoadedDiffSummary,
+  type LoadedSnapshotSummary,
+  type ScanProgressEvent,
+  type ToastInput,
+  type ToastItem,
+} from "../types";
 
 const DEFAULT_TOAST_DURATION_MS = 4_500;
 const MAX_VISIBLE_TOASTS = 5;
@@ -29,12 +31,7 @@ export class WorkspaceStore {
 
   readonly hasActiveScans = $derived(
     this.activeScans.length > 0 ||
-      Object.values(this.scanProgress).some(
-        (event) =>
-          event.phase !== "completed" &&
-          event.phase !== "cancelled" &&
-          event.phase !== "failed",
-      ),
+      Object.values(this.scanProgress).some((event) => !isTerminalScanPhase(event.phase)),
   );
 
   readonly selectedSnapshot = $derived(
