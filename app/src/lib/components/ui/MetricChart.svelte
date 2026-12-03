@@ -385,7 +385,7 @@
   }
 
   const hoverAnchorPercent = $derived(
-    hovered ? Math.min(86, Math.max(14, hovered.xPct)) : 50,
+    hovered ? Math.min(100, Math.max(0, hovered.xPct)) : 50,
   );
 
   const midValue = $derived(safeMax / 2);
@@ -512,6 +512,7 @@
         <div
           class="hover-pill"
           style:left="{hoverAnchorPercent}%"
+          style:transform="translateX(-{hoverAnchorPercent}%)"
           aria-hidden="true"
         >
           <span class="hover-time">
@@ -665,7 +666,6 @@
   .hover-pill {
     position: absolute;
     top: 4px;
-    transform: translateX(-50%);
     pointer-events: none;
     display: inline-flex;
     align-items: baseline;

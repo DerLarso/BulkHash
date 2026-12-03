@@ -34,6 +34,7 @@ export class AppStore {
   openedFiles = $state<OpenedFileEntry[]>([]);
   lastNotificationAction = $state<NotificationActionEvent | null>(null);
   activeSection = $state<AppSection>("scanner");
+  sidebarCollapsed = $state(false);
   error = $state<string | null>(null);
   lastSyncedAt = $state<number | null>(null);
 
@@ -63,6 +64,36 @@ export class AppStore {
   /** Navigates to one of the top-level application sections. */
   navigate(section: AppSection): void {
     this.activeSection = section;
+  }
+
+  /** Restores the persisted sidebar collapsed state from `localStorage`. */
+  initSidebarState(): void {
+    if (typeof window === "undefined") {
+      return;
+    }
+    try {
+      this.sidebarCollapsed = window.localStorage.getItem("bulkhash:sidebar-collapsed") === "1";
+    } catch {
+      this.sidebarCollapsed = false;
+    }
+  }
+
+  /** Sets and persists whether the desktop sidebar is collapsed. */
+  setSidebarCollapsed(collapsed: boolean): void {
+    this.sidebarCollapsed = collapsed;
+    if (typeof window === "undefined") {
+      return;
+    }
+    try {
+      window.localStorage.setItem("bulkhash:sidebar-collapsed", collapsed ? "1" : "0");
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
+
+  /** Toggles the collapsed state of the desktop sidebar. */
+  toggleSidebar(): void {
+    this.setSidebarCollapsed(!this.sidebarCollapsed);
   }
 
   /** Drains externally opened OS file entries (e.g. `.hashed` double-click launches). */

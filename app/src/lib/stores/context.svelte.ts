@@ -2,6 +2,7 @@ import { getContext, setContext } from "svelte";
 import { AppStore } from "./app.svelte";
 import { I18nStore } from "./i18n.svelte";
 import { SettingsStore } from "./settings.svelte";
+import { ShortcutStore } from "./shortcuts.svelte";
 import { TelemetryStore } from "./telemetry.svelte";
 import { ThemeStore } from "./theme.svelte";
 import { WorkspaceStore } from "./workspace.svelte";
@@ -13,6 +14,7 @@ export interface AppStores {
   readonly app: AppStore;
   readonly i18n: I18nStore;
   readonly settings: SettingsStore;
+  readonly shortcuts: ShortcutStore;
   readonly telemetry: TelemetryStore;
   readonly theme: ThemeStore;
   readonly workspace: WorkspaceStore;
@@ -20,10 +22,11 @@ export interface AppStores {
   destroy(): void;
 }
 
-/** Instantiates a fresh, wired set of BulkHash stores (`app`, `i18n`, `settings`, `telemetry`, `theme`, `workspace`). */
+/** Instantiates a fresh, wired set of BulkHash stores (`app`, `i18n`, `settings`, `shortcuts`, `telemetry`, `theme`, `workspace`). */
 export function createAppStores(): AppStores {
   const workspace = new WorkspaceStore();
   const settings = new SettingsStore();
+  const shortcuts = new ShortcutStore();
   const telemetry = new TelemetryStore();
   const i18n = new I18nStore(settings);
   const theme = new ThemeStore(settings);
@@ -33,10 +36,12 @@ export function createAppStores(): AppStores {
     app,
     i18n,
     settings,
+    shortcuts,
     telemetry,
     theme,
     workspace,
     bootstrap: async () => {
+      app.initSidebarState();
       theme.init();
       await app.bootstrap();
     },

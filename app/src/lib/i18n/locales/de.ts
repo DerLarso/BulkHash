@@ -178,4 +178,20 @@ export const de: TranslationCatalog = {
   "settings.storageCard.pathUnavailable": "Nicht auf Festplatte gespeichert",
   "settings.storageCard.defaultCompression": "Standard-Komprimierung",
   "settings.storageCard.recentCount": "Zuletzt verwendet",
+
+  // Keyboard shortcuts catalog
+  "shortcuts.category.navigation": "Navigation",
+  "shortcuts.category.scanner": "Scanner",
+  "shortcuts.category.explorer": "Explorer",
+  "shortcuts.category.diff": "Diff",
+  "shortcuts.category.general": "Allgemein",
+  "shortcuts.nav.scanner": "Scanner öffnen",
+  "shortcuts.nav.explorer": "Explorer öffnen",
+  "shortcuts.nav.diff": "Diff öffnen",
+  "shortcuts.nav.monitor": "Ressourcenmonitor öffnen",
+  "shortcuts.nav.settings": "Einstellungen öffnen",
+  "shortcuts.ui.toggleSidebar": "Seitenleiste ein-/ausklappen",
+  "shortcuts.action.openSnapshot": "Snapshot (.hashed) öffnen",
+  "shortcuts.action.search": "Dateien durchsuchen",
+  "shortcuts.action.cancel": "Aktuelle Aktion abbrechen / schließen",
 };

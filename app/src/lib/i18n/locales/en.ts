@@ -176,6 +176,22 @@ export const en = {
   "settings.storageCard.pathUnavailable": "Not persisted on disk",
   "settings.storageCard.defaultCompression": "Default compression",
   "settings.storageCard.recentCount": "Recent entries",
+
+  // Keyboard shortcuts catalog
+  "shortcuts.category.navigation": "Navigation",
+  "shortcuts.category.scanner": "Scanner",
+  "shortcuts.category.explorer": "Explorer",
+  "shortcuts.category.diff": "Diff",
+  "shortcuts.category.general": "General",
+  "shortcuts.nav.scanner": "Open Scanner",
+  "shortcuts.nav.explorer": "Open Explorer",
+  "shortcuts.nav.diff": "Open Diff",
+  "shortcuts.nav.monitor": "Open Resource Monitor",
+  "shortcuts.nav.settings": "Open Settings",
+  "shortcuts.ui.toggleSidebar": "Toggle sidebar",
+  "shortcuts.action.openSnapshot": "Open snapshot (.hashed)",
+  "shortcuts.action.search": "Search files",
+  "shortcuts.action.cancel": "Cancel current action / close overlay",
 } as const;
 
 /** Union of all valid compile-time translation keys. */

@@ -2,11 +2,13 @@
   import "#lib/styles/tokens.css";
   import "#lib/styles/base.css";
 
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, type Snippet } from "svelte";
-  import { resolveSectionFromPath } from "#lib";
+  import { getSectionHref, resolveSectionFromPath } from "#lib";
   import type { AppLocale, ThemeMode } from "#lib/api";
   import { AppShell, Sidebar, ToastHost } from "#lib/components";
+  import { isMacPlatform } from "#lib/shortcuts";
   import { createAppStores, setAppStores } from "#lib/stores";
 
   interface Props {
@@ -16,7 +18,7 @@
   let { children }: Props = $props();
 
   const stores = setAppStores(createAppStores());
-  const { app, i18n, settings, theme } = stores;
+  const { app, i18n, settings, shortcuts, theme } = stores;
 
   let lastSyncedSettingsTheme: ThemeMode | null = null;
   let lastSyncedSettingsLocale: AppLocale | null = null;
@@ -45,7 +47,25 @@
 
   onMount(() => {
     void stores.bootstrap();
+
+    const detachShortcuts = shortcuts.attachWindowListener(
+      () => activeSection,
+      () => isMacPlatform(app.info?.platform.os),
+    );
+    const unbindBuiltins = [
+      shortcuts.bind("nav.scanner", () => void goto(getSectionHref("scanner"))),
+      shortcuts.bind("nav.explorer", () => void goto(getSectionHref("explorer"))),
+      shortcuts.bind("nav.diff", () => void goto(getSectionHref("diff"))),
+      shortcuts.bind("nav.monitor", () => void goto(getSectionHref("monitor"))),
+      shortcuts.bind("nav.settings", () => void goto(getSectionHref("settings"))),
+      shortcuts.bind("ui.toggleSidebar", () => app.toggleSidebar()),
+    ];
+
     return () => {
+      detachShortcuts();
+      for (const unbind of unbindBuiltins) {
+        unbind();
+      }
       stores.destroy();
     };
   });

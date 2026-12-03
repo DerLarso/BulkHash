@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS } from "../../navigation";
+  import { isMacPlatform } from "../../shortcuts";
   import { getAppStores } from "../../stores";
   import type { AppSection } from "../../types";
-
-  const COLLAPSE_STORAGE_KEY = "bulkhash:sidebar-collapsed";
 
   interface Props {
     activeSection: AppSection;
@@ -12,25 +10,23 @@
 
   let { activeSection }: Props = $props();
 
-  const { app, i18n, workspace } = getAppStores();
+  const { app, i18n, shortcuts, workspace } = getAppStores();
 
-  let collapsed = $state(false);
+  const collapsed = $derived(app.sidebarCollapsed);
+  const isMac = $derived(isMacPlatform(app.info?.platform.os));
 
-  onMount(() => {
-    try {
-      collapsed = window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1";
-    } catch {
-      collapsed = false;
-    }
-  });
+  function shortcutHintFor(section: AppSection): string {
+    return shortcuts.formatForDisplay(`nav.${section}`, i18n.locale, isMac);
+  }
+
+  function formatTooltip(label: string, hint: string): string {
+    return hint ? `${label} (${hint})` : label;
+  }
+
+  const toggleHint = $derived(shortcuts.formatForDisplay("ui.toggleSidebar", i18n.locale, isMac));
 
   function toggleCollapsed() {
-    collapsed = !collapsed;
-    try {
-      window.localStorage.setItem(COLLAPSE_STORAGE_KEY, collapsed ? "1" : "0");
-    } catch {
-      // Ignore storage errors in restricted environments.
-    }
+    app.toggleSidebar();
   }
 
   function badgeCountFor(section: AppSection): number {
@@ -95,6 +91,7 @@
       {#each PRIMARY_NAV_ITEMS as item (item.id)}
         {@const active = activeSection === item.id}
         {@const label = i18n.t(item.labelKey)}
+        {@const hint = shortcutHintFor(item.id)}
         {@const count = badgeCountFor(item.id)}
         <li>
           <a
@@ -102,7 +99,7 @@
             class="nav-link"
             class:is-active={active}
             aria-current={active ? "page" : undefined}
-            title={collapsed ? label : undefined}
+            title={collapsed ? formatTooltip(label, hint) : hint || undefined}
             aria-label={label}
           >
             <span class="icon-slot">
@@ -123,13 +120,14 @@
       {#each SECONDARY_NAV_ITEMS as item (item.id)}
         {@const active = activeSection === item.id}
         {@const label = i18n.t(item.labelKey)}
+        {@const hint = shortcutHintFor(item.id)}
         <li>
           <a
             href={item.href}
             class="nav-link"
             class:is-active={active}
             aria-current={active ? "page" : undefined}
-            title={collapsed ? label : undefined}
+            title={collapsed ? formatTooltip(label, hint) : hint || undefined}
             aria-label={label}
           >
             <span class="icon-slot">
@@ -146,7 +144,7 @@
       class="collapse-btn"
       aria-expanded={!collapsed}
       aria-label={collapsed ? i18n.t("nav.expand") : i18n.t("nav.collapse")}
-      title={collapsed ? i18n.t("nav.expand") : i18n.t("nav.collapse")}
+      title={formatTooltip(collapsed ? i18n.t("nav.expand") : i18n.t("nav.collapse"), toggleHint)}
       onclick={toggleCollapsed}
     >
       <span class="icon-slot chevron" aria-hidden="true">

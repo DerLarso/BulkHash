@@ -58,7 +58,7 @@ Frontend - Grundgerüst, Layout & Design:
 	[#] Mehrsprachigkeit (i18n): Sprachauswahl für Deutsch und Englisch in der gesamten Oberfläche ; TypeScript
 	[#] App-Navigation: Übersichtliche Sidebar oder Tab-Leiste für Scanner, Explorer, Diff und Settings ; Svelte / HTML
 	[#] Globale Statusleiste: Fußzeile mit aktuellem Programmstatus, aktivem Algorithmus und RAM-Verbrauch ; Svelte / TypeScript
-	[X] Tastenkürzel (Shortcuts): Schnelle Bedienung über Hotkeys (z. B. Strg+O, Strg+F, Esc zum Abbrechen) ; TypeScript
+	[#] Tastenkürzel (Shortcuts): Schnelle Bedienung über Hotkeys (z. B. Strg+O, Strg+F, Esc zum Abbrechen) ; TypeScript
 
 Frontend - Scanner & Snapshot-Explorer:
 	[X] Start-Dashboard: Schnellstart-Kacheln und Liste der zuletzt geöffneten .hashed-Snapshots ; Svelte / HTML

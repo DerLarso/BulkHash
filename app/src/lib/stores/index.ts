@@ -1,6 +1,7 @@
 export { AppStore } from "./app.svelte";
 export { I18nStore } from "./i18n.svelte";
 export { SettingsStore } from "./settings.svelte";
+export { ShortcutStore, type SetComboResult } from "./shortcuts.svelte";
 export {
   TELEMETRY_MAX_SAMPLES,
   TELEMETRY_SAMPLE_INTERVAL_MS,
