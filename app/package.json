@@ -7,6 +7,7 @@
     "#lib": "./src/lib/index.ts",
     "#lib/api": "./src/lib/api/index.ts",
     "#lib/components": "./src/lib/components/index.ts",
+    "#lib/i18n": "./src/lib/i18n/index.ts",
     "#lib/stores": "./src/lib/stores/index.ts",
     "#lib/types": "./src/lib/types/index.ts",
     "#lib/*": "./src/lib/*"

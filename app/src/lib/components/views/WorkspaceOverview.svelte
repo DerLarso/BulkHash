@@ -1,8 +1,9 @@
 <script lang="ts">
+  import type { NotificationPermissionState, OpenedPathKind } from "../../api";
   import { getAppStores } from "../../stores";
   import { Badge, Button, Card, EmptyState, SectionHeader } from "../ui";
 
-  const { app, settings, theme, workspace } = getAppStores();
+  const { app, i18n, settings, theme, workspace } = getAppStores();
 
   let refreshing = $state(false);
 
@@ -11,12 +12,38 @@
   );
 
   const activeThemeLabel = $derived.by(() => {
-    const resolvedLabel = theme.resolved === "dark" ? "Dunkel" : "Hell";
+    const resolvedLabel = i18n.t(theme.resolved === "dark" ? "theme.dark" : "theme.light");
     if (theme.mode === "system") {
-      return `System (${resolvedLabel})`;
+      return i18n.t("theme.systemResolved", { resolved: resolvedLabel });
     }
     return resolvedLabel;
   });
+
+  function formatPermission(permission: NotificationPermissionState): string {
+    switch (permission) {
+      case "granted":
+        return i18n.t("common.permission.granted");
+      case "denied":
+        return i18n.t("common.permission.denied");
+      case "prompt":
+        return i18n.t("common.permission.prompt");
+      case "prompt_with_rationale":
+        return i18n.t("common.permission.prompt_with_rationale");
+      case "unknown":
+        return i18n.t("common.permission.unknown");
+    }
+  }
+
+  function formatPathKind(kind: OpenedPathKind): string {
+    switch (kind) {
+      case "snapshot":
+        return i18n.t("common.pathKind.snapshot");
+      case "directory":
+        return i18n.t("common.pathKind.directory");
+      case "file":
+        return i18n.t("common.pathKind.file");
+    }
+  }
 
   async function handleRefresh() {
     if (refreshing) {
@@ -28,8 +55,11 @@
       if (updated) {
         workspace.notify({
           tone: "success",
-          title: "Status aktualisiert",
-          message: `${updated.loaded_snapshot_count} Snapshots · ${updated.loaded_diff_count} Diffs im Speicher`,
+          title: i18n.t("overview.refreshToastTitle"),
+          message: i18n.t("overview.refreshToastMessage", {
+            snapshots: i18n.formatNumber(updated.loaded_snapshot_count),
+            diffs: i18n.formatNumber(updated.loaded_diff_count),
+          }),
         });
       }
     } finally {
@@ -39,17 +69,17 @@
 </script>
 
 <SectionHeader
-  title="Arbeitsbereich"
-  description="Svelte 5 & TypeScript Basis-Architektur mit reaktivem State-Management und Tauri-IPC."
+  title={i18n.t("overview.title")}
+  description={i18n.t("overview.description")}
 >
   {#snippet actions()}
     {#if app.isReady}
       <Button variant="secondary" size="sm" loading={refreshing} onclick={handleRefresh}>
-        Status aktualisieren
+        {i18n.t("overview.refreshStatus")}
       </Button>
     {:else if app.connection === "error"}
       <Button variant="primary" size="sm" onclick={() => void app.bootstrap()}>
-        Erneut verbinden
+        {i18n.t("common.reconnect")}
       </Button>
     {/if}
   {/snippet}
@@ -57,89 +87,106 @@
 
 {#if app.isLoading}
   <EmptyState
-    title="Verbinde mit Rust-Backend…"
-    description="Initialisiere Laufzeitstatus, lokale Einstellungen und Tauri-Ereigniskanäle."
+    title={i18n.t("overview.connectingTitle")}
+    description={i18n.t("overview.connectingDescription")}
   />
 {:else if app.connection === "error"}
   <EmptyState
     tone="error"
-    title="IPC-Verbindung fehlgeschlagen"
-    description={app.error ?? "Das Tauri-Backend konnte nicht erreicht werden."}
+    title={i18n.t("overview.errorTitle")}
+    description={app.error ?? i18n.t("overview.errorFallback")}
   >
     {#snippet actions()}
-      <Button variant="primary" onclick={() => void app.bootstrap()}>Erneut prüfen</Button>
+      <Button variant="primary" onclick={() => void app.bootstrap()}>
+        {i18n.t("common.retry")}
+      </Button>
     {/snippet}
   </EmptyState>
 {:else if app.isBrowserPreview}
   <EmptyState
-    title="Browser-Vorschau aktiv"
-    description="Die Oberfläche läuft außerhalb der Tauri-Desktop-Runtime. Starte die App mit `bun run tauri dev`, um alle nativen Rust-Kommandos zu nutzen."
+    title={i18n.t("overview.previewTitle")}
+    description={i18n.t("overview.previewDescription")}
   />
 {:else if app.info && app.status}
   <div class="metrics-grid">
     <div class="metric-tile">
-      <span class="metric-label">Backend</span>
+      <span class="metric-label">{i18n.t("overview.metric.backend")}</span>
       <div class="metric-value-row">
         <strong class="metric-value">
-          {app.status.initialized && app.pingResult === "pong" ? "Bereit" : "Initialisiert"}
+          {app.status.initialized && app.pingResult === "pong"
+            ? i18n.t("overview.metric.backendReady")
+            : i18n.t("overview.metric.backendInitializing")}
         </strong>
         <Badge tone="success" dot>IPC</Badge>
       </div>
     </div>
 
     <div class="metric-tile">
-      <span class="metric-label">Standard-Algorithmus</span>
+      <span class="metric-label">{i18n.t("overview.metric.defaultAlgorithm")}</span>
       <strong class="metric-value mono">{activeAlgorithm}</strong>
     </div>
 
     <div class="metric-tile">
-      <span class="metric-label">CPU-Threads</span>
+      <span class="metric-label">{i18n.t("overview.metric.cpuThreads")}</span>
       <strong class="metric-value">
-        {app.info.platform.default_rayon_threads}
-        <span class="metric-sub">/ {app.info.platform.available_parallelism}</span>
+        {i18n.formatNumber(app.info.platform.default_rayon_threads)}
+        <span class="metric-sub">
+          / {i18n.formatNumber(app.info.platform.available_parallelism)}
+        </span>
       </strong>
     </div>
 
     <div class="metric-tile">
-      <span class="metric-label">Aktive Sitzung</span>
+      <span class="metric-label">{i18n.t("overview.metric.activeSession")}</span>
       <strong class="metric-value">
-        {workspace.loadedSnapshots.length}
-        <span class="metric-sub">Snapshots · {workspace.loadedDiffs.length} Diffs</span>
+        {i18n.formatNumber(workspace.loadedSnapshots.length)}
+        <span class="metric-sub">
+          {i18n.t("overview.metric.sessionDetail", {
+            diffs: i18n.formatNumber(workspace.loadedDiffs.length),
+          })}
+        </span>
       </strong>
     </div>
   </div>
 
   <div class="details-grid">
     <Card
-      title="Laufzeit & Format"
-      subtitle="Vom Rust-Backend gemeldete Fähigkeiten und Systemumgebung"
+      title={i18n.t("overview.runtimeCard.title")}
+      subtitle={i18n.t("overview.runtimeCard.subtitle")}
     >
       <dl class="kv-list">
         <div class="kv-row">
-          <dt>Plattform</dt>
+          <dt>{i18n.t("overview.runtimeCard.platform")}</dt>
           <dd class="mono">{app.info.platform.os} ({app.info.platform.arch})</dd>
         </div>
         <div class="kv-row">
-          <dt>Archivformat</dt>
+          <dt>{i18n.t("overview.runtimeCard.archiveFormat")}</dt>
           <dd class="mono">
-            .{app.info.capabilities.file_extension} v{app.info.capabilities.current_version}
-            (ab v{app.info.capabilities.min_supported_version})
+            {i18n.t("overview.runtimeCard.archiveVersion", {
+              ext: app.info.capabilities.file_extension,
+              current: app.info.capabilities.current_version,
+              min: app.info.capabilities.min_supported_version,
+            })}
           </dd>
         </div>
         <div class="kv-row">
-          <dt>Verschlüsselung</dt>
+          <dt>{i18n.t("overview.runtimeCard.encryption")}</dt>
           <dd>
             <Badge tone={app.info.capabilities.supports_encryption ? "info" : "neutral"}>
-              {app.info.capabilities.supports_encryption ? "AES-GCM verfügbar" : "Deaktiviert"}
+              {app.info.capabilities.supports_encryption
+                ? i18n.t("overview.runtimeCard.encryptionAvailable")
+                : i18n.t("overview.runtimeCard.encryptionDisabled")}
             </Badge>
           </dd>
         </div>
         {#if app.fileAssociation}
           <div class="kv-row">
-            <dt>Dateityp-Verknüpfung</dt>
+            <dt>{i18n.t("overview.runtimeCard.fileAssociation")}</dt>
             <dd>
               <Badge tone={app.fileAssociation.registered ? "success" : "warning"} dot>
-                {app.fileAssociation.registered ? "Registriert" : "Nicht registriert"}
+                {app.fileAssociation.registered
+                  ? i18n.t("overview.runtimeCard.registered")
+                  : i18n.t("overview.runtimeCard.notRegistered")}
               </Badge>
             </dd>
           </div>
@@ -147,7 +194,7 @@
       </dl>
 
       <div class="algo-block">
-        <span class="block-label">Unterstützte Hash-Verfahren</span>
+        <span class="block-label">{i18n.t("overview.runtimeCard.supportedAlgorithms")}</span>
         <div class="badge-list">
           {#each app.info.capabilities.supported_algorithms as algo (algo.id)}
             <Badge tone={algo.id === activeAlgorithm ? "info" : "neutral"}>
@@ -159,41 +206,49 @@
     </Card>
 
     <Card
-      title="Lokaler Zustand"
-      subtitle="Synchronisiert über SettingsStore & WorkspaceStore"
+      title={i18n.t("overview.stateCard.title")}
+      subtitle={i18n.t("overview.stateCard.subtitle")}
     >
       <dl class="kv-list">
         <div class="kv-row">
-          <dt>Design</dt>
+          <dt>{i18n.t("overview.stateCard.language")}</dt>
+          <dd>{i18n.meta.nativeName}</dd>
+        </div>
+        <div class="kv-row">
+          <dt>{i18n.t("overview.stateCard.theme")}</dt>
           <dd>{activeThemeLabel}</dd>
         </div>
         <div class="kv-row">
-          <dt>Konfiguration</dt>
+          <dt>{i18n.t("overview.stateCard.configuration")}</dt>
           <dd>
             <Badge tone={settings.persisted ? "success" : "neutral"}>
-              {settings.persisted ? "settings.json aktiv" : "In-Memory"}
+              {settings.persisted
+                ? i18n.t("overview.stateCard.configPersisted")
+                : i18n.t("overview.stateCard.configMemory")}
             </Badge>
           </dd>
         </div>
         <div class="kv-row">
-          <dt>Aktive Scans</dt>
-          <dd>{workspace.activeScans.length}</dd>
+          <dt>{i18n.t("overview.stateCard.activeScans")}</dt>
+          <dd>{i18n.formatNumber(workspace.activeScans.length)}</dd>
         </div>
         <div class="kv-row">
-          <dt>Zuletzt verwendet</dt>
-          <dd>{settings.recentFiles.length} Einträge</dd>
+          <dt>{i18n.t("overview.stateCard.recentFiles")}</dt>
+          <dd>
+            {i18n.t("common.entriesCount", {
+              count: i18n.formatNumber(settings.recentFiles.length),
+            })}
+          </dd>
         </div>
         <div class="kv-row">
-          <dt>Benachrichtigungen</dt>
+          <dt>{i18n.t("overview.stateCard.notifications")}</dt>
           <dd>
             {#if settings.notificationPermission}
               <Badge tone={settings.notificationPermission.granted ? "success" : "neutral"}>
-                {settings.notificationPermission.granted
-                  ? "Erlaubt"
-                  : settings.notificationPermission.permission}
+                {formatPermission(settings.notificationPermission.permission)}
               </Badge>
             {:else}
-              <span class="muted">Unbekannt</span>
+              <span class="muted">{i18n.t("common.unknown")}</span>
             {/if}
           </dd>
         </div>
@@ -201,12 +256,16 @@
 
       {#if app.openedFiles.length > 0}
         <div class="opened-block">
-          <span class="block-label">Übergebene Dateien ({app.openedFiles.length})</span>
+          <span class="block-label">
+            {i18n.t("overview.stateCard.openedFiles", {
+              count: i18n.formatNumber(app.openedFiles.length),
+            })}
+          </span>
           <ul class="path-list">
             {#each app.openedFiles as entry (entry.source + ":" + entry.path)}
               <li>
                 <code class="path-code">{entry.path}</code>
-                <Badge tone="neutral">{entry.kind}</Badge>
+                <Badge tone="neutral">{formatPathKind(entry.kind)}</Badge>
               </li>
             {/each}
           </ul>

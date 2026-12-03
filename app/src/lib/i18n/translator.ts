@@ -1,0 +1,116 @@
+import type { AppLocale } from "../api/settings";
+import { de } from "./locales/de";
+import { en, type TranslationCatalog, type TranslationKey } from "./locales/en";
+
+export type { TranslationCatalog, TranslationKey };
+
+/** Interpolation parameter map accepted by `translate` and `I18nStore.t`. */
+export type TranslationParams = Record<string, string | number>;
+
+/** Display metadata describing a supported UI language. */
+export interface LocaleMetadata {
+  code: AppLocale;
+  shortLabel: string;
+  nativeName: string;
+  bcp47: string;
+}
+
+/** Ordered list of all supported UI locales. */
+export const SUPPORTED_LOCALES: readonly AppLocale[] = ["de", "en"];
+
+/** Metadata lookup table for all supported UI locales. */
+export const LOCALE_METADATA: Readonly<Record<AppLocale, LocaleMetadata>> = {
+  de: {
+    code: "de",
+    shortLabel: "DE",
+    nativeName: "Deutsch",
+    bcp47: "de-DE",
+  },
+  en: {
+    code: "en",
+    shortLabel: "EN",
+    nativeName: "English",
+    bcp47: "en-US",
+  },
+};
+
+const CATALOGS: Readonly<Record<AppLocale, TranslationCatalog>> = {
+  de,
+  en,
+};
+
+/** Type guard verifying that a value is a supported `AppLocale` (`"de" | "en"`). */
+export function isAppLocale(value: unknown): value is AppLocale {
+  return value === "de" || value === "en";
+}
+
+/** Detects the best matching supported locale from the browser/WebView language settings. */
+export function detectBrowserLocale(): AppLocale {
+  if (typeof navigator === "undefined") {
+    return "en";
+  }
+  const candidates =
+    Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages
+      : navigator.language
+        ? [navigator.language]
+        : [];
+
+  for (const tag of candidates) {
+    const normalized = tag.trim().toLowerCase();
+    if (normalized === "de" || normalized.startsWith("de-")) {
+      return "de";
+    }
+    if (normalized === "en" || normalized.startsWith("en-")) {
+      return "en";
+    }
+  }
+
+  return "en";
+}
+
+/** Replaces `{placeholder}` tokens in a localized template string. */
+export function interpolate(template: string, params?: TranslationParams): string {
+  if (!params) {
+    return template;
+  }
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, token: string) => {
+    if (Object.prototype.hasOwnProperty.call(params, token)) {
+      return String(params[token]);
+    }
+    return match;
+  });
+}
+
+/** Looks up and interpolates a strongly typed translation key for the given locale. */
+export function translate(
+  locale: AppLocale,
+  key: TranslationKey,
+  params?: TranslationParams,
+): string {
+  const catalog = CATALOGS[locale] ?? CATALOGS.en;
+  const template = catalog[key] ?? CATALOGS.en[key];
+  return interpolate(template, params);
+}
+
+/** Formats a number using the locale's BCP-47 formatting rules. */
+export function formatNumber(
+  locale: AppLocale,
+  value: number,
+  options?: Intl.NumberFormatOptions,
+): string {
+  return new Intl.NumberFormat(LOCALE_METADATA[locale].bcp47, options).format(value);
+}
+
+/** Formats a `Date`, timestamp, or ISO string using the locale's BCP-47 formatting rules. */
+export function formatDateTime(
+  locale: AppLocale,
+  value: Date | string | number,
+  options?: Intl.DateTimeFormatOptions,
+): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return String(value);
+  }
+  return new Intl.DateTimeFormat(LOCALE_METADATA[locale].bcp47, options).format(date);
+}

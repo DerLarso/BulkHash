@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ThemeMode } from "../../api";
+  import type { TranslationKey } from "../../i18n";
   import { getAppStores } from "../../stores";
 
   type SwitcherVariant = "segmented" | "compact";
@@ -11,19 +12,19 @@
 
   interface ThemeOption {
     value: ThemeMode;
-    label: string;
-    title: string;
+    labelKey: TranslationKey;
+    titleKey: TranslationKey;
   }
 
   const OPTIONS: readonly ThemeOption[] = [
-    { value: "system", label: "System", title: "System-Design automatisch übernehmen" },
-    { value: "light", label: "Hell", title: "Helles Design aktivieren" },
-    { value: "dark", label: "Dunkel", title: "Dunkles Design aktivieren" },
+    { value: "system", labelKey: "theme.system", titleKey: "theme.systemTitle" },
+    { value: "light", labelKey: "theme.light", titleKey: "theme.lightTitle" },
+    { value: "dark", labelKey: "theme.dark", titleKey: "theme.darkTitle" },
   ];
 
   let { variant = "segmented", showLabels = true }: Props = $props();
 
-  const { theme, settings, workspace } = getAppStores();
+  const { i18n, theme, settings, workspace } = getAppStores();
 
   const activeOption = $derived(
     OPTIONS.find((option) => option.value === theme.mode) ?? OPTIONS[0],
@@ -31,10 +32,10 @@
 
   const compactTitle = $derived.by(() => {
     if (theme.mode === "system") {
-      const resolvedLabel = theme.resolved === "dark" ? "Dunkel" : "Hell";
-      return `Design: System (${resolvedLabel}) – Klicken zum Wechseln`;
+      const resolvedLabel = i18n.t(theme.resolved === "dark" ? "theme.dark" : "theme.light");
+      return i18n.t("theme.compactSystemTitle", { resolved: resolvedLabel });
     }
-    return `Design: ${activeOption.label} – Klicken zum Wechseln`;
+    return i18n.t("theme.compactTitle", { mode: i18n.t(activeOption.labelKey) });
   });
 
   async function selectMode(mode: ThemeMode) {
@@ -42,7 +43,7 @@
     if (!ok && settings.error) {
       workspace.notify({
         tone: "danger",
-        title: "Design konnte nicht gespeichert werden",
+        title: i18n.t("theme.saveErrorTitle"),
         message: settings.error,
       });
     }
@@ -53,7 +54,7 @@
     if (!ok && settings.error) {
       workspace.notify({
         tone: "danger",
-        title: "Design konnte nicht gespeichert werden",
+        title: i18n.t("theme.saveErrorTitle"),
         message: settings.error,
       });
     }
@@ -123,13 +124,14 @@
       {@render themeIcon(theme.mode)}
     </span>
     {#if showLabels}
-      <span class="compact-label">{activeOption.label}</span>
+      <span class="compact-label">{i18n.t(activeOption.labelKey)}</span>
     {/if}
   </button>
 {:else}
-  <div class="segmented" role="radiogroup" aria-label="Farbschema auswählen">
+  <div class="segmented" role="radiogroup" aria-label={i18n.t("theme.selectorLabel")}>
     {#each OPTIONS as option, index (option.value)}
       {@const active = theme.mode === option.value}
+      {@const optionLabel = i18n.t(option.labelKey)}
       <button
         type="button"
         role="radio"
@@ -138,8 +140,8 @@
         class="segment"
         class:is-active={active}
         class:icon-only={!showLabels}
-        title={option.title}
-        aria-label={option.label}
+        title={i18n.t(option.titleKey)}
+        aria-label={optionLabel}
         onclick={() => void selectMode(option.value)}
         onkeydown={(event) => handleRadioKeydown(event, index)}
       >
@@ -147,7 +149,7 @@
           {@render themeIcon(option.value)}
         </span>
         {#if showLabels}
-          <span class="segment-label">{option.label}</span>
+          <span class="segment-label">{optionLabel}</span>
         {/if}
       </button>
     {/each}

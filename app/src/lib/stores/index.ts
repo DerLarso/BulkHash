@@ -1,4 +1,5 @@
 export { AppStore } from "./app.svelte";
+export { I18nStore } from "./i18n.svelte";
 export { SettingsStore } from "./settings.svelte";
 export {
   ThemeStore,

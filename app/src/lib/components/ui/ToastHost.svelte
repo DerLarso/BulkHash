@@ -1,11 +1,11 @@
 <script lang="ts">
   import { getAppStores } from "../../stores";
 
-  const { workspace } = getAppStores();
+  const { i18n, workspace } = getAppStores();
 </script>
 
 {#if workspace.toasts.length > 0}
-  <aside class="toast-host" aria-label="Benachrichtigungen" aria-live="polite">
+  <aside class="toast-host" aria-label={i18n.t("toast.regionLabel")} aria-live="polite">
     {#each workspace.toasts as toast (toast.id)}
       <div class="toast tone-{toast.tone}" role="status">
         <div class="toast-content">
@@ -17,7 +17,7 @@
         <button
           type="button"
           class="toast-close"
-          aria-label="Meldung schließen"
+          aria-label={i18n.t("toast.dismiss")}
           onclick={() => workspace.dismissToast(toast.id)}
         >
           ×

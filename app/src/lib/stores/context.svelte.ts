@@ -1,5 +1,6 @@
 import { getContext, setContext } from "svelte";
 import { AppStore } from "./app.svelte";
+import { I18nStore } from "./i18n.svelte";
 import { SettingsStore } from "./settings.svelte";
 import { ThemeStore } from "./theme.svelte";
 import { WorkspaceStore } from "./workspace.svelte";
@@ -9,6 +10,7 @@ const APP_STORES_CONTEXT_KEY = Symbol("bulkhash:app-stores");
 /** Root reactive state container shared across the Svelte component tree via context. */
 export interface AppStores {
   readonly app: AppStore;
+  readonly i18n: I18nStore;
   readonly settings: SettingsStore;
   readonly theme: ThemeStore;
   readonly workspace: WorkspaceStore;
@@ -16,15 +18,17 @@ export interface AppStores {
   destroy(): void;
 }
 
-/** Instantiates a fresh, wired set of BulkHash stores (`app`, `settings`, `theme`, `workspace`). */
+/** Instantiates a fresh, wired set of BulkHash stores (`app`, `i18n`, `settings`, `theme`, `workspace`). */
 export function createAppStores(): AppStores {
   const workspace = new WorkspaceStore();
   const settings = new SettingsStore();
+  const i18n = new I18nStore(settings);
   const theme = new ThemeStore(settings);
   const app = new AppStore(settings, workspace);
 
   return {
     app,
+    i18n,
     settings,
     theme,
     workspace,

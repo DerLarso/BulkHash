@@ -3,8 +3,8 @@
   import "#lib/styles/base.css";
 
   import { onMount, type Snippet } from "svelte";
-  import type { ThemeMode } from "#lib/api";
-  import { AppShell, Badge, ThemeSwitcher, ToastHost } from "#lib/components";
+  import type { AppLocale, ThemeMode } from "#lib/api";
+  import { AppShell, Badge, LanguageSwitcher, ThemeSwitcher, ToastHost } from "#lib/components";
   import { createAppStores, setAppStores } from "#lib/stores";
   import type { SemanticTone } from "#lib/types";
 
@@ -15,9 +15,10 @@
   let { children }: Props = $props();
 
   const stores = setAppStores(createAppStores());
-  const { app, settings, theme } = stores;
+  const { app, i18n, settings, theme } = stores;
 
   let lastSyncedSettingsTheme: ThemeMode | null = null;
+  let lastSyncedSettingsLocale: AppLocale | null = null;
 
   $effect(() => {
     const remoteTheme = settings.settings?.theme;
@@ -27,17 +28,25 @@
     }
   });
 
+  $effect(() => {
+    const remoteLocale = settings.settings?.locale;
+    if (remoteLocale && remoteLocale !== lastSyncedSettingsLocale) {
+      lastSyncedSettingsLocale = remoteLocale;
+      i18n.syncFromSettings(remoteLocale);
+    }
+  });
+
   const statusBadge = $derived.by<{ label: string; tone: SemanticTone }>(() => {
     switch (app.connection) {
       case "ready":
-        return { label: "Verbunden", tone: "success" };
+        return { label: i18n.t("app.status.ready"), tone: "success" };
       case "connecting":
       case "idle":
-        return { label: "Verbindet…", tone: "info" };
+        return { label: i18n.t("app.status.connecting"), tone: "info" };
       case "browser_preview":
-        return { label: "Vorschau", tone: "warning" };
+        return { label: i18n.t("app.status.preview"), tone: "warning" };
       case "error":
-        return { label: "Fehler", tone: "danger" };
+        return { label: i18n.t("app.status.error"), tone: "danger" };
     }
   });
 
@@ -59,6 +68,7 @@
       </div>
 
       <div class="topbar-meta">
+        <LanguageSwitcher />
         <ThemeSwitcher />
         <span class="topbar-divider" aria-hidden="true"></span>
         <Badge tone={statusBadge.tone} dot>{statusBadge.label}</Badge>
