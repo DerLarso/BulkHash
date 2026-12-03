@@ -56,7 +56,7 @@ Frontend - Grundgerüst, Layout & Design:
 	[#] TypeScript-Datenmodelle: Interfaces passend zu allen Rust-Structs (MetaData, DirectoryNode, Diff) ; TypeScript
 	[#] Theme-Umschalter: Wechsel zwischen Dark-Mode, Light-Mode und automatischem System-Theme ; Svelte / CSS
 	[#] Mehrsprachigkeit (i18n): Sprachauswahl für Deutsch und Englisch in der gesamten Oberfläche ; TypeScript
-	[X] App-Navigation: Übersichtliche Sidebar oder Tab-Leiste für Scanner, Explorer, Diff und Settings ; Svelte / HTML
+	[#] App-Navigation: Übersichtliche Sidebar oder Tab-Leiste für Scanner, Explorer, Diff und Settings ; Svelte / HTML
 	[X] Globale Statusleiste: Fußzeile mit aktuellem Programmstatus, aktivem Algorithmus und RAM-Verbrauch ; Svelte / TypeScript
 	[X] Tastenkürzel (Shortcuts): Schnelle Bedienung über Hotkeys (z. B. Strg+O, Strg+F, Esc zum Abbrechen) ; TypeScript
 

@@ -7,8 +7,10 @@ export const de: TranslationCatalog = {
   "app.status.preview": "Vorschau",
   "app.status.error": "Fehler",
 
-  // Navigation sections (prepared for sidebar/tab bar)
-  "nav.dashboard": "Übersicht",
+  // Navigation sections & sidebar chrome
+  "nav.ariaLabel": "Hauptnavigation",
+  "nav.collapse": "Seitenleiste einklappen",
+  "nav.expand": "Seitenleiste ausklappen",
   "nav.scanner": "Scanner",
   "nav.explorer": "Explorer",
   "nav.diff": "Diff",
@@ -63,56 +65,72 @@ export const de: TranslationCatalog = {
   "toast.regionLabel": "Benachrichtigungen",
   "toast.dismiss": "Meldung schließen",
 
-  // Workspace overview
-  "overview.title": "Arbeitsbereich",
-  "overview.description":
-    "Svelte 5 & TypeScript Basis-Architektur mit reaktivem State-Management und Tauri-IPC.",
-  "overview.refreshStatus": "Status aktualisieren",
-  "overview.refreshToastTitle": "Status aktualisiert",
-  "overview.refreshToastMessage": "{snapshots} Snapshots · {diffs} Diffs im Speicher",
-  "overview.connectingTitle": "Verbinde mit Rust-Backend…",
-  "overview.connectingDescription":
-    "Initialisiere Laufzeitstatus, lokale Einstellungen und Tauri-Ereigniskanäle.",
-  "overview.errorTitle": "IPC-Verbindung fehlgeschlagen",
-  "overview.errorFallback": "Das Tauri-Backend konnte nicht erreicht werden.",
-  "overview.previewTitle": "Browser-Vorschau aktiv",
-  "overview.previewDescription":
-    "Die Oberfläche läuft außerhalb der Tauri-Desktop-Runtime. Starte die App mit `bun run tauri dev`, um alle nativen Rust-Kommandos zu nutzen.",
+  // Scanner page
+  "scanner.title": "Scanner",
+  "scanner.description":
+    "Ordner oder Einzeldateien hashen und als verifizierte .hashed-Snapshots speichern.",
+  "scanner.emptyTitle": "Bereit zum Scannen",
+  "scanner.emptyDescription":
+    "Hier erscheinen der interaktive Scan-Konfigurator, die Drag-&-Drop-Zone und die Live-Fortschrittsanzeige.",
+  "scanner.activeTitle": "Aktive Scans ({count})",
+  "scanner.activeSubtitle": "Laufende Vorgänge im Rust-Backend",
+  "scanner.defaultsCard.title": "Aktive Scan-Standardwerte",
+  "scanner.defaultsCard.subtitle": "Geladen aus lokalen Einstellungen und Systemerkennung",
+  "scanner.defaultsCard.algorithm": "Algorithmus",
+  "scanner.defaultsCard.compression": "Komprimierungsgrad",
+  "scanner.defaultsCard.threads": "Worker-Threads",
+  "scanner.defaultsCard.threadsAuto": "Automatisch ({count})",
+  "scanner.defaultsCard.hiddenFiles": "Versteckte Dateien",
+  "scanner.defaultsCard.hiddenExcluded": "Standardmäßig ausgeschlossen",
+  "scanner.defaultsCard.hiddenIncluded": "Standardmäßig enthalten",
 
-  // Overview metric tiles
-  "overview.metric.backend": "Backend",
-  "overview.metric.backendReady": "Bereit",
-  "overview.metric.backendInitializing": "Initialisiert",
-  "overview.metric.defaultAlgorithm": "Standard-Algorithmus",
-  "overview.metric.cpuThreads": "CPU-Threads",
-  "overview.metric.activeSession": "Aktive Sitzung",
-  "overview.metric.sessionDetail": "Snapshots · {diffs} Diffs",
+  // Explorer page
+  "explorer.title": "Snapshot-Explorer",
+  "explorer.description":
+    "Metadaten prüfen, Dateibäume durchsuchen und Prüfsummen in .hashed-Snapshots inspizieren.",
+  "explorer.emptyTitle": "Keine Snapshots geladen",
+  "explorer.emptyDescription":
+    "Öffne eine .hashed-Datei oder starte einen Ordner-Scan, um Dateien und Hashes hier zu erkunden.",
+  "explorer.loadedTitle": "Geladene Snapshots ({count})",
+  "explorer.loadedSubtitle": "Aktuell im Backend-Speicher gehaltene Snapshots",
+  "explorer.filesCount": "{count} Dateien",
+  "explorer.encryptedBadge": "Verschlüsselt",
+  "explorer.unencryptedBadge": "Unverschlüsselt",
 
-  // Overview runtime & format card
-  "overview.runtimeCard.title": "Laufzeit & Format",
-  "overview.runtimeCard.subtitle":
-    "Vom Rust-Backend gemeldete Fähigkeiten und Systemumgebung",
-  "overview.runtimeCard.platform": "Plattform",
-  "overview.runtimeCard.archiveFormat": "Archivformat",
-  "overview.runtimeCard.archiveVersion": ".{ext} v{current} (ab v{min})",
-  "overview.runtimeCard.encryption": "Verschlüsselung",
-  "overview.runtimeCard.encryptionAvailable": "AES-GCM verfügbar",
-  "overview.runtimeCard.encryptionDisabled": "Deaktiviert",
-  "overview.runtimeCard.fileAssociation": "Dateityp-Verknüpfung",
-  "overview.runtimeCard.registered": "Registriert",
-  "overview.runtimeCard.notRegistered": "Nicht registriert",
-  "overview.runtimeCard.supportedAlgorithms": "Unterstützte Hash-Verfahren",
+  // Diff page
+  "diff.title": "Visueller Diff",
+  "diff.description":
+    "Zwei .hashed-Snapshots vergleichen oder einen Live-Ordner gegen eine Basis prüfen.",
+  "diff.emptyTitle": "Kein aktiver Vergleich",
+  "diff.emptyDescription":
+    "Wähle einen Vorher- und Nachher-Snapshot, um neue, geänderte, gelöschte und fehlerhafte Dateien zu prüfen.",
+  "diff.loadedTitle": "Aktive Vergleiche ({count})",
+  "diff.loadedSubtitle": "Aktuell im Backend-Speicher gehaltene Diff-Sitzungen",
+  "diff.liveBadge": "Live",
+  "diff.identicalBadge": "Identisch",
+  "diff.changesSummary": "+{added} · ~{modified} · -{removed}",
 
-  // Overview local state card
-  "overview.stateCard.title": "Lokaler Zustand",
-  "overview.stateCard.subtitle": "Synchronisiert über SettingsStore & WorkspaceStore",
-  "overview.stateCard.language": "Sprache",
-  "overview.stateCard.theme": "Design",
-  "overview.stateCard.configuration": "Konfiguration",
-  "overview.stateCard.configPersisted": "settings.json aktiv",
-  "overview.stateCard.configMemory": "In-Memory",
-  "overview.stateCard.activeScans": "Aktive Scans",
-  "overview.stateCard.recentFiles": "Zuletzt verwendet",
-  "overview.stateCard.notifications": "Benachrichtigungen",
-  "overview.stateCard.openedFiles": "Übergebene Dateien ({count})",
+  // Settings page
+  "settings.title": "Einstellungen",
+  "settings.description":
+    "Erscheinungsbild, Oberflächensprache und lokalen Konfigurationsstatus verwalten.",
+  "settings.appearanceCard.title": "Design & Sprache",
+  "settings.appearanceCard.subtitle":
+    "Änderungen werden sofort übernommen und in settings.json gespeichert",
+  "settings.appearanceCard.themeLabel": "Farbschema",
+  "settings.appearanceCard.themeHint":
+    "Automatisch am System orientieren oder Hell / Dunkel fest auswählen.",
+  "settings.appearanceCard.languageLabel": "Oberflächensprache",
+  "settings.appearanceCard.languageHint":
+    "Gilt sowohl für die Benutzeroberfläche als auch für OS-Benachrichtigungen.",
+  "settings.storageCard.title": "Konfigurationsdatei",
+  "settings.storageCard.subtitle": "Lokale JSON-Persistenz verwaltet durch das Rust-Backend",
+  "settings.storageCard.status": "Speichermodus",
+  "settings.storageCard.persisted": "settings.json aktiv",
+  "settings.storageCard.inMemory": "In-Memory",
+  "settings.storageCard.path": "Dateipfad",
+  "settings.storageCard.pathUnavailable": "Nicht auf Festplatte gespeichert",
+  "settings.storageCard.defaultAlgorithm": "Standard-Algorithmus",
+  "settings.storageCard.defaultCompression": "Standard-Komprimierung",
+  "settings.storageCard.recentCount": "Zuletzt verwendet",
 };

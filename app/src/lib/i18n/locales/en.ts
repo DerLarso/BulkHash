@@ -5,8 +5,10 @@ export const en = {
   "app.status.preview": "Preview",
   "app.status.error": "Error",
 
-  // Navigation sections (prepared for sidebar/tab bar)
-  "nav.dashboard": "Dashboard",
+  // Navigation sections & sidebar chrome
+  "nav.ariaLabel": "Main navigation",
+  "nav.collapse": "Collapse sidebar",
+  "nav.expand": "Expand sidebar",
   "nav.scanner": "Scanner",
   "nav.explorer": "Explorer",
   "nav.diff": "Diff",
@@ -61,58 +63,74 @@ export const en = {
   "toast.regionLabel": "Notifications",
   "toast.dismiss": "Dismiss notification",
 
-  // Workspace overview
-  "overview.title": "Workspace",
-  "overview.description":
-    "Svelte 5 & TypeScript foundation with reactive state management and Tauri IPC.",
-  "overview.refreshStatus": "Refresh status",
-  "overview.refreshToastTitle": "Status refreshed",
-  "overview.refreshToastMessage": "{snapshots} snapshots · {diffs} diffs in memory",
-  "overview.connectingTitle": "Connecting to Rust backend…",
-  "overview.connectingDescription":
-    "Initializing runtime state, local settings, and Tauri event channels.",
-  "overview.errorTitle": "IPC connection failed",
-  "overview.errorFallback": "Could not reach the Tauri backend.",
-  "overview.previewTitle": "Browser preview active",
-  "overview.previewDescription":
-    "The interface is running outside the Tauri desktop runtime. Start the app with `bun run tauri dev` to use all native Rust commands.",
+  // Scanner page
+  "scanner.title": "Scanner",
+  "scanner.description":
+    "Hash directories or individual files into verified .hashed snapshot archives.",
+  "scanner.emptyTitle": "Ready to scan",
+  "scanner.emptyDescription":
+    "The interactive scan configurator, drag-and-drop dropzone, and live progress view will appear here.",
+  "scanner.activeTitle": "Active scans ({count})",
+  "scanner.activeSubtitle": "Live jobs currently tracked by the Rust backend",
+  "scanner.defaultsCard.title": "Active Scan Defaults",
+  "scanner.defaultsCard.subtitle": "Loaded from local settings and platform detection",
+  "scanner.defaultsCard.algorithm": "Algorithm",
+  "scanner.defaultsCard.compression": "Compression level",
+  "scanner.defaultsCard.threads": "Worker threads",
+  "scanner.defaultsCard.threadsAuto": "Auto ({count})",
+  "scanner.defaultsCard.hiddenFiles": "Hidden files",
+  "scanner.defaultsCard.hiddenExcluded": "Excluded by default",
+  "scanner.defaultsCard.hiddenIncluded": "Included by default",
 
-  // Overview metric tiles
-  "overview.metric.backend": "Backend",
-  "overview.metric.backendReady": "Ready",
-  "overview.metric.backendInitializing": "Initializing",
-  "overview.metric.defaultAlgorithm": "Default algorithm",
-  "overview.metric.cpuThreads": "CPU threads",
-  "overview.metric.activeSession": "Active session",
-  "overview.metric.sessionDetail": "Snapshots · {diffs} Diffs",
+  // Explorer page
+  "explorer.title": "Snapshot Explorer",
+  "explorer.description":
+    "Inspect metadata, browse directory trees, and search files inside .hashed snapshots.",
+  "explorer.emptyTitle": "No snapshots loaded",
+  "explorer.emptyDescription":
+    "Open a .hashed snapshot or run a directory scan to explore its files and checksums here.",
+  "explorer.loadedTitle": "Loaded Snapshots ({count})",
+  "explorer.loadedSubtitle": "Snapshots currently held in backend memory",
+  "explorer.filesCount": "{count} files",
+  "explorer.encryptedBadge": "Encrypted",
+  "explorer.unencryptedBadge": "Plaintext",
 
-  // Overview runtime & format card
-  "overview.runtimeCard.title": "Runtime & Format",
-  "overview.runtimeCard.subtitle":
-    "Capabilities and host environment reported by the Rust backend",
-  "overview.runtimeCard.platform": "Platform",
-  "overview.runtimeCard.archiveFormat": "Archive format",
-  "overview.runtimeCard.archiveVersion": ".{ext} v{current} (from v{min})",
-  "overview.runtimeCard.encryption": "Encryption",
-  "overview.runtimeCard.encryptionAvailable": "AES-GCM available",
-  "overview.runtimeCard.encryptionDisabled": "Disabled",
-  "overview.runtimeCard.fileAssociation": "File association",
-  "overview.runtimeCard.registered": "Registered",
-  "overview.runtimeCard.notRegistered": "Not registered",
-  "overview.runtimeCard.supportedAlgorithms": "Supported hash algorithms",
+  // Diff page
+  "diff.title": "Visual Diff",
+  "diff.description":
+    "Compare two .hashed snapshots or verify a live directory against a baseline snapshot.",
+  "diff.emptyTitle": "No active comparison",
+  "diff.emptyDescription":
+    "Select a before and after snapshot to inspect added, modified, removed, and errored files.",
+  "diff.loadedTitle": "Active Comparisons ({count})",
+  "diff.loadedSubtitle": "Diff sessions currently held in backend memory",
+  "diff.liveBadge": "Live",
+  "diff.identicalBadge": "Identical",
+  "diff.changesSummary": "+{added} · ~{modified} · -{removed}",
 
-  // Overview local state card
-  "overview.stateCard.title": "Local State",
-  "overview.stateCard.subtitle": "Synchronized via SettingsStore & WorkspaceStore",
-  "overview.stateCard.language": "Language",
-  "overview.stateCard.theme": "Appearance",
-  "overview.stateCard.configuration": "Configuration",
-  "overview.stateCard.configPersisted": "settings.json active",
-  "overview.stateCard.configMemory": "In-Memory",
-  "overview.stateCard.activeScans": "Active scans",
-  "overview.stateCard.recentFiles": "Recent files",
-  "overview.stateCard.notifications": "Notifications",
-  "overview.stateCard.openedFiles": "Opened files ({count})",
+  // Settings page
+  "settings.title": "Settings",
+  "settings.description":
+    "Configure appearance, display language, and inspect local configuration status.",
+  "settings.appearanceCard.title": "Appearance & Language",
+  "settings.appearanceCard.subtitle":
+    "Changes apply immediately and are persisted to settings.json",
+  "settings.appearanceCard.themeLabel": "Color theme",
+  "settings.appearanceCard.themeHint":
+    "Follow your operating system preference or pick Light / Dark manually.",
+  "settings.appearanceCard.languageLabel": "Interface language",
+  "settings.appearanceCard.languageHint":
+    "Applies to the desktop UI as well as OS desktop notifications.",
+  "settings.storageCard.title": "Configuration File",
+  "settings.storageCard.subtitle": "Local JSON persistence managed by the Rust backend",
+  "settings.storageCard.status": "Storage mode",
+  "settings.storageCard.persisted": "settings.json active",
+  "settings.storageCard.inMemory": "In-Memory",
+  "settings.storageCard.path": "File path",
+  "settings.storageCard.pathUnavailable": "Not persisted on disk",
+  "settings.storageCard.defaultAlgorithm": "Default algorithm",
+  "settings.storageCard.defaultCompression": "Default compression",
+  "settings.storageCard.recentCount": "Recent entries",
 } as const;
 
 /** Union of all valid compile-time translation keys. */
