@@ -77,16 +77,6 @@ export async function getFileAssociationStatus(): Promise<FileAssociationStatus>
   return invoke<FileAssociationStatus>("get_file_association_status");
 }
 
-/** Registers `.hashed` with BulkHash at user scope (no root/admin required). */
-export async function registerFileAssociation(): Promise<FileAssociationActionResult> {
-  return invoke<FileAssociationActionResult>("register_file_association");
-}
-
-/** Removes BulkHash's user-scope `.hashed` registration from the host OS. */
-export async function unregisterFileAssociation(): Promise<FileAssociationActionResult> {
-  return invoke<FileAssociationActionResult>("unregister_file_association");
-}
-
 /** Subscribes to live `bulkhash:files-opened` events (e.g. double-clicking `.hashed` while open). */
 export async function onFilesOpened(
   handler: (event: FilesOpenedEvent) => void,

@@ -298,8 +298,8 @@ pub fn handle_os_open_urls<R: tauri::Runtime>(
 // OS-level file association registration backend (injectable for tests)
 // ---------------------------------------------------------------------------
 
-/// Abstraction over OS-level `.hashed` file association registration so IPC commands can be
-/// unit- and integration-tested without mutating the host user's desktop environment or registry.
+/// Abstraction over OS-level `.hashed` file association status & automatic registration so startup
+/// and IPC code can be tested without mutating the host user's desktop environment or registry.
 pub trait FileAssociationBackend: Send + Sync + fmt::Debug {
     /// Inspects whether `.hashed` is currently associated with `BulkHash` for the current user/OS.
     ///
@@ -308,19 +308,13 @@ pub trait FileAssociationBackend: Send + Sync + fmt::Debug {
     /// Returns [`BulkHashError::FileAssociationError`] if the OS state cannot be queried.
     fn status(&self) -> Result<FileAssociationStatus, BulkHashError>;
 
-    /// Registers `.hashed` with `BulkHash` at user scope (no root/admin required).
+    /// Ensures `.hashed` is registered with `BulkHash` at user scope (idempotent no-op when
+    /// already up-to-date, e.g. via OS installer or a previous launch).
     ///
     /// # Errors
     ///
-    /// Returns [`BulkHashError::FileAssociationError`] if registration fails or is unsupported.
-    fn register(&self) -> Result<FileAssociationActionResult, BulkHashError>;
-
-    /// Removes `BulkHash`'s user-scope `.hashed` registration.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`BulkHashError::FileAssociationError`] if unregistration fails or is unsupported.
-    fn unregister(&self) -> Result<FileAssociationActionResult, BulkHashError>;
+    /// Returns [`BulkHashError::FileAssociationError`] if registration fails.
+    fn ensure_registered(&self) -> Result<FileAssociationActionResult, BulkHashError>;
 }
 
 /// Default production [`FileAssociationBackend`] that interacts with the host OS.
@@ -332,13 +326,26 @@ impl FileAssociationBackend for SystemFileAssociationBackend {
         system_file_association_status()
     }
 
-    fn register(&self) -> Result<FileAssociationActionResult, BulkHashError> {
-        system_register_file_association()
+    fn ensure_registered(&self) -> Result<FileAssociationActionResult, BulkHashError> {
+        system_ensure_file_association_registered()
     }
+}
 
-    fn unregister(&self) -> Result<FileAssociationActionResult, BulkHashError> {
-        system_unregister_file_association()
-    }
+/// Ensures `.hashed` is registered with the host OS in the background during desktop startup.
+///
+/// No-op when already registered and up-to-date (for example, via a Windows/macOS/Linux installer
+/// or a previous launch). Errors are logged as non-fatal warnings so startup is never blocked.
+pub fn ensure_file_association_on_startup<R: tauri::Runtime>(app: &tauri::App<R>) {
+    let backend: std::sync::Arc<dyn FileAssociationBackend> = app
+        .state::<AppState>()
+        .file_association_backend()
+        .unwrap_or_else(|| std::sync::Arc::new(SystemFileAssociationBackend));
+
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = backend.ensure_registered() {
+            eprintln!("Warning: could not register .hashed file association: {err}");
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -587,10 +594,18 @@ pub fn mimeapps_has_default(contents: &str, mime_type: &str, desktop_id: &str) -
 }
 
 /// Checks Linux XDG `.hashed` file association status for the given [`LinuxXdgPaths`].
+///
+/// Verifies that the `.desktop` entry points to the current executable path (so moving an
+/// `AppImage` or upgrading from a dev build automatically triggers a refresh on next launch),
+/// that the MIME package XML defines `*.hashed`, and that `mimeapps.list` sets `BulkHash` as
+/// the default handler.
 #[must_use]
 pub fn status_linux_xdg(paths: &LinuxXdgPaths) -> FileAssociationStatus {
-    let desktop_ok = fs::read_to_string(&paths.desktop_file)
-        .is_ok_and(|content| content.contains(SNAPSHOT_MIME_TYPE));
+    let expected_exec = format!("Exec={}", format_desktop_exec(&paths.executable));
+    let desktop_ok = fs::read_to_string(&paths.desktop_file).is_ok_and(|content| {
+        content.contains(SNAPSHOT_MIME_TYPE)
+            && content.lines().any(|line| line.trim() == expected_exec)
+    });
     let mime_ok = fs::read_to_string(&paths.mime_package_file).is_ok_and(|content| {
         content.contains(SNAPSHOT_MIME_TYPE) && content.contains(SNAPSHOT_FILE_EXTENSION)
     });
@@ -604,22 +619,43 @@ pub fn status_linux_xdg(paths: &LinuxXdgPaths) -> FileAssociationStatus {
             paths.desktop_file.display()
         )
     } else if desktop_ok || mime_ok || mimeapps_ok {
-        String::from("Partially registered in XDG user directories; re-register to repair")
+        String::from("Partially registered or outdated in XDG user directories; will refresh on startup")
     } else {
-        String::from("Not registered in XDG user directories")
+        String::from("Not yet registered in XDG user directories; will register automatically on startup")
     };
 
     FileAssociationStatus {
         extension: String::from(SNAPSHOT_FILE_EXTENSION),
         mime_type: String::from(SNAPSHOT_MIME_TYPE),
         registered,
-        can_manage: true,
+        can_manage: false,
         scope: FileAssociationRegistrationScope::User,
         executable_path: Some(paths.executable.to_string_lossy().into_owned()),
         desktop_entry_path: Some(paths.desktop_file.to_string_lossy().into_owned()),
         mime_package_path: Some(paths.mime_package_file.to_string_lossy().into_owned()),
         detail,
     }
+}
+
+/// Ensures `.hashed` is registered in Linux XDG user directories (`~/.local/share` +
+/// `~/.config/mimeapps.list`), performing no writes or OS hooks when already up-to-date.
+///
+/// # Errors
+///
+/// Returns [`BulkHashError::FileAssociationError`] if creating directories or writing XDG files fails.
+pub fn ensure_linux_xdg_registered(
+    paths: &LinuxXdgPaths,
+    run_os_hooks: bool,
+) -> Result<FileAssociationActionResult, BulkHashError> {
+    let current = status_linux_xdg(paths);
+    if current.registered {
+        return Ok(FileAssociationActionResult {
+            changed: false,
+            status: current,
+            message: String::from(".hashed file association is already up to date"),
+        });
+    }
+    register_linux_xdg(paths, run_os_hooks)
 }
 
 /// Registers `.hashed` in Linux XDG user directories (`~/.local/share` + `~/.config/mimeapps.list`).
@@ -810,15 +846,9 @@ fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashErr
 }
 
 #[cfg(target_os = "linux")]
-fn system_register_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
+fn system_ensure_file_association_registered() -> Result<FileAssociationActionResult, BulkHashError> {
     let paths = LinuxXdgPaths::resolve_current()?;
-    register_linux_xdg(&paths, true)
-}
-
-#[cfg(target_os = "linux")]
-fn system_unregister_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
-    let paths = LinuxXdgPaths::resolve_current()?;
-    unregister_linux_xdg(&paths, true)
+    ensure_linux_xdg_registered(&paths, true)
 }
 
 #[cfg(target_os = "windows")]
@@ -826,33 +856,42 @@ fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashErr
     let exe = std::env::current_exe()
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
-    let ext_key = format!(r"HKCU\Software\Classes\.{SNAPSHOT_FILE_EXTENSION}");
-    let prog_cmd_key = format!(r"HKCU\Software\Classes\{WINDOWS_SNAPSHOT_PROG_ID}\shell\open\command");
+    let hkcr_ext_key = format!(r"HKCR\.{SNAPSHOT_FILE_EXTENSION}");
+    let hkcu_ext_key = format!(r"HKCU\Software\Classes\.{SNAPSHOT_FILE_EXTENSION}");
+    let prog_cmd_key =
+        format!(r"HKCU\Software\Classes\{WINDOWS_SNAPSHOT_PROG_ID}\shell\open\command");
 
-    let ext_ok = std::process::Command::new("reg")
-        .args(["query", &ext_key, "/ve"])
+    // Installer-created machine-wide or per-user associations are both visible under `HKCR`.
+    let hkcr_ok = std::process::Command::new("reg")
+        .args(["query", &hkcr_ext_key, "/ve"])
+        .output()
+        .is_ok_and(|out| out.status.success());
+    let hkcu_ok = std::process::Command::new("reg")
+        .args(["query", &hkcu_ext_key, "/ve"])
         .output()
         .is_ok_and(|out| {
             out.status.success()
                 && String::from_utf8_lossy(&out.stdout).contains(WINDOWS_SNAPSHOT_PROG_ID)
-        });
-    let cmd_ok = std::process::Command::new("reg")
-        .args(["query", &prog_cmd_key, "/ve"])
-        .output()
-        .is_ok_and(|out| out.status.success());
+        })
+        && std::process::Command::new("reg")
+            .args(["query", &prog_cmd_key, "/ve"])
+            .output()
+            .is_ok_and(|out| out.status.success());
 
-    let registered = ext_ok && cmd_ok;
-    let detail = if registered {
+    let registered = hkcr_ok || hkcu_ok;
+    let detail = if hkcu_ok {
         format!("Registered in HKCU\\Software\\Classes\\.{SNAPSHOT_FILE_EXTENSION}")
+    } else if hkcr_ok {
+        format!("Registered via Windows installer (HKCR\\.{SNAPSHOT_FILE_EXTENSION})")
     } else {
-        String::from("Not registered in HKCU\\Software\\Classes")
+        String::from("Not yet registered; will register automatically on startup")
     };
 
     Ok(FileAssociationStatus {
         extension: String::from(SNAPSHOT_FILE_EXTENSION),
         mime_type: String::from(SNAPSHOT_MIME_TYPE),
         registered,
-        can_manage: true,
+        can_manage: false,
         scope: FileAssociationRegistrationScope::User,
         executable_path: exe,
         desktop_entry_path: None,
@@ -862,7 +901,16 @@ fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashErr
 }
 
 #[cfg(target_os = "windows")]
-fn system_register_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
+fn system_ensure_file_association_registered() -> Result<FileAssociationActionResult, BulkHashError> {
+    let current = system_file_association_status()?;
+    if current.registered {
+        return Ok(FileAssociationActionResult {
+            changed: false,
+            status: current,
+            message: String::from(".hashed file association is already registered"),
+        });
+    }
+
     let exe = std::env::current_exe().map_err(|err| {
         BulkHashError::FileAssociationError(format!(
             "failed to resolve current executable path: {err}"
@@ -907,37 +955,6 @@ fn system_register_file_association() -> Result<FileAssociationActionResult, Bul
     })
 }
 
-#[cfg(target_os = "windows")]
-fn system_unregister_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
-    let ext_key = format!(r"HKCU\Software\Classes\.{SNAPSHOT_FILE_EXTENSION}");
-    let prog_key = format!(r"HKCU\Software\Classes\{WINDOWS_SNAPSHOT_PROG_ID}");
-    let mut changed = false;
-
-    for key in [ext_key, prog_key] {
-        let output = std::process::Command::new("reg")
-            .args(["delete", &key, "/f"])
-            .output()
-            .map_err(|err| {
-                BulkHashError::FileAssociationError(format!("failed to invoke reg.exe: {err}"))
-            })?;
-        if output.status.success() {
-            changed = true;
-        }
-    }
-
-    let status = system_file_association_status()?;
-    let message = if changed {
-        String::from("Removed .hashed file association from HKCU\\Software\\Classes")
-    } else {
-        String::from(".hashed file association was not registered")
-    };
-    Ok(FileAssociationActionResult {
-        changed,
-        status,
-        message,
-    })
-}
-
 #[cfg(target_os = "macos")]
 fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashError> {
     let exe = std::env::current_exe().ok();
@@ -966,25 +983,13 @@ fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashErr
 }
 
 #[cfg(target_os = "macos")]
-fn system_register_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
+fn system_ensure_file_association_registered() -> Result<FileAssociationActionResult, BulkHashError> {
     let status = system_file_association_status()?;
     Ok(FileAssociationActionResult {
         changed: false,
         status,
         message: String::from(
             "On macOS, .hashed file association is managed automatically by the .app bundle Info.plist",
-        ),
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn system_unregister_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
-    let status = system_file_association_status()?;
-    Ok(FileAssociationActionResult {
-        changed: false,
-        status,
-        message: String::from(
-            "On macOS, .hashed file association is managed by macOS LaunchServices",
         ),
     })
 }
@@ -1005,17 +1010,13 @@ fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashErr
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-fn system_register_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
-    Err(BulkHashError::FileAssociationError(String::from(
-        "file association registration is not supported on this platform",
-    )))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-fn system_unregister_file_association() -> Result<FileAssociationActionResult, BulkHashError> {
-    Err(BulkHashError::FileAssociationError(String::from(
-        "file association unregistration is not supported on this platform",
-    )))
+fn system_ensure_file_association_registered() -> Result<FileAssociationActionResult, BulkHashError> {
+    let status = system_file_association_status()?;
+    Ok(FileAssociationActionResult {
+        changed: false,
+        status,
+        message: String::from("File association registration is not supported on this platform"),
+    })
 }
 
 #[cfg(test)]
@@ -1156,41 +1157,46 @@ image/png=gwenview.desktop;
     }
 
     #[test]
-    fn linux_xdg_register_status_unregister_roundtrip_in_temp_dir() {
-        let temp = TempDir::new("xdg_roundtrip");
-        let xdg = LinuxXdgPaths::from_dirs(
+    fn linux_xdg_ensure_registered_is_idempotent_and_refreshes_moved_executable() {
+        let temp = TempDir::new("xdg_ensure");
+        let xdg_v1 = LinuxXdgPaths::from_dirs(
             temp.path.join("data"),
             temp.path.join("config"),
-            PathBuf::from("/opt/bulkhash/BulkHash"),
+            PathBuf::from("/opt/bulkhash/v1/BulkHash"),
         );
 
-        let before = status_linux_xdg(&xdg);
+        let before = status_linux_xdg(&xdg_v1);
         assert!(!before.registered);
-        assert!(before.can_manage);
+        assert!(!before.can_manage);
         assert_eq!(before.scope, FileAssociationRegistrationScope::User);
 
-        let reg = register_linux_xdg(&xdg, false).expect("register xdg");
-        assert!(reg.changed);
-        assert!(reg.status.registered);
-        assert!(xdg.desktop_file.exists());
-        assert!(xdg.mime_package_file.exists());
-        assert!(xdg.mimeapps_file.exists());
+        let first = ensure_linux_xdg_registered(&xdg_v1, false).expect("initial register");
+        assert!(first.changed);
+        assert!(first.status.registered);
+        assert!(xdg_v1.desktop_file.exists());
+        assert!(xdg_v1.mime_package_file.exists());
+        assert!(xdg_v1.mimeapps_file.exists());
 
-        let desktop_text = fs::read_to_string(&xdg.desktop_file).expect("read desktop file");
-        assert!(desktop_text.contains("Exec=/opt/bulkhash/BulkHash %U"));
+        // Second launch with the same binary is a no-op.
+        let second = ensure_linux_xdg_registered(&xdg_v1, false).expect("idempotent ensure");
+        assert!(!second.changed);
+        assert!(second.status.registered);
+
+        // Moving the binary (e.g. relocated AppImage) triggers an automatic refresh.
+        let xdg_v2 = LinuxXdgPaths::from_dirs(
+            temp.path.join("data"),
+            temp.path.join("config"),
+            PathBuf::from("/opt/bulkhash/v2/BulkHash"),
+        );
+        assert!(!status_linux_xdg(&xdg_v2).registered);
+        let refreshed = ensure_linux_xdg_registered(&xdg_v2, false).expect("refresh moved exe");
+        assert!(refreshed.changed);
+        assert!(refreshed.status.registered);
+        let desktop_text = fs::read_to_string(&xdg_v2.desktop_file).expect("read desktop file");
+        assert!(desktop_text.contains("Exec=/opt/bulkhash/v2/BulkHash %U"));
         assert!(desktop_text.contains(&format!("MimeType={SNAPSHOT_MIME_TYPE};")));
 
-        let xml_text = fs::read_to_string(&xdg.mime_package_file).expect("read mime xml");
+        let xml_text = fs::read_to_string(&xdg_v2.mime_package_file).expect("read mime xml");
         assert!(xml_text.contains("pattern=\"*.hashed\""));
-
-        let unreg = unregister_linux_xdg(&xdg, false).expect("unregister xdg");
-        assert!(unreg.changed);
-        assert!(!unreg.status.registered);
-        assert!(!xdg.desktop_file.exists());
-        assert!(!xdg.mime_package_file.exists());
-
-        let unreg_again = unregister_linux_xdg(&xdg, false).expect("unregister idempotent");
-        assert!(!unreg_again.changed);
-        assert!(!unreg_again.status.registered);
     }
 }

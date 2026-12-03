@@ -20,8 +20,9 @@ pub use file_association::{
     LinuxXdgPaths, OpenedFileEntry, OpenedPathKind, SNAPSHOT_MIME_TYPE, SNAPSHOT_TYPE_DESCRIPTION,
     SNAPSHOT_TYPE_NAME, SNAPSHOT_UTI_IDENTIFIER, SystemFileAssociationBackend,
     WINDOWS_SNAPSHOT_PROG_ID, classify_opened_path, collect_open_paths_from_args,
-    focus_main_window, handle_opened_paths, handle_os_open_urls, handle_single_instance_args,
-    is_snapshot_path, parse_open_arg_to_path,
+    ensure_file_association_on_startup, ensure_linux_xdg_registered, focus_main_window,
+    handle_opened_paths, handle_os_open_urls, handle_single_instance_args, is_snapshot_path,
+    parse_open_arg_to_path,
 };
 pub use info::{
     AlgorithmDescriptor, AppDirectories, AppIdentity, AppInfo, AppStatus,
@@ -188,8 +189,6 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             // File type association & external open-file queue
             commands::file_association::take_pending_open_files,
             commands::file_association::get_file_association_status,
-            commands::file_association::register_file_association,
-            commands::file_association::unregister_file_association,
             // Native file & folder dialogs
             commands::dialog::pick_folder,
             commands::dialog::pick_snapshot_file,
@@ -334,6 +333,7 @@ fn setup_app<R: tauri::Runtime>(
         for (dir_name, err) in directories.ensure_base_directories() {
             eprintln!("Warning: could not initialize BulkHash {dir_name}: {err}");
         }
+        file_association::ensure_file_association_on_startup(app);
     }
 
     app.state::<AppState>()

@@ -1,8 +1,8 @@
 use crate::app::{
     commands::run_blocking,
     file_association::{
-        FileAssociationActionResult, FileAssociationBackend, FileAssociationStatus,
-        OpenedFileEntry, SystemFileAssociationBackend,
+        FileAssociationBackend, FileAssociationStatus, OpenedFileEntry,
+        SystemFileAssociationBackend,
     },
     state::AppState,
 };
@@ -37,33 +37,4 @@ pub async fn get_file_association_status(
 ) -> Result<FileAssociationStatus, BulkHashError> {
     let backend = resolve_backend(&state);
     run_blocking(move || backend.status()).await
-}
-
-/// Registers `.hashed` file association with `BulkHash` at user scope (no root/admin required on
-/// Linux XDG or Windows `HKCU`).
-///
-/// # Errors
-///
-/// Returns [`BulkHashError::FileAssociationError`] if registration fails or is unsupported.
-#[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub async fn register_file_association(
-    state: tauri::State<'_, AppState>,
-) -> Result<FileAssociationActionResult, BulkHashError> {
-    let backend = resolve_backend(&state);
-    run_blocking(move || backend.register()).await
-}
-
-/// Removes `BulkHash`'s user-scope `.hashed` file association registration.
-///
-/// # Errors
-///
-/// Returns [`BulkHashError::FileAssociationError`] if unregistration fails or is unsupported.
-#[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub async fn unregister_file_association(
-    state: tauri::State<'_, AppState>,
-) -> Result<FileAssociationActionResult, BulkHashError> {
-    let backend = resolve_backend(&state);
-    run_blocking(move || backend.unregister()).await
 }

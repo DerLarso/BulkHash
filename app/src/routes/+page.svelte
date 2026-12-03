@@ -24,12 +24,9 @@
     type UpdateNotificationSettingsRequest,
   } from "../lib/notifications";
   import {
-    formatFileAssociationError,
     getFileAssociationStatus,
     onFilesOpened,
-    registerFileAssociation,
     takePendingOpenFiles,
-    unregisterFileAssociation,
     type FileAssociationStatus,
     type OpenedFileEntry,
   } from "../lib/fileAssociation";
@@ -111,9 +108,6 @@
   let errorMsg = $state<string | null>(null);
 
   let fileAssocStatus = $state<FileAssociationStatus | null>(null);
-  let fileAssocBusy = $state(false);
-  let fileAssocNote = $state<string | null>(null);
-  let fileAssocError = $state<string | null>(null);
 
   let dialogBusy = $state(false);
   let dialogLabel = $state<string | null>(null);
@@ -265,42 +259,6 @@
       notificationError = formatNotificationError(err);
     } finally {
       notificationBusy = false;
-    }
-  }
-
-  async function handleRegisterFileAssociation() {
-    if (fileAssocBusy) {
-      return;
-    }
-    fileAssocBusy = true;
-    fileAssocError = null;
-    fileAssocNote = null;
-    try {
-      const result = await registerFileAssociation();
-      fileAssocStatus = result.status;
-      fileAssocNote = result.message;
-    } catch (err) {
-      fileAssocError = formatFileAssociationError(err);
-    } finally {
-      fileAssocBusy = false;
-    }
-  }
-
-  async function handleUnregisterFileAssociation() {
-    if (fileAssocBusy) {
-      return;
-    }
-    fileAssocBusy = true;
-    fileAssocError = null;
-    fileAssocNote = null;
-    try {
-      const result = await unregisterFileAssociation();
-      fileAssocStatus = result.status;
-      fileAssocNote = result.message;
-    } catch (err) {
-      fileAssocError = formatFileAssociationError(err);
-    } finally {
-      fileAssocBusy = false;
     }
   }
 
@@ -584,31 +542,6 @@
         </div>
 
         <span class="hint">{fileAssocStatus.detail}</span>
-
-        {#if fileAssocStatus.can_manage}
-          <div class="actions">
-            <button
-              type="button"
-              disabled={fileAssocBusy}
-              onclick={handleRegisterFileAssociation}
-            >
-              .{fileAssocStatus.extension} registrieren
-            </button>
-            <button
-              type="button"
-              disabled={fileAssocBusy || !fileAssocStatus.registered}
-              onclick={handleUnregisterFileAssociation}
-            >
-              Verknüpfung entfernen
-            </button>
-          </div>
-        {/if}
-
-        {#if fileAssocError}
-          <p class="dialog-error">{fileAssocError}</p>
-        {:else if fileAssocNote}
-          <span class="hint">{fileAssocNote}</span>
-        {/if}
 
         {#if openedFiles.length > 0}
           <div class="dialog-result">

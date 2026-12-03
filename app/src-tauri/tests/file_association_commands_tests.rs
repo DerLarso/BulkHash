@@ -92,7 +92,7 @@ impl FileAssociationBackend for ScriptedFileAssociationBackend {
         Ok(self.build_status())
     }
 
-    fn register(&self) -> Result<FileAssociationActionResult, BulkHashError> {
+    fn ensure_registered(&self) -> Result<FileAssociationActionResult, BulkHashError> {
         if let Some(reason) = self.fail_with.lock().expect("lock fail_with").clone() {
             return Err(BulkHashError::FileAssociationError(reason));
         }
@@ -104,21 +104,6 @@ impl FileAssociationBackend for ScriptedFileAssociationBackend {
             changed,
             status: self.build_status(),
             message: String::from("Registered .hashed file association"),
-        })
-    }
-
-    fn unregister(&self) -> Result<FileAssociationActionResult, BulkHashError> {
-        if let Some(reason) = self.fail_with.lock().expect("lock fail_with").clone() {
-            return Err(BulkHashError::FileAssociationError(reason));
-        }
-        let mut guard = self.registered.lock().expect("lock registered");
-        let changed = *guard;
-        *guard = false;
-        drop(guard);
-        Ok(FileAssociationActionResult {
-            changed,
-            status: self.build_status(),
-            message: String::from("Unregistered .hashed file association"),
         })
     }
 }
@@ -260,7 +245,7 @@ fn ipc_take_pending_open_files_drains_classified_startup_entries_and_is_idempote
 }
 
 #[test]
-fn ipc_file_association_status_register_and_unregister_roundtrip_with_injected_backend() {
+fn ipc_file_association_status_and_idempotent_ensure_registered() {
     let backend = ScriptedFileAssociationBackend::new(false);
     let state = AppState::new().with_file_association_backend(Arc::clone(&backend) as _);
 
@@ -270,42 +255,38 @@ fn ipc_file_association_status_register_and_unregister_roundtrip_with_injected_b
         assert_eq!(initial.extension, SNAPSHOT_FILE_EXTENSION);
         assert_eq!(initial.mime_type, SNAPSHOT_MIME_TYPE);
         assert!(!initial.registered);
-        assert!(initial.can_manage);
 
-        let registered: FileAssociationActionResult =
-            invoke_ok(webview, origin, "register_file_association", json!({}));
-        assert!(registered.changed);
-        assert!(registered.status.registered);
+        let first = backend
+            .ensure_registered()
+            .expect("ensure_registered succeeds");
+        assert!(first.changed);
+        assert!(first.status.registered);
+
+        let second = backend
+            .ensure_registered()
+            .expect("second ensure_registered is idempotent");
+        assert!(!second.changed);
+        assert!(second.status.registered);
 
         let after_reg: FileAssociationStatus =
             invoke_ok(webview, origin, "get_file_association_status", json!({}));
         assert!(after_reg.registered);
-
-        let unregistered: FileAssociationActionResult =
-            invoke_ok(webview, origin, "unregister_file_association", json!({}));
-        assert!(unregistered.changed);
-        assert!(!unregistered.status.registered);
-
-        let unreg_again: FileAssociationActionResult =
-            invoke_ok(webview, origin, "unregister_file_association", json!({}));
-        assert!(!unreg_again.changed);
-        assert!(!unreg_again.status.registered);
     });
 }
 
 #[test]
 fn ipc_file_association_errors_serialize_as_file_association_error() {
     let backend = ScriptedFileAssociationBackend::new(false);
-    backend.set_failure(Some("simulated xdg write failure"));
+    backend.set_failure(Some("simulated xdg status failure"));
     let state = AppState::new().with_file_association_backend(Arc::clone(&backend) as _);
 
     with_mock_app(state, move |_app_handle, webview, origin| {
-        let err = invoke_err(webview, origin, "register_file_association", json!({}));
+        let err = invoke_err(webview, origin, "get_file_association_status", json!({}));
         assert_eq!(err["kind"], "FileAssociationError");
         assert!(
             err["message"]
                 .as_str()
-                .is_some_and(|msg| msg.contains("simulated xdg write failure"))
+                .is_some_and(|msg| msg.contains("simulated xdg status failure"))
         );
     });
 }
