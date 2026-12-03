@@ -3,6 +3,7 @@ use crate::app::{
         NotificationCategory, NotificationDispatchOutcome, NotificationLocale,
         NotificationPermissionState,
     },
+    settings::{AppLocale, AppSettings, DiffViewMode, RecentEntryKind, RecentFileEntry, ThemeMode},
     state::{LoadedDiffSummary, LoadedSnapshotSummary},
 };
 use crate::core::{
@@ -1372,4 +1373,151 @@ pub struct SendNotificationResponse {
     pub notification_id: Option<i32>,
     pub outcome: NotificationDispatchOutcome,
     pub permission: NotificationPermissionState,
+}
+
+// ---------------------------------------------------------------------------
+// Local Settings & Recent Files DTOs
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::option_option)]
+fn deserialize_optional_nullable_usize<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<usize>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Some(Option::<usize>::deserialize(deserializer)?))
+}
+
+/// Response payload returned by `get_settings_info`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SettingsInfoResponse {
+    pub settings: AppSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_path: Option<String>,
+    pub persisted: bool,
+}
+
+/// Partial update payload for `update_settings`.
+///
+/// Omitted fields preserve their current values. Passing `null` for `default_thread_count`,
+/// `default_save_directory`, or `default_scan_directory` clears the corresponding override.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UpdateSettingsRequest {
+    #[serde(default)]
+    pub default_algorithm: Option<HashAlgorithm>,
+    #[serde(default)]
+    pub default_compression_level: Option<CompressionLevel>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_nullable_usize"
+    )]
+    pub default_thread_count: Option<Option<usize>>,
+    #[serde(default)]
+    pub default_hidden_filter: Option<HiddenFileFilter>,
+    #[serde(default)]
+    pub default_ignore_patterns: Option<Vec<String>>,
+    #[serde(default)]
+    pub default_ignore_case_insensitive: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_nullable_string"
+    )]
+    pub default_save_directory: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_nullable_string"
+    )]
+    pub default_scan_directory: Option<Option<String>>,
+    #[serde(default)]
+    pub theme: Option<ThemeMode>,
+    #[serde(default)]
+    pub locale: Option<AppLocale>,
+    #[serde(default)]
+    pub sound_effects_enabled: Option<bool>,
+    #[serde(default)]
+    pub onboarding_completed: Option<bool>,
+    #[serde(default)]
+    pub diff_view_mode: Option<DiffViewMode>,
+    #[serde(default)]
+    pub diff_hide_unchanged: Option<bool>,
+    #[serde(default)]
+    pub max_recent_files: Option<usize>,
+    #[serde(default)]
+    pub notifications: Option<UpdateNotificationSettingsRequest>,
+}
+
+/// Optional request payload for `reset_settings`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ResetSettingsRequest {
+    #[serde(default)]
+    pub preserve_recent_files: bool,
+}
+
+/// Optional filter payload for `list_recent_files`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ListRecentFilesRequest {
+    #[serde(default)]
+    pub kind: Option<RecentEntryKind>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Request payload for `add_recent_file`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AddRecentFileRequest {
+    pub path: String,
+    #[serde(default)]
+    pub kind: RecentEntryKind,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub algorithm: Option<HashAlgorithm>,
+    #[serde(default)]
+    pub file_count: Option<usize>,
+    #[serde(default)]
+    pub encrypted: Option<bool>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+/// Request payload for `remove_recent_file`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoveRecentFileRequest {
+    pub path: String,
+    #[serde(default)]
+    pub kind: Option<RecentEntryKind>,
+}
+
+/// Request payload for `toggle_pin_recent_file`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PinRecentFileRequest {
+    pub path: String,
+    #[serde(default)]
+    pub kind: Option<RecentEntryKind>,
+    pub pinned: bool,
+}
+
+/// Optional request payload for `clear_recent_files`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ClearRecentFilesRequest {
+    #[serde(default)]
+    pub keep_pinned: bool,
+}
+
+/// Optional request payload for `prune_missing_recent_files`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PruneRecentFilesRequest {
+    #[serde(default)]
+    pub keep_pinned: bool,
+}
+
+/// Response payload returned by `prune_missing_recent_files`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PruneRecentFilesResponse {
+    pub removed_count: usize,
+    pub recent_files: Vec<RecentFileEntry>,
 }

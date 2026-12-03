@@ -13,6 +13,7 @@ use crate::app::{
         normalize_relative_path, normalize_search_query, parent_relative_path,
         parse_save_destination, run_blocking, validate_non_empty_path, verify_save_destination_fs,
     },
+    settings::RecentFileEntry,
     state::{AppState, LoadedSnapshotSummary, SnapshotSubtreeIndex},
 };
 use crate::core::io::{
@@ -101,8 +102,15 @@ pub async fn load_snapshot(
     let meta = snapshot.get_meta().clone();
     let migration = snapshot.get_migration().cloned();
 
+    let source_path_str = source_path.to_string_lossy().into_owned();
     let (snapshot_id, summary) =
         state.insert_snapshot_with_index_and_summary(Some(source_path), snapshot, subtree_index);
+    let _ = state.record_recent_file(RecentFileEntry::snapshot(
+        source_path_str,
+        summary.algorithm,
+        Some(root_counts.file_count),
+        Some(summary.encrypted),
+    ));
 
     Ok(LoadSnapshotResponse {
         snapshot_id,
@@ -129,8 +137,11 @@ pub async fn load_snapshot(
 #[tauri::command]
 pub async fn save_snapshot(
     state: tauri::State<'_, AppState>,
-    request: SaveSnapshotRequest,
+    mut request: SaveSnapshotRequest,
 ) -> Result<SaveSnapshotResponse, BulkHashError> {
+    if request.compression_level.is_none() {
+        request.compression_level = Some(state.settings().default_compression_level);
+    }
     let destination = parse_save_destination(
         request.folder_path.as_deref(),
         request.destination_path.as_deref(),
@@ -183,6 +194,12 @@ pub async fn save_snapshot(
     } else {
         state.get_snapshot_summary(snapshot_id)?
     };
+    let _ = state.record_recent_file(RecentFileEntry::snapshot(
+        &saved_path_str,
+        summary.algorithm,
+        Some(summary.files_hashed),
+        Some(encrypted),
+    ));
 
     Ok(SaveSnapshotResponse {
         snapshot_id,

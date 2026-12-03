@@ -428,10 +428,18 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
     let CompareLiveFolderRequest {
         baseline,
         target_path,
-        options,
+        mut options,
         store_in_session,
         include_tree,
     } = request;
+
+    let app_settings = state.settings();
+    if options.fallback_algorithm.is_none() {
+        options.fallback_algorithm = Some(app_settings.default_algorithm);
+    }
+    if options.thread_count.is_none() {
+        options.thread_count = app_settings.default_thread_count;
+    }
 
     let _ = validate_non_empty_path(&target_path, "target_path")?;
     let baseline = ResolvedSnapshotSource::from_input(&state, baseline, "baseline.path")?;
@@ -1097,12 +1105,20 @@ pub async fn check_live_integrity<R: tauri::Runtime>(
     let CheckLiveIntegrityRequest {
         baseline,
         target_path,
-        live_options,
+        mut live_options,
         integrity_options,
         store_diff_in_session,
         include_tree,
         include_folder_summaries,
     } = request;
+
+    let app_settings = state.settings();
+    if live_options.fallback_algorithm.is_none() {
+        live_options.fallback_algorithm = Some(app_settings.default_algorithm);
+    }
+    if live_options.thread_count.is_none() {
+        live_options.thread_count = app_settings.default_thread_count;
+    }
 
     let _ = validate_non_empty_path(&target_path, "target_path")?;
     let baseline = ResolvedSnapshotSource::from_input(&state, baseline, "baseline.path")?;

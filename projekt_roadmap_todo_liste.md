@@ -47,9 +47,9 @@ Backend - Tauri, IPC & System-Integration:
 	[#] Native Dateidialoge: Öffnen des System-Explorers zur Ordner- und Dateiauswahl ; Rust / TypeScript
 	[#] OS-Benachrichtigungen: Desktop-Notification, wenn ein großer Scan im Hintergrund fertig ist ; Rust / TypeScript
 	[#] Dateityp-Verknüpfung: Doppelklick auf eine .hashed-Datei im System startet direkt die App ; Rust
-	[X] Kontextmenü-Integration: Rechtsklick im Windows-Explorer/Finder "Mit Hashed scannen" ; Rust
-	[X] Headless-CLI-Modus: Steuerung des Programms über das Terminal für automatisierte Update-Skripte ; Rust
-	[X] Lokale Einstellungsverwaltung: Speichern von Nutzer-Präferenzen und letzten Dateien als JSON ; Rust
+	[/] Kontextmenü-Integration: Rechtsklick im Windows-Explorer/Finder "Mit Hashed scannen" ; Rust
+	[/] Headless-CLI-Modus: Steuerung des Programms über das Terminal für automatisierte Update-Skripte ; Rust
+	[#] Lokale Einstellungsverwaltung: Speichern von Nutzer-Präferenzen und letzten Dateien als JSON ; Rust
 
 Frontend - Grundgerüst, Layout & Design:
 	[X] Svelte + TypeScript Setup: Basis-Architektur mit Komponenten-Struktur und State-Management ; Svelte / TypeScript

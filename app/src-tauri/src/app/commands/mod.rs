@@ -4,6 +4,7 @@ pub mod dto;
 pub mod file_association;
 pub mod notification;
 pub mod scan;
+pub mod settings;
 pub mod snapshot;
 
 pub use dialog::{
@@ -28,6 +29,11 @@ pub use notification::{
 pub use scan::{
     cancel_all_scans, cancel_scan, hash_single_file, list_active_scans, pause_scan, resume_scan,
     scan_directory, toggle_pause_scan,
+};
+pub use settings::{
+    add_recent_file, clear_recent_files, get_settings, get_settings_info, list_recent_files,
+    prune_missing_recent_files, reload_settings, remove_recent_file, reset_settings,
+    toggle_pin_recent_file, update_settings,
 };
 pub use snapshot::{
     clear_snapshots, close_snapshot, decrypt_snapshot_file, encrypt_snapshot_file,

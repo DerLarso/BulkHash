@@ -8,6 +8,10 @@ use crate::app::{
     notifications::{
         NotificationBackend, NotificationSettings, clamp_notification_min_duration_ms,
     },
+    settings::{
+        AppSettings, RecentFileEntry, SettingsLoadOutcome, load_settings_from_path,
+        save_settings_to_path,
+    },
 };
 use crate::core::{
     diff::{FileStatusCounts, FolderStatus, FolderStatusCounts, TreeDiff, WarningSeverity},
@@ -496,7 +500,9 @@ pub struct AppState {
     pending_open_files: Mutex<Vec<OpenedFileEntry>>,
     dialog_backend: RwLock<Option<Arc<dyn DialogBackend>>>,
     file_association_backend: RwLock<Option<Arc<dyn FileAssociationBackend>>>,
-    notification_settings: RwLock<NotificationSettings>,
+    settings: RwLock<AppSettings>,
+    settings_path: RwLock<Option<PathBuf>>,
+    settings_persist_lock: Mutex<()>,
     notification_backend: RwLock<Option<Arc<dyn NotificationBackend>>>,
     main_window_focused: RwLock<Option<bool>>,
     next_notification_id: AtomicI32,
@@ -525,7 +531,9 @@ impl AppState {
             pending_open_files: Mutex::new(Vec::new()),
             dialog_backend: RwLock::new(None),
             file_association_backend: RwLock::new(None),
-            notification_settings: RwLock::new(NotificationSettings::default()),
+            settings: RwLock::new(AppSettings::default()),
+            settings_path: RwLock::new(None),
+            settings_persist_lock: Mutex::new(()),
             notification_backend: RwLock::new(None),
             main_window_focused: RwLock::new(None),
             next_notification_id: AtomicI32::new(1),
@@ -607,6 +615,144 @@ impl AppState {
             .clone()
     }
 
+    /// Configures initial [`AppSettings`] (normalized) in memory.
+    #[must_use]
+    pub fn with_settings(self, settings: AppSettings) -> Self {
+        let _ = self.set_settings_in_memory(settings);
+        self
+    }
+
+    /// Configures an explicit on-disk `settings.json` path (primarily used by automated tests to
+    /// isolate persistence from the user's real OS config directory).
+    #[must_use]
+    pub fn with_settings_path(self, path: impl Into<PathBuf>) -> Self {
+        self.set_settings_path(Some(path.into()));
+        self
+    }
+
+    /// Replaces or clears the configured on-disk `settings.json` path.
+    pub fn set_settings_path(&self, path: Option<PathBuf>) {
+        *self
+            .settings_path
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = path;
+    }
+
+    /// Returns the currently configured on-disk `settings.json` path, if persistence is enabled.
+    #[must_use]
+    pub fn settings_path(&self) -> Option<PathBuf> {
+        self.settings_path
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Returns a cloned snapshot of the active [`AppSettings`].
+    #[must_use]
+    pub fn settings(&self) -> AppSettings {
+        self.settings
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the in-memory [`AppSettings`] (normalizing all fields) without touching disk.
+    pub fn set_settings_in_memory(&self, mut settings: AppSettings) -> AppSettings {
+        settings.normalize();
+        let mut guard = self
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = settings.clone();
+        settings
+    }
+
+    /// Applies `mutate` to a copy of the current [`AppSettings`], normalizes the result,
+    /// atomically persists it to disk if `settings_path` is configured, and commits the updated
+    /// settings into memory.
+    ///
+    /// Serializes concurrent mutations via an internal lock so disk writes cannot race.
+    ///
+    /// # Errors
+    ///
+    /// Returns any validation error from `mutate` or [`BulkHashError::SettingsError`] if writing
+    /// `settings.json` fails.
+    pub fn update_settings_and_persist<F>(&self, mutate: F) -> Result<AppSettings, BulkHashError>
+    where
+        F: FnOnce(&mut AppSettings) -> Result<(), BulkHashError>,
+    {
+        let _io_guard = self
+            .settings_persist_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let mut candidate = self.settings();
+        mutate(&mut candidate)?;
+        candidate.normalize();
+
+        if let Some(path) = self.settings_path() {
+            save_settings_to_path(&path, &candidate)?;
+        }
+
+        let mut guard = self
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = candidate.clone();
+        Ok(candidate)
+    }
+
+    /// Records a recently opened/saved/scanned entry in `recent_files` and persists best-effort
+    /// when `settings_path` is configured.
+    pub fn record_recent_file(&self, entry: RecentFileEntry) -> AppSettings {
+        match self.update_settings_and_persist(|settings| {
+            settings.record_recent_entry(entry);
+            Ok(())
+        }) {
+            Ok(updated) => updated,
+            Err(err) => {
+                eprintln!("Warning: failed to persist recent file entry: {err}");
+                self.settings()
+            }
+        }
+    }
+
+    /// Loads settings from the configured `settings_path` (if any) and updates in-memory state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::SettingsError`] on unexpected I/O errors reading `settings.json`.
+    pub fn load_settings_from_disk(&self) -> Result<SettingsLoadOutcome, BulkHashError> {
+        let _io_guard = self
+            .settings_persist_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let Some(path) = self.settings_path() else {
+            return Ok(SettingsLoadOutcome::Loaded(self.settings()));
+        };
+
+        let outcome = load_settings_from_path(&path)?;
+        match &outcome {
+            SettingsLoadOutcome::Loaded(loaded) => {
+                let mut guard = self
+                    .settings
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *guard = loaded.clone();
+            }
+            SettingsLoadOutcome::RecoveredFromCorruption { settings, .. } => {
+                let mut guard = self
+                    .settings
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *guard = settings.clone();
+            }
+            SettingsLoadOutcome::NotFound(_) => {}
+        }
+        Ok(outcome)
+    }
+
     /// Configures initial [`NotificationSettings`] (clamping `min_duration_ms`).
     #[must_use]
     pub fn with_notification_settings(self, settings: NotificationSettings) -> Self {
@@ -617,25 +763,36 @@ impl AppState {
     /// Returns the current [`NotificationSettings`].
     #[must_use]
     pub fn notification_settings(&self) -> NotificationSettings {
-        self.notification_settings
+        self.settings
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .notifications
             .clone()
     }
 
-    /// Replaces the active [`NotificationSettings`] (clamping `min_duration_ms`) and returns the
-    /// normalized configuration.
+    /// Replaces the active [`NotificationSettings`] (clamping `min_duration_ms`), persists
+    /// best-effort when `settings_path` is configured, and returns the normalized configuration.
     pub fn set_notification_settings(
         &self,
         mut settings: NotificationSettings,
     ) -> NotificationSettings {
         settings.min_duration_ms = clamp_notification_min_duration_ms(settings.min_duration_ms);
-        let mut guard = self
-            .notification_settings
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        *guard = settings.clone();
-        settings
+        let next = settings.clone();
+        match self.update_settings_and_persist(|app_settings| {
+            app_settings.notifications = next;
+            Ok(())
+        }) {
+            Ok(updated) => updated.notifications,
+            Err(err) => {
+                eprintln!("Warning: failed to persist notification settings: {err}");
+                let mut guard = self
+                    .settings
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                guard.notifications = settings.clone();
+                settings
+            }
+        }
     }
 
     /// Returns the last observed focus state of the primary desktop window, if known.

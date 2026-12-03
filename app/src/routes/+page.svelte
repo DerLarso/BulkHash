@@ -30,6 +30,19 @@
     type FileAssociationStatus,
     type OpenedFileEntry,
   } from "../lib/fileAssociation";
+  import {
+    formatSettingsError,
+    getSettingsInfo,
+    onSettingsChanged,
+    resetSettings,
+    updateSettings,
+    type AppLocale,
+    type AppSettings,
+    type HashAlgorithm,
+    type SettingsInfoResponse,
+    type ThemeMode,
+    type UpdateSettingsRequest,
+  } from "../lib/settings";
 
   interface AppDirectories {
     config_dir: string | null;
@@ -121,6 +134,11 @@
   let notificationNote = $state<string | null>(null);
   let notificationError = $state<string | null>(null);
   let lastNotificationAction = $state<NotificationActionEvent | null>(null);
+
+  let settingsInfo = $state<SettingsInfoResponse | null>(null);
+  let settingsBusy = $state(false);
+  let settingsNote = $state<string | null>(null);
+  let settingsError = $state<string | null>(null);
 
   async function runDialogAction(label: string, action: () => Promise<void>) {
     if (dialogBusy) {
@@ -262,10 +280,46 @@
     }
   }
 
+  async function patchAppSettings(patch: UpdateSettingsRequest) {
+    settingsError = null;
+    settingsNote = null;
+    try {
+      const updated = await updateSettings(patch);
+      if (settingsInfo) {
+        settingsInfo = { ...settingsInfo, settings: updated };
+      }
+      notificationSettings = updated.notifications;
+      settingsNote = "Einstellungen in settings.json gespeichert";
+    } catch (err) {
+      settingsError = formatSettingsError(err);
+    }
+  }
+
+  async function handleResetSettings() {
+    if (settingsBusy) {
+      return;
+    }
+    settingsBusy = true;
+    settingsError = null;
+    settingsNote = null;
+    try {
+      const updated = await resetSettings({ preserve_recent_files: true });
+      if (settingsInfo) {
+        settingsInfo = { ...settingsInfo, settings: updated };
+      }
+      notificationSettings = updated.notifications;
+      settingsNote = "Standardwerte wiederhergestellt";
+    } catch (err) {
+      settingsError = formatSettingsError(err);
+    } finally {
+      settingsBusy = false;
+    }
+  }
+
   async function refreshBackendState() {
     errorMsg = null;
     try {
-      const [pong, info, status, initialFiles, notifSettings, notifPerm, assocStatus] =
+      const [pong, info, status, initialFiles, notifSettings, notifPerm, assocStatus, cfgInfo] =
         await Promise.all([
           invoke<string>("ping"),
           invoke<AppInfo>("get_app_info"),
@@ -274,6 +328,7 @@
           getNotificationSettings(),
           getNotificationPermission(),
           getFileAssociationStatus(),
+          getSettingsInfo(),
         ]);
       pingResult = pong;
       appInfo = info;
@@ -281,6 +336,7 @@
       notificationSettings = notifSettings;
       notificationPermission = notifPerm;
       fileAssocStatus = assocStatus;
+      settingsInfo = cfgInfo;
       if (initialFiles.length > 0) {
         openedFiles = [...openedFiles, ...initialFiles];
       }
@@ -293,6 +349,7 @@
     void refreshBackendState();
     let unlistenNotif: (() => void) | null = null;
     let unlistenFiles: (() => void) | null = null;
+    let unlistenSettings: (() => void) | null = null;
     let active = true;
     void onNotificationAction((event) => {
       lastNotificationAction = event;
@@ -314,10 +371,23 @@
         fn();
       }
     });
+    void onSettingsChanged((updated: AppSettings) => {
+      if (settingsInfo) {
+        settingsInfo = { ...settingsInfo, settings: updated };
+      }
+      notificationSettings = updated.notifications;
+    }).then((fn) => {
+      if (active) {
+        unlistenSettings = fn;
+      } else {
+        fn();
+      }
+    });
     return () => {
       active = false;
       unlistenNotif?.();
       unlistenFiles?.();
+      unlistenSettings?.();
     };
   });
 </script>
@@ -409,6 +479,151 @@
         </div>
       {/if}
     </section>
+
+    {#if settingsInfo}
+      {@const cfg = settingsInfo.settings}
+      <section class="card dialog-card">
+        <div class="card-head">
+          <h2>Lokale Einstellungen</h2>
+          <span class="hint">
+            {#if settingsInfo.settings_path}
+              Gespeichert in <code>{settingsInfo.settings_path}</code>
+            {:else}
+              In-Memory (keine Konfigurationsdatei aktiv)
+            {/if}
+          </span>
+        </div>
+
+        <div class="notif-options">
+          <div class="notif-selects">
+            <label class="select-field">
+              <span>Standard-Hashverfahren</span>
+              <select
+                value={cfg.default_algorithm}
+                onchange={(event) =>
+                  void patchAppSettings({
+                    default_algorithm: (event.currentTarget as HTMLSelectElement)
+                      .value as HashAlgorithm,
+                  })}
+              >
+                {#each appInfo.capabilities.supported_algorithms as algo}
+                  <option value={algo.id}>{algo.name}</option>
+                {/each}
+              </select>
+            </label>
+
+            <label class="select-field">
+              <span>Standard-Komprimierung</span>
+              <select
+                value={String(cfg.default_compression_level)}
+                onchange={(event) =>
+                  void patchAppSettings({
+                    default_compression_level: Number(
+                      (event.currentTarget as HTMLSelectElement).value,
+                    ),
+                  })}
+              >
+                <option value="0">Keine (0)</option>
+                <option value="1">Schnell (1)</option>
+                <option value="6">Ausgewogen (6)</option>
+                <option value="9">Maximal (9)</option>
+              </select>
+            </label>
+
+            <label class="select-field">
+              <span>Standard-Threads</span>
+              <select
+                value={cfg.default_thread_count ? String(cfg.default_thread_count) : "0"}
+                onchange={(event) => {
+                  const val = Number((event.currentTarget as HTMLSelectElement).value);
+                  void patchAppSettings({ default_thread_count: val > 0 ? val : null });
+                }}
+              >
+                <option value="0">Automatisch ({appInfo.platform.default_rayon_threads})</option>
+                <option value="1">1 Thread</option>
+                <option value="2">2 Threads</option>
+                <option value="4">4 Threads</option>
+                <option value="8">8 Threads</option>
+                <option value="16">16 Threads</option>
+              </select>
+            </label>
+
+            <label class="select-field">
+              <span>Theme</span>
+              <select
+                value={cfg.theme}
+                onchange={(event) =>
+                  void patchAppSettings({
+                    theme: (event.currentTarget as HTMLSelectElement).value as ThemeMode,
+                  })}
+              >
+                <option value="system">System</option>
+                <option value="dark">Dunkel</option>
+                <option value="light">Hell</option>
+              </select>
+            </label>
+
+            <label class="select-field">
+              <span>App-Sprache</span>
+              <select
+                value={cfg.locale}
+                onchange={(event) =>
+                  void patchAppSettings({
+                    locale: (event.currentTarget as HTMLSelectElement).value as AppLocale,
+                  })}
+              >
+                <option value="de">Deutsch</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="toggle">
+            <input
+              type="checkbox"
+              checked={cfg.default_hidden_filter.exclude_dotfiles}
+              onchange={(event) => {
+                const checked = (event.currentTarget as HTMLInputElement).checked;
+                void patchAppSettings({
+                  default_hidden_filter: {
+                    ...cfg.default_hidden_filter,
+                    exclude_dotfiles: checked,
+                    exclude_os_hidden: checked,
+                  },
+                });
+              }}
+            />
+            <span>Versteckte Dateien standardmäßig überspringen</span>
+          </label>
+        </div>
+
+        <div class="actions">
+          <button type="button" disabled={settingsBusy} onclick={handleResetSettings}>
+            Standardwerte wiederherstellen
+          </button>
+        </div>
+
+        {#if settingsError}
+          <p class="dialog-error">{settingsError}</p>
+        {:else if settingsNote}
+          <span class="hint">{settingsNote}</span>
+        {/if}
+
+        {#if cfg.recent_files.length > 0}
+          <div class="dialog-result">
+            <span class="result-label">Zuletzt verwendete Dateien ({cfg.recent_files.length})</span>
+            <ul class="path-list">
+              {#each cfg.recent_files.slice(0, 5) as recent}
+                <li>
+                  <code>{recent.path}</code>
+                  <span class="hint">({recent.kind}{recent.pinned ? " · angepinnt" : ""})</span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </section>
+    {/if}
 
     {#if notificationSettings && notificationPermission}
       <section class="card dialog-card">

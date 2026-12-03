@@ -3,6 +3,7 @@ pub mod events;
 pub mod file_association;
 pub mod info;
 pub mod notifications;
+pub mod settings;
 pub mod state;
 
 pub use commands::dialog::{
@@ -39,6 +40,14 @@ pub use notifications::{
     build_scan_notification_payload, build_test_notification_payload,
     clamp_notification_min_duration_ms, evaluate_auto_notification, format_duration_ms,
     is_app_in_background, notify_scan_outcome,
+};
+pub use settings::{
+    AppLocale, AppSettings, CURRENT_SETTINGS_SCHEMA_VERSION, DEFAULT_MAX_RECENT_FILES,
+    DiffViewMode, MAX_DEFAULT_IGNORE_PATTERNS, MAX_DEFAULT_THREAD_COUNT, MAX_IGNORE_PATTERN_LEN,
+    MAX_RECENT_FILES_LIMIT, MAX_RECENT_LABEL_LEN, RecentEntryKind, RecentFileEntry,
+    SETTINGS_CHANGED_EVENT, SETTINGS_FILE_NAME, SettingsLoadOutcome, ThemeMode,
+    clamp_max_recent_files, load_settings_from_path, normalize_thread_count,
+    save_settings_to_path, validate_default_ignore_patterns, validate_optional_settings_path,
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
@@ -203,6 +212,18 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::notification::request_notification_permission,
             commands::notification::send_notification,
             commands::notification::send_test_notification,
+            // Local settings & recent files
+            commands::settings::get_settings,
+            commands::settings::get_settings_info,
+            commands::settings::update_settings,
+            commands::settings::reset_settings,
+            commands::settings::reload_settings,
+            commands::settings::list_recent_files,
+            commands::settings::add_recent_file,
+            commands::settings::remove_recent_file,
+            commands::settings::toggle_pin_recent_file,
+            commands::settings::clear_recent_files,
+            commands::settings::prune_missing_recent_files,
             // Scan & scan control
             commands::scan::scan_directory,
             commands::scan::hash_single_file,
@@ -336,8 +357,32 @@ fn setup_app<R: tauri::Runtime>(
         file_association::ensure_file_association_on_startup(app);
     }
 
-    app.state::<AppState>()
-        .mark_initialized(identity, directories);
+    let state = app.state::<AppState>();
+    if state.settings_path().is_none()
+        && options.ensure_base_directories
+        && let Some(config_dir) = directories.config_path()
+    {
+        state.set_settings_path(Some(config_dir.join(SETTINGS_FILE_NAME)));
+    }
+    if state.settings_path().is_some() {
+        match state.load_settings_from_disk() {
+            Ok(SettingsLoadOutcome::RecoveredFromCorruption {
+                backup_path,
+                reason,
+                ..
+            }) => {
+                eprintln!(
+                    "Warning: corrupted settings.json recovered with defaults ({reason}); backup: {backup_path:?}"
+                );
+            }
+            Ok(SettingsLoadOutcome::Loaded(_) | SettingsLoadOutcome::NotFound(_)) => {}
+            Err(err) => {
+                eprintln!("Warning: could not load BulkHash settings.json: {err}");
+            }
+        }
+    }
+
+    state.mark_initialized(identity, directories);
     notifications::register_notification_action_handler(app);
 
     Ok(())

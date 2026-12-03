@@ -2,19 +2,19 @@ use crate::app::{
     commands::{
         SaveDestination, compute_tree_sha256,
         dto::{
-            HashSingleFileRequest, HashSingleFileResponse, ScanDirectoryRequest,
-            ScanDirectoryResponse,
+            HashSingleFileRequest, HashSingleFileResponse, IgnoreConfigRequest,
+            ScanDirectoryRequest, ScanDirectoryResponse,
         },
         parse_save_destination, run_blocking, validate_ignore_config, validate_non_empty_path,
         verify_save_destination_fs,
     },
     events::ScanProgressSession,
     notifications::{ScanCompletionNotice, notify_scan_outcome},
+    settings::RecentFileEntry,
     state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex},
 };
 use crate::core::{
     hash_manager::HashAlgorithm,
-    hidden_filter::HiddenFileFilter,
     ignore_list::IgnoreList,
     io::{
         bulk_hash_error::BulkHashError,
@@ -75,10 +75,24 @@ pub async fn scan_directory<R: tauri::Runtime>(
     } = request;
 
     let _ = validate_non_empty_path(&path, "path")?;
+    let app_settings = state.settings();
     let target_path = path;
-    let algorithm = algorithm.unwrap_or_default();
-    let thread_count = thread_count.filter(|&count| count > 0);
-    let hidden_filter = hidden_filter.unwrap_or_else(HiddenFileFilter::include_all);
+    let algorithm = algorithm.unwrap_or(app_settings.default_algorithm);
+    let thread_count = thread_count
+        .or(app_settings.default_thread_count)
+        .filter(|&count| count > 0);
+    let hidden_filter = hidden_filter.unwrap_or(app_settings.default_hidden_filter);
+    let ignore = ignore.or_else(|| {
+        if app_settings.default_ignore_patterns.is_empty() {
+            None
+        } else {
+            Some(IgnoreConfigRequest {
+                patterns: app_settings.default_ignore_patterns.clone(),
+                ignore_files: Vec::new(),
+                case_insensitive: app_settings.default_ignore_case_insensitive,
+            })
+        }
+    });
 
     if let Some(ref cfg) = ignore {
         validate_ignore_config(cfg, "ignore.ignore_files")?;
@@ -101,7 +115,8 @@ pub async fn scan_directory<R: tauri::Runtime>(
     // Convert and explicitly drop `EncryptionRequest` (and its `SecretString`) before `.await`
     // so the raw password wrapper never stays alive in the async state machine.
     let save_options = if save_dest.is_some() {
-        let mut opts = SaveOptions::new().with_compression(compression_level.unwrap_or_default());
+        let mut opts = SaveOptions::new()
+            .with_compression(compression_level.unwrap_or(app_settings.default_compression_level));
         if let Some(enc) = encryption {
             opts = opts.with_encryption(enc.to_encryption_options()?);
             drop(enc);
@@ -247,6 +262,7 @@ pub async fn scan_directory<R: tauri::Runtime>(
         .saved_path
         .as_ref()
         .map(|path| path.to_string_lossy().into_owned());
+    let saved_encrypted = completed.snapshot.is_encrypted();
 
     let (snapshot_id, summary, root_name, meta, tree_hash, tree) = if store_in_session {
         let root_name = completed.snapshot.get_tree().name.clone();
@@ -271,6 +287,19 @@ pub async fn scan_directory<R: tauri::Runtime>(
         let tree = include_tree.then_some(tree_node);
         (None, None, root_name, meta, tree_hash, tree)
     };
+
+    let _ = state.record_recent_file(RecentFileEntry::directory(
+        &notify_target_path,
+        Some(algorithm),
+    ));
+    if let Some(ref saved_path) = saved_path_str {
+        let _ = state.record_recent_file(RecentFileEntry::snapshot(
+            saved_path,
+            Some(algorithm),
+            Some(completed.file_count),
+            Some(saved_encrypted),
+        ));
+    }
 
     let terminal = progress.finish_completed();
     let elapsed_ms = terminal.as_ref().map_or_else(
@@ -336,7 +365,8 @@ pub async fn hash_single_file<R: tauri::Runtime>(
 
     let _ = validate_non_empty_path(&path, "path")?;
     let target_path = path;
-    let algorithm: HashAlgorithm = algorithm.unwrap_or_default();
+    let algorithm: HashAlgorithm =
+        algorithm.unwrap_or_else(|| state.settings().default_algorithm);
     let expected_hash = match expected_hash {
         Some(raw) => {
             let trimmed = raw.trim();
