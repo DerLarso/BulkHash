@@ -1,15 +1,20 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import type { MetricPoint } from "../../stores";
+
   type ChartTone = "accent" | "success" | "info" | "warning";
 
   interface Props {
-    /** Ordered samples from oldest to newest. */
-    values: ReadonlyArray<number | null>;
+    /** Timestamped samples ordered oldest to newest. */
+    points: ReadonlyArray<MetricPoint>;
     /** Upper bound of the Y axis (must be > 0). */
     maxValue: number;
     /** Number of seconds spanned by the X axis (default: 60). */
     windowSeconds?: number;
-    /** Sampling interval between consecutive points in milliseconds (default: 1000). */
+    /** Sampling interval between consecutive points in milliseconds (default: 500). */
     sampleIntervalMs?: number;
+    /** Freezes smooth scrolling when `true`. */
+    paused?: boolean;
     /** Visual color tone mapped to CSS design tokens. */
     tone?: ChartTone;
     /** Formats a numeric value for Y-axis ticks and hover inspection. */
@@ -18,26 +23,34 @@
     nowLabel: string;
     /** Accessible chart description. */
     ariaLabel: string;
-    /** Chart height in CSS pixels (default: 148). */
+    /** Chart height in CSS pixels (default: 136). */
     height?: number;
   }
 
+  // Visible plot spans 600 SVG units (= windowSeconds).
+  // Extra 20 units (= 2.0s at 60s window) hold the incoming lookahead segment inside
+  // the SVG layer bounds so compositor `translate3d` scrolling never clips prematurely.
   const VIEW_W = 600;
+  const LOOKAHEAD_W = 20;
+  const TRACK_W = VIEW_W + LOOKAHEAD_W;
+  const TRACK_WIDTH_PCT = (TRACK_W / VIEW_W) * 100;
   const VIEW_H = 160;
   const PAD_TOP = 10;
   const PAD_BOTTOM = 6;
   const PLOT_H = VIEW_H - PAD_TOP - PAD_BOTTOM;
+  const TARGET_FPS = 30;
 
   let {
-    values,
+    points,
     maxValue,
     windowSeconds = 60,
-    sampleIntervalMs = 1_000,
+    sampleIntervalMs = 500,
+    paused = false,
     tone = "accent",
     formatValue,
     nowLabel,
     ariaLabel,
-    height = 148,
+    height = 136,
   }: Props = $props();
 
   const uid = $props.id();
@@ -45,110 +58,335 @@
 
   const safeMax = $derived(maxValue > 0 && Number.isFinite(maxValue) ? maxValue : 1);
   const safeWindow = $derived(Math.max(1, windowSeconds));
-  const safeStepSecs = $derived(
-    sampleIntervalMs > 0 && Number.isFinite(sampleIntervalMs) ? sampleIntervalMs / 1_000 : 1,
+  const safeWindowMs = $derived(safeWindow * 1_000);
+  const safeIntervalMs = $derived(
+    sampleIntervalMs > 0 && Number.isFinite(sampleIntervalMs) ? sampleIntervalMs : 500,
   );
 
-  interface PlotPoint {
-    index: number;
-    secondsAgo: number;
-    value: number;
-    x: number;
-    y: number;
+  let reducedMotion = $state(false);
+  let glideTrackEl = $state<HTMLDivElement | null>(null);
+  let liveDotEl = $state<HTMLSpanElement | null>(null);
+
+  let trackAnim: Animation | null = null;
+  let dotAnim: Animation | null = null;
+
+  onMount(() => {
+    const mq =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    reducedMotion = mq?.matches ?? false;
+    const onMqChange = (event: MediaQueryListEvent) => {
+      reducedMotion = event.matches;
+    };
+    mq?.addEventListener("change", onMqChange);
+
+    return () => {
+      trackAnim?.cancel();
+      dotAnim?.cancel();
+      mq?.removeEventListener("change", onMqChange);
+    };
+  });
+
+  const validPoints = $derived.by(() => {
+    const out: Array<{ timestamp: number; value: number }> = [];
+    for (const point of points) {
+      if (typeof point.value === "number" && Number.isFinite(point.value)) {
+        out.push({ timestamp: point.timestamp, value: point.value });
+      }
+    }
+    return out;
+  });
+
+  function valueToY(value: number): number {
+    const ratio = Math.min(1, Math.max(0, value / safeMax));
+    return PAD_TOP + (1 - ratio) * PLOT_H;
   }
 
-  const points = $derived.by<PlotPoint[]>(() => {
-    const len = values.length;
+  /**
+   * Computes static path geometry once per new sample (2 Hz) instead of every frame.
+   * Between samples, a single compositor-driven CSS transform glides the layer smoothly
+   * leftward with zero per-frame JavaScript or SVG path rebuilds.
+   */
+  const frame = $derived.by(() => {
+    const len = validPoints.length;
     if (len === 0) {
-      return [];
+      return {
+        latestTs: 0,
+        baseNowMs: 0,
+        glideDurationMs: 0,
+        glideShiftTrackPct: 0,
+        plotPoints: [] as Array<{
+          timestamp: number;
+          value: number;
+          x: number;
+          y: number;
+        }>,
+        linePath: "",
+        areaPath: "",
+        startDotY: null as number | null,
+        endDotY: null as number | null,
+      };
     }
-    const result: PlotPoint[] = [];
+
+    const latest = validPoints[len - 1];
+    const prev = len >= 2 ? validPoints[len - 2] : null;
+    const rawDeltaMs = prev ? latest.timestamp - prev.timestamp : 0;
+    const canGlide =
+      !reducedMotion &&
+      prev !== null &&
+      rawDeltaMs >= 80 &&
+      rawDeltaMs <= safeIntervalMs * 3;
+
+    const baseNowMs = canGlide && prev ? prev.timestamp : latest.timestamp;
+    const glideDurationMs = canGlide ? rawDeltaMs : 0;
+    const shiftSvgUnits = canGlide ? (rawDeltaMs / safeWindowMs) * VIEW_W : 0;
+    const clampedShiftUnits = Math.min(LOOKAHEAD_W, Math.max(0, shiftSvgUnits));
+    const glideShiftTrackPct = (clampedShiftUnits / TRACK_W) * 100;
+
+    const minVisibleTs = baseNowMs - safeWindowMs - safeIntervalMs * 2;
+    const maxVisibleTs = baseNowMs + safeIntervalMs * 4;
+
+    const plotPoints: Array<{ timestamp: number; value: number; x: number; y: number }> = [];
     for (let i = 0; i < len; i += 1) {
-      const val = values[i];
-      if (typeof val !== "number" || !Number.isFinite(val)) {
+      const sample = validPoints[i];
+      if (sample.timestamp < minVisibleTs || sample.timestamp > maxVisibleTs) {
         continue;
       }
-      const secondsAgo = (len - 1 - i) * safeStepSecs;
-      if (secondsAgo > safeWindow + 0.001) {
-        continue;
-      }
-      const x = (Math.max(0, safeWindow - secondsAgo) / safeWindow) * VIEW_W;
-      const ratio = Math.min(1, Math.max(0, val / safeMax));
-      const y = PAD_TOP + (1 - ratio) * PLOT_H;
-      result.push({ index: i, secondsAgo, value: val, x, y });
+      const ageMs = baseNowMs - sample.timestamp;
+      const x = ((safeWindowMs - ageMs) / safeWindowMs) * VIEW_W;
+      plotPoints.push({
+        timestamp: sample.timestamp,
+        value: sample.value,
+        x,
+        y: valueToY(sample.value),
+      });
     }
-    return result;
-  });
 
-  const linePath = $derived.by(() => {
-    if (points.length === 0) {
-      return "";
-    }
-    if (points.length === 1) {
-      const p = points[0];
-      return `M ${Math.max(0, p.x - 4).toFixed(2)} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
-    }
-    return points
-      .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
-      .join(" ");
-  });
-
-  const areaPath = $derived.by(() => {
-    if (points.length === 0) {
-      return "";
-    }
+    let linePath = "";
+    let areaPath = "";
     const baselineY = (PAD_TOP + PLOT_H).toFixed(2);
-    if (points.length === 1) {
-      const p = points[0];
+
+    if (plotPoints.length === 1) {
+      const p = plotPoints[0];
       const leftX = Math.max(0, p.x - 4).toFixed(2);
-      return `M ${leftX} ${baselineY} L ${leftX} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${baselineY} Z`;
+      linePath = `M ${leftX} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+      areaPath = `M ${leftX} ${baselineY} L ${leftX} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${baselineY} Z`;
+    } else if (plotPoints.length >= 2) {
+      linePath = plotPoints
+        .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
+        .join(" ");
+      const first = plotPoints[0];
+      const last = plotPoints[plotPoints.length - 1];
+      areaPath = `${linePath} L ${last.x.toFixed(2)} ${baselineY} L ${first.x.toFixed(2)} ${baselineY} Z`;
     }
-    const first = points[0];
-    const last = points[points.length - 1];
-    return `${linePath} L ${last.x.toFixed(2)} ${baselineY} L ${first.x.toFixed(2)} ${baselineY} Z`;
+
+    const startDotY = canGlide && prev ? valueToY(prev.value) : valueToY(latest.value);
+    const endDotY = valueToY(latest.value);
+
+    return {
+      latestTs: latest.timestamp,
+      baseNowMs,
+      glideDurationMs,
+      glideShiftTrackPct,
+      plotPoints,
+      linePath,
+      areaPath,
+      startDotY,
+      endDotY,
+    };
   });
 
-  const latestPoint = $derived(points.length > 0 ? points[points.length - 1] : null);
+  // Start a compositor-thread CSS transform glide once per incoming sample (2 Hz).
+  $effect(() => {
+    const el = glideTrackEl;
+    const dot = liveDotEl;
+    const { latestTs, glideDurationMs, glideShiftTrackPct, startDotY, endDotY } = frame;
 
-  let hoverIndex = $state<number | null>(null);
+    trackAnim?.cancel();
+    trackAnim = null;
+    dotAnim?.cancel();
+    dotAnim = null;
 
-  const hoveredPoint = $derived.by<PlotPoint | null>(() => {
-    if (hoverIndex === null || points.length === 0) {
-      return null;
-    }
-    return points.find((p) => p.index === hoverIndex) ?? null;
-  });
-
-  const hoverAnchorPercent = $derived(
-    hoveredPoint ? Math.min(86, Math.max(14, (hoveredPoint.x / VIEW_W) * 100)) : 50,
-  );
-
-  function handlePointerMove(event: PointerEvent) {
-    if (points.length === 0) {
-      hoverIndex = null;
+    if (!el || latestTs === 0) {
       return;
     }
+
+    const stepCount = Math.max(1, Math.round((glideDurationMs / 1_000) * TARGET_FPS));
+    const steppedEasing = `steps(${stepCount}, end)`;
+
+    if (glideDurationMs > 0 && glideShiftTrackPct > 0 && typeof el.animate === "function") {
+      trackAnim = el.animate(
+        [
+          { transform: "translate3d(0, 0, 0)" },
+          { transform: `translate3d(-${glideShiftTrackPct.toFixed(4)}%, 0, 0)` },
+        ],
+        {
+          duration: glideDurationMs,
+          easing: steppedEasing,
+          fill: "forwards",
+        },
+      );
+      if (paused) {
+        trackAnim.pause();
+      }
+    } else {
+      el.style.transform = "translate3d(0, 0, 0)";
+    }
+
+    if (
+      dot &&
+      startDotY !== null &&
+      endDotY !== null &&
+      glideDurationMs > 0 &&
+      typeof dot.animate === "function"
+    ) {
+      const startPx = (startDotY / VIEW_H) * height;
+      const endPx = (endDotY / VIEW_H) * height;
+      dotAnim = dot.animate(
+        [
+          { transform: `translate3d(-50%, ${(startPx - 3.5).toFixed(2)}px, 0)` },
+          { transform: `translate3d(-50%, ${(endPx - 3.5).toFixed(2)}px, 0)` },
+        ],
+        {
+          duration: glideDurationMs,
+          easing: steppedEasing,
+          fill: "forwards",
+        },
+      );
+      if (paused) {
+        dotAnim.pause();
+      }
+    } else if (dot && endDotY !== null) {
+      const endPx = (endDotY / VIEW_H) * height;
+      dot.style.transform = `translate3d(-50%, ${(endPx - 3.5).toFixed(2)}px, 0)`;
+    }
+  });
+
+  // Pause/resume compositor animations cleanly without restarting them.
+  $effect(() => {
+    if (paused) {
+      trackAnim?.pause();
+      dotAnim?.pause();
+    } else {
+      if (trackAnim?.playState === "paused") {
+        trackAnim.play();
+      }
+      if (dotAnim?.playState === "paused") {
+        dotAnim.play();
+      }
+    }
+  });
+
+  interface HoveredReadout {
+    xPct: number;
+    yPct: number;
+    secondsAgo: number;
+    value: number;
+  }
+
+  let hovered = $state<HoveredReadout | null>(null);
+
+  function currentGlideProgress(): number {
+    if (!trackAnim || frame.glideDurationMs <= 0) {
+      return 1;
+    }
+    const rawTime = typeof trackAnim.currentTime === "number" ? trackAnim.currentTime : 0;
+    return Math.min(1, Math.max(0, rawTime / frame.glideDurationMs));
+  }
+
+  function updateHoverFromPointer(relX: number) {
+    const pts = frame.plotPoints;
+    if (pts.length === 0) {
+      hovered = null;
+      return;
+    }
+    const progress = currentGlideProgress();
+    const shiftSvgUnits = (frame.glideShiftTrackPct / 100) * TRACK_W * progress;
+    const targetX = relX * VIEW_W;
+    const secondsAgo = Math.max(0, (1 - relX) * safeWindow);
+
+    // First look for the exact curve segment crossing the cursor's X coordinate
+    // so the crosshair stays locked to the cursor with zero horizontal twitch.
+    for (let i = 1; i < pts.length; i += 1) {
+      const leftX = pts[i - 1].x - shiftSvgUnits;
+      const rightX = pts[i].x - shiftSvgUnits;
+      if (targetX >= leftX && targetX <= rightX && rightX > leftX) {
+        const t = (targetX - leftX) / (rightX - leftX);
+        const value = pts[i - 1].value + (pts[i].value - pts[i - 1].value) * t;
+        const y = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t;
+        hovered = {
+          xPct: relX * 100,
+          yPct: (y / VIEW_H) * 100,
+          secondsAgo,
+          value,
+        };
+        return;
+      }
+    }
+
+    // Fallback when hovering outside the populated curve span (e.g. during initial 60s warmup):
+    // snap cleanly to the nearest visible sample.
+    let nearest: (typeof pts)[number] | null = null;
+    let nearestVisibleX = 0;
+    let minDist = Number.POSITIVE_INFINITY;
+
+    for (const p of pts) {
+      const visibleX = p.x - shiftSvgUnits;
+      if (visibleX < 0 || visibleX > VIEW_W) {
+        continue;
+      }
+      const dist = Math.abs(visibleX - targetX);
+      if (dist < minDist) {
+        minDist = dist;
+        nearest = p;
+        nearestVisibleX = visibleX;
+      }
+    }
+
+    if (!nearest) {
+      hovered = null;
+      return;
+    }
+
+    const renderNowMs = frame.baseNowMs + progress * frame.glideDurationMs;
+    hovered = {
+      xPct: (nearestVisibleX / VIEW_W) * 100,
+      yPct: (nearest.y / VIEW_H) * 100,
+      secondsAgo: Math.max(0, (renderNowMs - nearest.timestamp) / 1_000),
+      value: nearest.value,
+    };
+  }
+
+  let lastHoverRelX = $state<number | null>(null);
+
+  // Refresh hover readout smoothly at sample cadence when the cursor stays over the plot.
+  $effect(() => {
+    void frame.latestTs;
+    if (lastHoverRelX !== null) {
+      updateHoverFromPointer(lastHoverRelX);
+    }
+  });
+
+  function handlePointerMove(event: PointerEvent) {
     const target = event.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
     if (rect.width <= 0) {
       return;
     }
-    const relX = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * VIEW_W;
-    let nearest = points[0];
-    let minDist = Math.abs(nearest.x - relX);
-    for (let i = 1; i < points.length; i += 1) {
-      const dist = Math.abs(points[i].x - relX);
-      if (dist < minDist) {
-        minDist = dist;
-        nearest = points[i];
-      }
-    }
-    hoverIndex = nearest.index;
+    const relX = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    lastHoverRelX = relX;
+    updateHoverFromPointer(relX);
   }
 
   function handlePointerLeave() {
-    hoverIndex = null;
+    lastHoverRelX = null;
+    hovered = null;
   }
+
+  const hoverAnchorPercent = $derived(
+    hovered ? Math.min(86, Math.max(14, hovered.xPct)) : 50,
+  );
 
   const midValue = $derived(safeMax / 2);
 </script>
@@ -167,21 +405,13 @@
       onpointermove={handlePointerMove}
       onpointerleave={handlePointerLeave}
     >
+      <!-- Static gridlines layer (never moves or repaints) -->
       <svg
-        class="chart-svg"
+        class="grid-svg"
         viewBox="0 0 {VIEW_W} {VIEW_H}"
         preserveAspectRatio="none"
-        role="img"
-        aria-label={ariaLabel}
+        aria-hidden="true"
       >
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--chart-color)" stop-opacity="0.26" />
-            <stop offset="100%" stop-color="var(--chart-color)" stop-opacity="0.01" />
-          </linearGradient>
-        </defs>
-
-        <!-- Horizontal reference gridlines -->
         <line
           class="grid-line"
           x1="0"
@@ -206,8 +436,6 @@
           y2={PAD_TOP + PLOT_H}
           vector-effect="non-scaling-stroke"
         />
-
-        <!-- Vertical mid-window guide (-30s) -->
         <line
           class="grid-line"
           x1={VIEW_W / 2}
@@ -216,41 +444,69 @@
           y2={PAD_TOP + PLOT_H}
           vector-effect="non-scaling-stroke"
         />
-
-        {#if areaPath}
-          <path class="area-path" d={areaPath} fill="url(#{gradientId})" />
-        {/if}
-
-        {#if linePath}
-          <path
-            class="line-path"
-            d={linePath}
-            fill="none"
-            stroke="var(--chart-color)"
-            stroke-width="2"
-            stroke-linejoin="round"
-            stroke-linecap="round"
-            vector-effect="non-scaling-stroke"
-          />
-        {/if}
-
-        {#if hoveredPoint}
-          <line
-            class="crosshair"
-            x1={hoveredPoint.x}
-            y1={PAD_TOP}
-            x2={hoveredPoint.x}
-            y2={PAD_TOP + PLOT_H}
-            vector-effect="non-scaling-stroke"
-          />
-        {/if}
       </svg>
 
-      {#if hoveredPoint}
+      <!-- Clipped compositor-gliding curve layer -->
+      <div class="plot-clip">
+        <div
+          class="glide-track"
+          bind:this={glideTrackEl}
+          style:width="{TRACK_WIDTH_PCT.toFixed(4)}%"
+        >
+          <svg
+            class="curve-svg"
+            viewBox="0 0 {TRACK_W} {VIEW_H}"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={ariaLabel}
+          >
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--chart-color)" stop-opacity="0.26" />
+                <stop offset="100%" stop-color="var(--chart-color)" stop-opacity="0.01" />
+              </linearGradient>
+            </defs>
+
+            {#if frame.areaPath}
+              <path d={frame.areaPath} fill="url(#{gradientId})" />
+            {/if}
+
+            {#if frame.linePath}
+              <path
+                d={frame.linePath}
+                fill="none"
+                stroke="var(--chart-color)"
+                stroke-width="2"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                vector-effect="non-scaling-stroke"
+              />
+            {/if}
+          </svg>
+        </div>
+      </div>
+
+      {#if frame.endDotY !== null}
+        <span
+          class="point-dot is-live"
+          class:is-hidden={Boolean(hovered)}
+          bind:this={liveDotEl}
+          style:left="100%"
+          style:top="0"
+          aria-hidden="true"
+        ></span>
+      {/if}
+
+      {#if hovered}
+        <span
+          class="crosshair-line"
+          style:left="{hovered.xPct}%"
+          aria-hidden="true"
+        ></span>
         <span
           class="point-dot"
-          style:left="{(hoveredPoint.x / VIEW_W) * 100}%"
-          style:top="{(hoveredPoint.y / VIEW_H) * 100}%"
+          style:left="{hovered.xPct}%"
+          style:top="{hovered.yPct}%"
           aria-hidden="true"
         ></span>
         <div
@@ -259,19 +515,10 @@
           aria-hidden="true"
         >
           <span class="hover-time">
-            {hoveredPoint.secondsAgo === 0
-              ? nowLabel
-              : `-${Number(hoveredPoint.secondsAgo.toFixed(1))}s`}
+            {hovered.secondsAgo < 0.25 ? nowLabel : `-${hovered.secondsAgo.toFixed(1)}s`}
           </span>
-          <strong class="hover-val">{formatValue(hoveredPoint.value)}</strong>
+          <strong class="hover-val">{formatValue(hovered.value)}</strong>
         </div>
-      {:else if latestPoint}
-        <span
-          class="point-dot is-live"
-          style:left="{(latestPoint.x / VIEW_W) * 100}%"
-          style:top="{(latestPoint.y / VIEW_H) * 100}%"
-          aria-hidden="true"
-        ></span>
       {/if}
     </div>
   </div>
@@ -342,13 +589,36 @@
     cursor: crosshair;
   }
 
-  .chart-svg {
+  .grid-svg {
     position: absolute;
     inset: 0;
     display: block;
     width: 100%;
     height: 100%;
-    overflow: visible;
+    pointer-events: none;
+  }
+
+  .plot-clip {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .glide-track {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    will-change: transform;
+  }
+
+  .curve-svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
   }
 
   .grid-line {
@@ -362,10 +632,13 @@
     stroke: var(--border-default);
   }
 
-  .crosshair {
-    stroke: var(--border-strong);
-    stroke-width: 1;
-    stroke-dasharray: 3 3;
+  .crosshair-line {
+    position: absolute;
+    top: 6px;
+    bottom: 4px;
+    width: 1px;
+    border-left: 1px dashed var(--border-strong);
+    pointer-events: none;
   }
 
   .point-dot {
@@ -383,6 +656,10 @@
   .point-dot.is-live {
     width: 7px;
     height: 7px;
+  }
+
+  .point-dot.is-hidden {
+    opacity: 0;
   }
 
   .hover-pill {

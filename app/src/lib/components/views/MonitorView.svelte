@@ -110,10 +110,11 @@
       </div>
 
       <MetricChart
-        values={telemetry.cpuSeries}
+        points={telemetry.cpuPoints}
         maxValue={100}
         windowSeconds={TELEMETRY_WINDOW_SECONDS}
         sampleIntervalMs={TELEMETRY_SAMPLE_INTERVAL_MS}
+        paused={telemetry.paused}
         tone="accent"
         formatValue={formatCpuPercent}
         {nowLabel}
@@ -144,10 +145,11 @@
       </div>
 
       <MetricChart
-        values={telemetry.memorySeries}
+        points={telemetry.memoryPoints}
         maxValue={ramCeiling}
         windowSeconds={TELEMETRY_WINDOW_SECONDS}
         sampleIntervalMs={TELEMETRY_SAMPLE_INTERVAL_MS}
+        paused={telemetry.paused}
         tone="success"
         formatValue={(v) => i18n.formatBytes(v)}
         {nowLabel}
@@ -178,10 +180,11 @@
       </div>
 
       <MetricChart
-        values={telemetry.readSpeedSeries}
+        points={telemetry.readSpeedPoints}
         maxValue={readCeiling}
         windowSeconds={TELEMETRY_WINDOW_SECONDS}
         sampleIntervalMs={TELEMETRY_SAMPLE_INTERVAL_MS}
+        paused={telemetry.paused}
         tone="info"
         formatValue={(v) => i18n.formatBytesPerSecond(v)}
         {nowLabel}

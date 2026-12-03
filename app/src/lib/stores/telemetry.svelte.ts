@@ -4,12 +4,21 @@ import { isTerminalScanPhase } from "../types";
 /** Number of seconds retained in the rolling telemetry window. */
 export const TELEMETRY_WINDOW_SECONDS = 60;
 
-/** Sampling cadence in milliseconds (`0.5s` -> 121 samples covering `-60s..0s`). */
+/** Sampling cadence in milliseconds (`0.5s` -> 122 buffered points for smooth `-60s..0s` glide). */
 export const TELEMETRY_SAMPLE_INTERVAL_MS = 500;
 
-/** Maximum number of points stored in the 60-second rolling buffer. */
+/**
+ * Maximum number of points stored in the 60-second rolling buffer
+ * (+2 extra points cover the 1-interval smooth lookahead and left-edge clip).
+ */
 export const TELEMETRY_MAX_SAMPLES =
-  Math.round((TELEMETRY_WINDOW_SECONDS * 1_000) / TELEMETRY_SAMPLE_INTERVAL_MS) + 1;
+  Math.round((TELEMETRY_WINDOW_SECONDS * 1_000) / TELEMETRY_SAMPLE_INTERVAL_MS) + 2;
+
+/** Single timestamped metric point consumed by `MetricChart`. */
+export interface MetricPoint {
+  timestamp: number;
+  value: number | null;
+}
 
 /** Single point-in-time resource telemetry sample for the BulkHash process. */
 export interface TelemetrySample {
@@ -103,6 +112,19 @@ export class TelemetryStore {
   readonly cpuSeries = $derived(this.samples.map((sample) => sample.cpuPercent));
   readonly memorySeries = $derived(this.samples.map((sample) => sample.memoryBytes));
   readonly readSpeedSeries = $derived(this.samples.map((sample) => sample.readBytesPerSecond));
+
+  readonly cpuPoints = $derived<MetricPoint[]>(
+    this.samples.map((sample) => ({ timestamp: sample.timestamp, value: sample.cpuPercent })),
+  );
+  readonly memoryPoints = $derived<MetricPoint[]>(
+    this.samples.map((sample) => ({ timestamp: sample.timestamp, value: sample.memoryBytes })),
+  );
+  readonly readSpeedPoints = $derived<MetricPoint[]>(
+    this.samples.map((sample) => ({
+      timestamp: sample.timestamp,
+      value: sample.readBytesPerSecond,
+    })),
+  );
 
   readonly cpuSummary = $derived(summarizeMetricSeries(this.cpuSeries));
   readonly memorySummary = $derived(summarizeMetricSeries(this.memorySeries));

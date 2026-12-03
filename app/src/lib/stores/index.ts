@@ -9,6 +9,7 @@ export {
   computeNiceByteCeiling,
   computeNiceCeiling,
   summarizeMetricSeries,
+  type MetricPoint,
   type MetricSummary,
   type TelemetrySample,
 } from "./telemetry.svelte";
