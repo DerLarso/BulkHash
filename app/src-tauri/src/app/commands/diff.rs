@@ -16,6 +16,7 @@ use crate::app::{
         normalize_search_query, run_blocking, validate_ignore_config, validate_non_empty_path,
     },
     events::ScanProgressSession,
+    notifications::{ScanCompletionNotice, notify_scan_outcome},
     state::{AppState, LoadedDiffSummary, ScanJobKind},
 };
 use crate::core::{
@@ -452,8 +453,9 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
         tracked_algorithm,
     )?;
     let job_id = guard.job_id();
+    let notify_target_path = target_path.clone();
     let progress = ScanProgressSession::start_tauri(
-        app,
+        app.clone(),
         job_id,
         ScanJobKind::LiveCompare,
         target_path.clone(),
@@ -487,7 +489,22 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
     let (live_result, inline_root) = match work_result {
         Ok(res) => res,
         Err(err) => {
-            progress.finish_error(&err);
+            let terminal = progress.finish_error(&err);
+            let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+            let _ = notify_scan_outcome(
+                &app,
+                &state,
+                &ScanCompletionNotice::Failed {
+                    job_id,
+                    kind: ScanJobKind::LiveCompare,
+                    target_path: notify_target_path,
+                    error_kind: String::from(err.kind()),
+                    error_message: err.to_string(),
+                    is_cancelled: err.is_cancelled(),
+                    is_shutting_down: err.is_shutting_down(),
+                    elapsed_ms,
+                },
+            );
             return Err(err);
         }
     };
@@ -507,7 +524,23 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
         },
     );
 
-    progress.finish_completed();
+    let terminal = progress.finish_completed();
+    let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+    let _ = notify_scan_outcome(
+        &app,
+        &state,
+        &ScanCompletionNotice::LiveCompare {
+            job_id,
+            diff_id: comparison.diff_id,
+            target_path: notify_target_path,
+            is_identical: comparison.is_identical,
+            added: comparison.statistics.files.added,
+            modified: comparison.statistics.files.modified,
+            removed: comparison.statistics.files.removed,
+            errors: comparison.statistics.files.error,
+            elapsed_ms,
+        },
+    );
 
     Ok(CompareLiveFolderResponse {
         job_id,
@@ -1091,8 +1124,9 @@ pub async fn check_live_integrity<R: tauri::Runtime>(
         tracked_algorithm,
     )?;
     let job_id = guard.job_id();
+    let notify_target_path = target_path.clone();
     let progress = ScanProgressSession::start_tauri(
-        app,
+        app.clone(),
         job_id,
         ScanJobKind::IntegrityCheck,
         target_path.clone(),
@@ -1136,7 +1170,22 @@ pub async fn check_live_integrity<R: tauri::Runtime>(
     let (live_result, inline_root, integrity, folder_summaries) = match work_result {
         Ok(res) => res,
         Err(err) => {
-            progress.finish_error(&err);
+            let terminal = progress.finish_error(&err);
+            let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+            let _ = notify_scan_outcome(
+                &app,
+                &state,
+                &ScanCompletionNotice::Failed {
+                    job_id,
+                    kind: ScanJobKind::IntegrityCheck,
+                    target_path: notify_target_path,
+                    error_kind: String::from(err.kind()),
+                    error_message: err.to_string(),
+                    is_cancelled: err.is_cancelled(),
+                    is_shutting_down: err.is_shutting_down(),
+                    elapsed_ms,
+                },
+            );
             return Err(err);
         }
     };
@@ -1156,7 +1205,22 @@ pub async fn check_live_integrity<R: tauri::Runtime>(
         },
     );
 
-    progress.finish_completed();
+    let terminal = progress.finish_completed();
+    let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+    let _ = notify_scan_outcome(
+        &app,
+        &state,
+        &ScanCompletionNotice::LiveIntegrity {
+            job_id,
+            diff_id: comparison.diff_id,
+            target_path: notify_target_path,
+            status: integrity.status(),
+            suspected_bitrot: integrity.summary().suspected_bitrot_files(),
+            total_findings: integrity.summary().total_findings,
+            read_errors: integrity.summary().read_error_files,
+            elapsed_ms,
+        },
+    );
 
     Ok(LiveIntegrityReportResponse {
         job_id,

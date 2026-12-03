@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod events;
 pub mod info;
+pub mod notifications;
 pub mod state;
 
 pub use commands::dialog::{
@@ -17,6 +18,16 @@ pub use info::{
     CompressionPresetDescriptor, DEFAULT_APP_IDENTIFIER, FormatCapabilities,
     GTK_USE_PORTAL_ENV_VAR, MAIN_WINDOW_LABEL, PlatformInfo, SNAPSHOT_FILE_EXTENSION,
     WEBKIT_DMABUF_ENV_VAR,
+};
+pub use notifications::{
+    DEFAULT_NOTIFICATION_MIN_DURATION_MS, MAX_NOTIFICATION_BODY_LEN,
+    MAX_NOTIFICATION_MIN_DURATION_MS, MAX_NOTIFICATION_SOUND_LEN, MAX_NOTIFICATION_TITLE_LEN,
+    NOTIFICATION_ACTION_EVENT, NotificationActionEvent, NotificationBackend, NotificationCategory,
+    NotificationDispatchOutcome, NotificationLocale, NotificationPayload,
+    NotificationPermissionState, NotificationSettings, ScanCompletionNotice,
+    build_scan_notification_payload, build_test_notification_payload,
+    clamp_notification_min_duration_ms, evaluate_auto_notification, format_duration_ms,
+    is_app_in_background, notify_scan_outcome,
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
@@ -174,6 +185,7 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
         .setup(move |app| setup_app(app, options))
         .on_window_event(handle_window_event)
@@ -190,6 +202,13 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::dialog::pick_save_snapshot_file,
             commands::dialog::pick_file,
             commands::dialog::pick_save_export_file,
+            // OS desktop notifications
+            commands::notification::get_notification_settings,
+            commands::notification::update_notification_settings,
+            commands::notification::get_notification_permission,
+            commands::notification::request_notification_permission,
+            commands::notification::send_notification,
+            commands::notification::send_test_notification,
             // Scan & scan control
             commands::scan::scan_directory,
             commands::scan::hash_single_file,
@@ -313,6 +332,7 @@ fn setup_app<R: tauri::Runtime>(
 
     app.state::<AppState>()
         .mark_initialized(identity, directories);
+    notifications::register_notification_action_handler(app);
 
     Ok(())
 }
@@ -320,6 +340,15 @@ fn setup_app<R: tauri::Runtime>(
 fn handle_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
     if window.label() != MAIN_WINDOW_LABEL {
         return;
+    }
+
+    // Track focus changes so background scan notifications know whether the user is currently
+    // looking at BulkHash or working in another application.
+    if let tauri::WindowEvent::Focused(focused) = event {
+        window
+            .app_handle()
+            .state::<AppState>()
+            .set_main_window_focused(Some(*focused));
     }
 
     // Intentionally ignore `WindowEvent::CloseRequested`: other handlers or frontend confirmation

@@ -9,6 +9,7 @@ use crate::app::{
         verify_save_destination_fs,
     },
     events::ScanProgressSession,
+    notifications::{ScanCompletionNotice, notify_scan_outcome},
     state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex},
 };
 use crate::core::{
@@ -114,8 +115,9 @@ pub async fn scan_directory<R: tauri::Runtime>(
 
     let guard = state.register_scan(ScanJobKind::Directory, target_path.clone(), algorithm)?;
     let job_id = guard.job_id();
+    let notify_target_path = target_path.clone();
     let progress = ScanProgressSession::start_tauri(
-        app,
+        app.clone(),
         job_id,
         ScanJobKind::Directory,
         target_path.clone(),
@@ -221,7 +223,22 @@ pub async fn scan_directory<R: tauri::Runtime>(
     let completed = match work_result {
         Ok(completed) => completed,
         Err(err) => {
-            progress.finish_error(&err);
+            let terminal = progress.finish_error(&err);
+            let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+            let _ = notify_scan_outcome(
+                &app,
+                &state,
+                &ScanCompletionNotice::Failed {
+                    job_id,
+                    kind: ScanJobKind::Directory,
+                    target_path: notify_target_path,
+                    error_kind: String::from(err.kind()),
+                    error_message: err.to_string(),
+                    is_cancelled: err.is_cancelled(),
+                    is_shutting_down: err.is_shutting_down(),
+                    elapsed_ms,
+                },
+            );
             return Err(err);
         }
     };
@@ -255,7 +272,26 @@ pub async fn scan_directory<R: tauri::Runtime>(
         (None, None, root_name, meta, tree_hash, tree)
     };
 
-    progress.finish_completed();
+    let terminal = progress.finish_completed();
+    let elapsed_ms = terminal.as_ref().map_or_else(
+        || u64::try_from(meta.get_hash_time().as_millis()).unwrap_or(u64::MAX),
+        |event| event.elapsed_ms,
+    );
+    let _ = notify_scan_outcome(
+        &app,
+        &state,
+        &ScanCompletionNotice::DirectoryScan {
+            job_id,
+            snapshot_id,
+            target_path: notify_target_path,
+            root_name: root_name.clone(),
+            file_count: completed.file_count,
+            error_count: completed.error_count,
+            total_size: completed.total_size,
+            saved: saved_path_str.is_some(),
+            elapsed_ms,
+        },
+    );
 
     Ok(ScanDirectoryResponse {
         job_id,
@@ -316,8 +352,9 @@ pub async fn hash_single_file<R: tauri::Runtime>(
 
     let guard = state.register_scan(ScanJobKind::SingleFile, target_path.clone(), algorithm)?;
     let job_id = guard.job_id();
+    let notify_target_path = target_path.clone();
     let progress = ScanProgressSession::start_tauri(
-        app,
+        app.clone(),
         job_id,
         ScanJobKind::SingleFile,
         target_path.clone(),
@@ -341,12 +378,40 @@ pub async fn hash_single_file<R: tauri::Runtime>(
     let (file, verified) = match work_result {
         Ok(res) => res,
         Err(err) => {
-            progress.finish_error(&err);
+            let terminal = progress.finish_error(&err);
+            let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+            let _ = notify_scan_outcome(
+                &app,
+                &state,
+                &ScanCompletionNotice::Failed {
+                    job_id,
+                    kind: ScanJobKind::SingleFile,
+                    target_path: notify_target_path,
+                    error_kind: String::from(err.kind()),
+                    error_message: err.to_string(),
+                    is_cancelled: err.is_cancelled(),
+                    is_shutting_down: err.is_shutting_down(),
+                    elapsed_ms,
+                },
+            );
             return Err(err);
         }
     };
 
-    progress.finish_completed();
+    let terminal = progress.finish_completed();
+    let elapsed_ms = terminal.as_ref().map_or(0, |event| event.elapsed_ms);
+    let _ = notify_scan_outcome(
+        &app,
+        &state,
+        &ScanCompletionNotice::SingleFileHash {
+            job_id,
+            target_path: notify_target_path,
+            file_size: file.get_file_size(),
+            algorithm,
+            verified,
+            elapsed_ms,
+        },
+    );
 
     Ok(HashSingleFileResponse {
         job_id,

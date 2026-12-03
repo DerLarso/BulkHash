@@ -496,16 +496,17 @@ impl ScanProgressSession {
         }
     }
 
-    /// Stops periodic monitoring, marks the job as [`ScanProgressPhase::Completed`], and emits the
-    /// final `completed` progress event synchronously before returning.
-    pub fn finish_completed(mut self) {
-        self.emit_completed();
+    /// Stops periodic monitoring, marks the job as [`ScanProgressPhase::Completed`], emits the
+    /// final `completed` progress event synchronously, and returns the emitted terminal event.
+    pub fn finish_completed(mut self) -> Option<ScanProgressEvent> {
+        self.emit_completed()
     }
 
-    /// Stops periodic monitoring and emits a single terminal [`ScanProgressPhase::Cancelled`] (when
-    /// `err.is_cancelled()` or the control was cancelled) or [`ScanProgressPhase::Failed`] event.
-    pub fn finish_error(mut self, err: &BulkHashError) {
-        self.emit_error(err);
+    /// Stops periodic monitoring, emits a single terminal [`ScanProgressPhase::Cancelled`] (when
+    /// `err.is_cancelled()` or the control was cancelled) or [`ScanProgressPhase::Failed`] event,
+    /// and returns the emitted terminal event.
+    pub fn finish_error(mut self, err: &BulkHashError) -> Option<ScanProgressEvent> {
+        self.emit_error(err)
     }
 
     fn stop_monitor(&mut self) {
@@ -516,9 +517,9 @@ impl ScanProgressSession {
         }
     }
 
-    fn emit_completed(&mut self) {
+    fn emit_completed(&mut self) -> Option<ScanProgressEvent> {
         if self.finished {
-            return;
+            return None;
         }
         self.finished = true;
         self.stop_monitor();
@@ -533,12 +534,13 @@ impl ScanProgressSession {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .finish_completed(&snapshot, active, paused, hashing_active);
-        (self.emit_fn)(event);
+        (self.emit_fn)(event.clone());
+        Some(event)
     }
 
-    fn emit_error(&mut self, err: &BulkHashError) {
+    fn emit_error(&mut self, err: &BulkHashError) -> Option<ScanProgressEvent> {
         if self.finished {
-            return;
+            return None;
         }
         self.finished = true;
         self.stop_monitor();
@@ -563,7 +565,8 @@ impl ScanProgressSession {
                 calc.finish_failed(&pre_terminal, active, paused, err.kind(), err.to_string())
             }
         };
-        (self.emit_fn)(event);
+        (self.emit_fn)(event.clone());
+        Some(event)
     }
 }
 

@@ -2,6 +2,9 @@ use crate::app::{
     commands::dialog::DialogBackend,
     events::{DEFAULT_PROGRESS_EMIT_INTERVAL, clamp_progress_emit_interval},
     info::{AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo},
+    notifications::{
+        NotificationBackend, NotificationSettings, clamp_notification_min_duration_ms,
+    },
 };
 use crate::core::{
     diff::{FileStatusCounts, FolderStatus, FolderStatusCounts, TreeDiff, WarningSeverity},
@@ -19,7 +22,7 @@ use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -489,6 +492,10 @@ pub struct AppState {
     diffs: Mutex<DiffStore>,
     pending_startup_paths: Mutex<Vec<PathBuf>>,
     dialog_backend: RwLock<Option<Arc<dyn DialogBackend>>>,
+    notification_settings: RwLock<NotificationSettings>,
+    notification_backend: RwLock<Option<Arc<dyn NotificationBackend>>>,
+    main_window_focused: RwLock<Option<bool>>,
+    next_notification_id: AtomicI32,
 }
 
 impl Default for AppState {
@@ -513,6 +520,10 @@ impl AppState {
             diffs: Mutex::new(DiffStore::new()),
             pending_startup_paths: Mutex::new(Vec::new()),
             dialog_backend: RwLock::new(None),
+            notification_settings: RwLock::new(NotificationSettings::default()),
+            notification_backend: RwLock::new(None),
+            main_window_focused: RwLock::new(None),
+            next_notification_id: AtomicI32::new(1),
         }
     }
 
@@ -539,6 +550,94 @@ impl AppState {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Installs an optional custom [`NotificationBackend`] override (used by automated tests to
+    /// intercept OS desktop notifications deterministically).
+    #[must_use]
+    pub fn with_notification_backend(self, backend: Arc<dyn NotificationBackend>) -> Self {
+        self.set_notification_backend(Some(backend));
+        self
+    }
+
+    /// Replaces or clears the optional [`NotificationBackend`] override.
+    pub fn set_notification_backend(&self, backend: Option<Arc<dyn NotificationBackend>>) {
+        *self
+            .notification_backend
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = backend;
+    }
+
+    /// Returns the currently installed [`NotificationBackend`] override, if any.
+    #[must_use]
+    pub fn notification_backend(&self) -> Option<Arc<dyn NotificationBackend>> {
+        self.notification_backend
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Configures initial [`NotificationSettings`] (clamping `min_duration_ms`).
+    #[must_use]
+    pub fn with_notification_settings(self, settings: NotificationSettings) -> Self {
+        let _ = self.set_notification_settings(settings);
+        self
+    }
+
+    /// Returns the current [`NotificationSettings`].
+    #[must_use]
+    pub fn notification_settings(&self) -> NotificationSettings {
+        self.notification_settings
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the active [`NotificationSettings`] (clamping `min_duration_ms`) and returns the
+    /// normalized configuration.
+    pub fn set_notification_settings(
+        &self,
+        mut settings: NotificationSettings,
+    ) -> NotificationSettings {
+        settings.min_duration_ms = clamp_notification_min_duration_ms(settings.min_duration_ms);
+        let mut guard = self
+            .notification_settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = settings.clone();
+        settings
+    }
+
+    /// Returns the last observed focus state of the primary desktop window, if known.
+    #[must_use]
+    pub fn main_window_focused(&self) -> Option<bool> {
+        *self
+            .main_window_focused
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Updates the tracked focus state of the primary desktop window (`WindowEvent::Focused` or
+    /// deterministic test override).
+    pub fn set_main_window_focused(&self, focused: Option<bool>) {
+        *self
+            .main_window_focused
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = focused;
+    }
+
+    /// Allocates the next positive OS notification identifier (`1..=i32::MAX`).
+    #[must_use]
+    pub fn next_notification_id(&self) -> i32 {
+        self.next_notification_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                if (1..i32::MAX).contains(&current) {
+                    Some(current + 1)
+                } else {
+                    Some(1)
+                }
+            })
+            .unwrap_or(1)
     }
 
     /// Configures the periodic emission interval for live scan progress events (clamped to the

@@ -45,7 +45,7 @@ Backend - Tauri, IPC & System-Integration:
 	[#] Tauri-Commands (IPC): Schnittstellen-Funktionen für Scan, Datei-Laden und Diff-Vergleich ; Rust
 	[#] Live-Fortschritts-Events: Senden von aktueller Datei, Prozentstand und MB/s an das Frontend ; Rust
 	[#] Native Dateidialoge: Öffnen des System-Explorers zur Ordner- und Dateiauswahl ; Rust / TypeScript
-	[X] OS-Benachrichtigungen: Desktop-Notification, wenn ein großer Scan im Hintergrund fertig ist ; Rust / TypeScript
+	[#] OS-Benachrichtigungen: Desktop-Notification, wenn ein großer Scan im Hintergrund fertig ist ; Rust / TypeScript
 	[X] Dateityp-Verknüpfung: Doppelklick auf eine .hashed-Datei im System startet direkt die App ; Rust
 	[X] Kontextmenü-Integration: Rechtsklick im Windows-Explorer/Finder "Mit Hashed scannen" ; Rust
 	[X] Headless-CLI-Modus: Steuerung des Programms über das Terminal für automatisierte Update-Skripte ; Rust

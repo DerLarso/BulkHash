@@ -1,6 +1,7 @@
 pub mod dialog;
 pub mod diff;
 pub mod dto;
+pub mod notification;
 pub mod scan;
 pub mod snapshot;
 
@@ -18,6 +19,10 @@ pub use diff::{
     list_loaded_diffs, precheck_diff, precheck_live_compare, query_diff_files, reclassify_diff,
 };
 pub use dto::*;
+pub use notification::{
+    get_notification_permission, get_notification_settings, request_notification_permission,
+    send_notification, send_test_notification, update_notification_settings,
+};
 pub use scan::{
     cancel_all_scans, cancel_scan, hash_single_file, list_active_scans, pause_scan, resume_scan,
     scan_directory, toggle_pause_scan,

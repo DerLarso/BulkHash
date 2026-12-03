@@ -9,6 +9,20 @@
     pickSnapshotFile,
     pickSnapshotFiles,
   } from "../lib/dialogs";
+  import {
+    formatNotificationError,
+    getNotificationPermission,
+    getNotificationSettings,
+    onNotificationAction,
+    requestNotificationPermission,
+    sendTestNotification,
+    updateNotificationSettings,
+    type NotificationActionEvent,
+    type NotificationLocale,
+    type NotificationPermissionResponse,
+    type NotificationSettings,
+    type UpdateNotificationSettingsRequest,
+  } from "../lib/notifications";
 
   interface AppDirectories {
     config_dir: string | null;
@@ -91,6 +105,13 @@
   let dialogPaths = $state<string[]>([]);
   let dialogNote = $state<string | null>(null);
   let dialogError = $state<string | null>(null);
+
+  let notificationSettings = $state<NotificationSettings | null>(null);
+  let notificationPermission = $state<NotificationPermissionResponse | null>(null);
+  let notificationBusy = $state(false);
+  let notificationNote = $state<string | null>(null);
+  let notificationError = $state<string | null>(null);
+  let lastNotificationAction = $state<NotificationActionEvent | null>(null);
 
   async function runDialogAction(label: string, action: () => Promise<void>) {
     if (dialogBusy) {
@@ -182,18 +203,72 @@
     });
   }
 
+  async function patchNotificationSettings(patch: UpdateNotificationSettingsRequest) {
+    notificationError = null;
+    try {
+      notificationSettings = await updateNotificationSettings(patch);
+      notificationNote = "Einstellungen gespeichert";
+    } catch (err) {
+      notificationError = formatNotificationError(err);
+    }
+  }
+
+  async function handleRequestNotificationPermission() {
+    if (notificationBusy) {
+      return;
+    }
+    notificationBusy = true;
+    notificationError = null;
+    notificationNote = null;
+    try {
+      notificationPermission = await requestNotificationPermission();
+      notificationNote = notificationPermission.granted
+        ? "Berechtigung erteilt"
+        : `Status: ${notificationPermission.permission}`;
+    } catch (err) {
+      notificationError = formatNotificationError(err);
+    } finally {
+      notificationBusy = false;
+    }
+  }
+
+  async function handleSendTestNotification() {
+    if (notificationBusy) {
+      return;
+    }
+    notificationBusy = true;
+    notificationError = null;
+    notificationNote = null;
+    try {
+      const result = await sendTestNotification({
+        locale: notificationSettings?.locale ?? "de",
+      });
+      notificationNote = result.delivered
+        ? `Test-Benachrichtigung gesendet (ID #${result.notification_id ?? "-"})`
+        : `Nicht gesendet (${result.outcome})`;
+    } catch (err) {
+      notificationError = formatNotificationError(err);
+    } finally {
+      notificationBusy = false;
+    }
+  }
+
   async function refreshBackendState() {
     errorMsg = null;
     try {
-      const [pong, info, status, initialPaths] = await Promise.all([
+      const [pong, info, status, initialPaths, notifSettings, notifPerm] = await Promise.all([
         invoke<string>("ping"),
         invoke<AppInfo>("get_app_info"),
         invoke<AppStatus>("get_app_status"),
         invoke<string[]>("take_startup_paths"),
+        getNotificationSettings(),
+        getNotificationPermission(),
       ]);
       pingResult = pong;
       appInfo = info;
       appStatus = status;
+      notificationSettings = notifSettings;
+      notificationPermission = notifPerm;
       if (initialPaths.length > 0) {
         startupPaths = [...startupPaths, ...initialPaths];
       }
@@ -204,6 +279,21 @@
 
   onMount(() => {
     void refreshBackendState();
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    void onNotificationAction((event) => {
+      lastNotificationAction = event;
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   });
 </script>
 
@@ -294,6 +384,121 @@
         </div>
       {/if}
     </section>
+
+    {#if notificationSettings && notificationPermission}
+      <section class="card dialog-card">
+        <div class="card-head">
+          <h2>OS-Benachrichtigungen</h2>
+          <span class="hint">
+            Desktop-Meldung nach langen Hintergrund-Scans · Berechtigung:
+            <strong>{notificationPermission.granted ? "Erlaubt" : notificationPermission.permission}</strong>
+          </span>
+        </div>
+
+        <div class="notif-options">
+          <label class="toggle">
+            <input
+              type="checkbox"
+              checked={notificationSettings.enabled}
+              onchange={(event) =>
+                void patchNotificationSettings({
+                  enabled: (event.currentTarget as HTMLInputElement).checked,
+                })}
+            />
+            <span>Automatische Benachrichtigungen aktiv</span>
+          </label>
+
+          <label class="toggle">
+            <input
+              type="checkbox"
+              checked={notificationSettings.only_when_unfocused}
+              onchange={(event) =>
+                void patchNotificationSettings({
+                  only_when_unfocused: (event.currentTarget as HTMLInputElement).checked,
+                })}
+            />
+            <span>Nur wenn App im Hintergrund ist</span>
+          </label>
+
+          <label class="toggle">
+            <input
+              type="checkbox"
+              checked={notificationSettings.notify_on_error}
+              onchange={(event) =>
+                void patchNotificationSettings({
+                  notify_on_error: (event.currentTarget as HTMLInputElement).checked,
+                })}
+            />
+            <span>Auch bei Scan-Fehlern benachrichtigen</span>
+          </label>
+
+          <div class="notif-selects">
+            <label class="select-field">
+              <span>Mindestdauer</span>
+              <select
+                value={String(notificationSettings.min_duration_ms)}
+                onchange={(event) =>
+                  void patchNotificationSettings({
+                    min_duration_ms: Number((event.currentTarget as HTMLSelectElement).value),
+                  })}
+              >
+                <option value="0">Sofort (0 s)</option>
+                <option value="5000">Ab 5 Sekunden</option>
+                <option value="15000">Ab 15 Sekunden</option>
+                <option value="30000">Ab 30 Sekunden</option>
+                <option value="60000">Ab 1 Minute</option>
+              </select>
+            </label>
+
+            <label class="select-field">
+              <span>Sprache</span>
+              <select
+                value={notificationSettings.locale}
+                onchange={(event) =>
+                  void patchNotificationSettings({
+                    locale: (event.currentTarget as HTMLSelectElement).value as NotificationLocale,
+                  })}
+              >
+                <option value="de">Deutsch</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="button" disabled={notificationBusy} onclick={handleSendTestNotification}>
+            Test-Benachrichtigung senden
+          </button>
+          {#if !notificationPermission.granted}
+            <button
+              type="button"
+              disabled={notificationBusy}
+              onclick={handleRequestNotificationPermission}
+            >
+              Berechtigung anfordern
+            </button>
+          {/if}
+        </div>
+
+        {#if notificationError}
+          <p class="dialog-error">{notificationError}</p>
+        {:else if notificationNote}
+          <span class="hint">{notificationNote}</span>
+        {/if}
+
+        {#if lastNotificationAction}
+          <div class="dialog-result">
+            <span class="result-label">
+              Letzte Benachrichtigungs-Aktion: <code>{lastNotificationAction.action_id}</code>
+              {#if lastNotificationAction.category}
+                ({lastNotificationAction.category})
+              {/if}
+            </span>
+          </div>
+        {/if}
+      </section>
+    {/if}
   {:else}
     <section class="card">
       <p>Verbinde mit Tauri-Backend…</p>
@@ -367,6 +572,44 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+  }
+
+  .notif-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+
+  .notif-selects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 0.25rem;
+  }
+
+  .select-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9rem;
+    color: #475569;
+  }
+
+  select {
+    padding: 0.35rem 0.6rem;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    font: inherit;
+    color: inherit;
   }
 
   .dialog-result {
@@ -449,6 +692,16 @@
     }
 
     button {
+      background: #0f172a;
+      color: #f1f5f9;
+      border-color: #475569;
+    }
+
+    .select-field {
+      color: #94a3b8;
+    }
+
+    select {
       background: #0f172a;
       color: #f1f5f9;
       border-color: #475569;

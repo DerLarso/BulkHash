@@ -1,4 +1,10 @@
-use crate::app::state::{LoadedDiffSummary, LoadedSnapshotSummary};
+use crate::app::{
+    notifications::{
+        NotificationCategory, NotificationDispatchOutcome, NotificationLocale,
+        NotificationPermissionState,
+    },
+    state::{LoadedDiffSummary, LoadedSnapshotSummary},
+};
 use crate::core::{
     diff::{
         ComparisonOptions, ComparisonWarning, DiffDirectoryNode, DiffDuplicateScope, DiffFileEntry,
@@ -1274,4 +1280,96 @@ impl DialogSavePathResponse {
             already_exists: false,
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// OS Desktop Notification DTOs
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::option_option)]
+fn deserialize_optional_nullable_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
+/// Partial update payload for `update_notification_settings`.
+///
+/// Omitted fields preserve their current values. Passing `"sound": null` or an empty string clears
+/// the configured notification sound.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UpdateNotificationSettingsRequest {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub only_when_unfocused: Option<bool>,
+    #[serde(default)]
+    pub min_duration_ms: Option<u64>,
+    #[serde(default)]
+    pub notify_on_error: Option<bool>,
+    #[serde(default)]
+    pub locale: Option<NotificationLocale>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_nullable_string"
+    )]
+    pub sound: Option<Option<String>>,
+}
+
+/// Response payload for `get_notification_permission` and `request_notification_permission`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NotificationPermissionResponse {
+    pub permission: NotificationPermissionState,
+    pub granted: bool,
+    pub supported: bool,
+}
+
+impl NotificationPermissionResponse {
+    /// Builds a permission response from a resolved [`NotificationPermissionState`].
+    #[must_use]
+    pub const fn from_permission(permission: NotificationPermissionState) -> Self {
+        Self {
+            permission,
+            granted: permission.is_granted(),
+            supported: true,
+        }
+    }
+}
+
+/// Request payload for `send_notification`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SendNotificationRequest {
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub sound: Option<String>,
+    #[serde(default)]
+    pub category: Option<NotificationCategory>,
+    /// When `true`, suppresses delivery if the primary `BulkHash` window is currently focused.
+    #[serde(default)]
+    pub only_when_unfocused: bool,
+    /// When `true`, suppresses delivery if automatic notifications are disabled in settings.
+    #[serde(default)]
+    pub respect_enabled_setting: bool,
+}
+
+/// Optional request payload for `send_test_notification`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SendTestNotificationRequest {
+    #[serde(default)]
+    pub locale: Option<NotificationLocale>,
+}
+
+/// Response payload returned by `send_notification` and `send_test_notification`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SendNotificationResponse {
+    pub delivered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_id: Option<i32>,
+    pub outcome: NotificationDispatchOutcome,
+    pub permission: NotificationPermissionState,
 }
