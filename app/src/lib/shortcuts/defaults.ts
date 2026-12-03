@@ -9,32 +9,39 @@ import type { ShortcutDefinition } from "./types";
 export const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
   // Navigation
   {
+    id: "nav.dashboard",
+    category: "navigation",
+    scope: "global",
+    labelKey: "shortcuts.nav.dashboard",
+    defaultCombo: "Mod+1",
+  },
+  {
     id: "nav.scanner",
     category: "navigation",
     scope: "global",
     labelKey: "shortcuts.nav.scanner",
-    defaultCombo: "Mod+1",
+    defaultCombo: "Mod+2",
   },
   {
     id: "nav.explorer",
     category: "navigation",
     scope: "global",
     labelKey: "shortcuts.nav.explorer",
-    defaultCombo: "Mod+2",
+    defaultCombo: "Mod+3",
   },
   {
     id: "nav.diff",
     category: "navigation",
     scope: "global",
     labelKey: "shortcuts.nav.diff",
-    defaultCombo: "Mod+3",
+    defaultCombo: "Mod+4",
   },
   {
     id: "nav.monitor",
     category: "navigation",
     scope: "global",
     labelKey: "shortcuts.nav.monitor",
-    defaultCombo: "Mod+4",
+    defaultCombo: "Mod+5",
   },
   {
     id: "nav.settings",

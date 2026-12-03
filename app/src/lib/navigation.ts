@@ -16,8 +16,15 @@ export interface NavigationItem {
 /** Primary workspace sections displayed in the upper sidebar area. */
 export const PRIMARY_NAV_ITEMS: readonly NavigationItem[] = [
   {
-    id: "scanner",
+    id: "dashboard",
     href: "/",
+    labelKey: "nav.dashboard",
+    descriptionKey: "dashboard.description",
+    group: "primary",
+  },
+  {
+    id: "scanner",
+    href: "/scanner",
     labelKey: "nav.scanner",
     descriptionKey: "scanner.description",
     group: "primary",
@@ -73,7 +80,7 @@ export function resolveSectionFromPath(pathname: string): AppSection {
       return item.id;
     }
   }
-  return "scanner";
+  return "dashboard";
 }
 
 /** Returns the canonical route href for a given `AppSection`. */

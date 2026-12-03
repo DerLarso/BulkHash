@@ -1,0 +1,38 @@
+import type {
+  LoadSnapshotRequest,
+  LoadSnapshotResponse,
+  LoadedSnapshotSummary,
+  SnapshotDetailsResponse,
+  SnapshotInspectionResponse,
+} from "../types/snapshot";
+import { formatIpcError, invokeIpc } from "./client";
+
+/** Formats a snapshot IPC or runtime error into a clean user-facing message. */
+export function formatSnapshotError(err: unknown): string {
+  return formatIpcError(err);
+}
+
+/** Probes a `.hashed` snapshot archive on disk without decrypting or loading its full tree. */
+export async function inspectSnapshot(path: string): Promise<SnapshotInspectionResponse> {
+  return invokeIpc<SnapshotInspectionResponse>("inspect_snapshot", { path });
+}
+
+/** Loads, verifies, and (if older format) migrates a `.hashed` snapshot archive into backend memory. */
+export async function loadSnapshot(request: LoadSnapshotRequest): Promise<LoadSnapshotResponse> {
+  return invokeIpc<LoadSnapshotResponse>("load_snapshot", { request });
+}
+
+/** Lists summaries of all snapshots currently held in backend memory. */
+export async function listLoadedSnapshots(): Promise<LoadedSnapshotSummary[]> {
+  return invokeIpc<LoadedSnapshotSummary[]>("list_loaded_snapshots");
+}
+
+/** Returns metadata, counts, and migration details for a loaded snapshot session. */
+export async function getSnapshotDetails(snapshotId: number): Promise<SnapshotDetailsResponse> {
+  return invokeIpc<SnapshotDetailsResponse>("get_snapshot_details", { snapshot_id: snapshotId });
+}
+
+/** Closes and removes a loaded snapshot session from backend memory. */
+export async function closeSnapshot(snapshotId: number): Promise<void> {
+  return invokeIpc<void>("close_snapshot", { snapshot_id: snapshotId });
+}

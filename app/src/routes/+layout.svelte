@@ -7,7 +7,7 @@
   import { onMount, type Snippet } from "svelte";
   import { getSectionHref, resolveSectionFromPath } from "#lib";
   import type { AppLocale, ThemeMode } from "#lib/api";
-  import { AppShell, Sidebar, ToastHost } from "#lib/components";
+  import { AppShell, Sidebar, SnapshotOpenHost, ToastHost } from "#lib/components";
   import { isMacPlatform } from "#lib/shortcuts";
   import { createAppStores, setAppStores } from "#lib/stores";
 
@@ -53,6 +53,7 @@
       () => isMacPlatform(app.info?.platform.os),
     );
     const unbindBuiltins = [
+      shortcuts.bind("nav.dashboard", () => void goto(getSectionHref("dashboard"))),
       shortcuts.bind("nav.scanner", () => void goto(getSectionHref("scanner"))),
       shortcuts.bind("nav.explorer", () => void goto(getSectionHref("explorer"))),
       shortcuts.bind("nav.diff", () => void goto(getSectionHref("diff"))),
@@ -81,4 +82,5 @@
   {/if}
 </AppShell>
 
+<SnapshotOpenHost />
 <ToastHost />

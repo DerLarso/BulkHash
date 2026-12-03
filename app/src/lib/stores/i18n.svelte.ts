@@ -6,6 +6,7 @@ import {
   formatBytesPerSecond,
   formatDateTime,
   formatNumber,
+  formatRelativeTime,
   isAppLocale,
   translate,
   type LocaleMetadata,
@@ -86,6 +87,11 @@ export class I18nStore {
   /** Formats a byte-per-second rate using the active locale's conventions (e.g. `485 MB/s`). */
   formatBytesPerSecond(bytesPerSecond: number): string {
     return formatBytesPerSecond(this.locale, bytesPerSecond);
+  }
+
+  /** Formats a timestamp as localized relative time (or short date beyond 7 days). */
+  formatRelativeTime(value: Date | string | number, nowMs?: number): string {
+    return formatRelativeTime(this.locale, value, nowMs);
   }
 
   /** Synchronizes local UI locale from an authoritative `settings.json` value. */

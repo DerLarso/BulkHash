@@ -140,3 +140,51 @@ export function formatBytes(locale: AppLocale, bytes: number): string {
 export function formatBytesPerSecond(locale: AppLocale, bytesPerSecond: number): string {
   return `${formatBytes(locale, bytesPerSecond)}/s`;
 }
+
+/**
+ * Formats a timestamp relative to `nowMs` (e.g. `"vor 5 Minuten"` / `"5 minutes ago"`,
+ * `"gestern"` / `"yesterday"`) when within the last 7 days, falling back to a concise date.
+ */
+export function formatRelativeTime(
+  locale: AppLocale,
+  value: Date | string | number,
+  nowMs = Date.now(),
+): string {
+  const date = value instanceof Date ? value : new Date(value);
+  const timestamp = date.getTime();
+  if (Number.isNaN(timestamp)) {
+    return String(value);
+  }
+
+  const diffSeconds = Math.round((timestamp - nowMs) / 1_000);
+  const absSeconds = Math.abs(diffSeconds);
+  const bcp47 = LOCALE_METADATA[locale].bcp47;
+
+  if (absSeconds < 45) {
+    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(0, "second");
+  }
+  if (absSeconds < 3_600) {
+    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(
+      Math.round(diffSeconds / 60),
+      "minute",
+    );
+  }
+  if (absSeconds < 86_400) {
+    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(
+      Math.round(diffSeconds / 3_600),
+      "hour",
+    );
+  }
+  if (absSeconds < 86_400 * 7) {
+    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(
+      Math.round(diffSeconds / 86_400),
+      "day",
+    );
+  }
+
+  return formatDateTime(locale, date, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}

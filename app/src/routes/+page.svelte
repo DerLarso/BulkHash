@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { ScannerView, ViewContainer } from "#lib/components";
+  import { DashboardView, ViewContainer } from "#lib/components";
 </script>
 
 <ViewContainer>
-  <ScannerView />
+  <DashboardView />
 </ViewContainer>

@@ -56,41 +56,41 @@ Frontend - Grundgerüst, Layout & Design:
 	[#] TypeScript-Datenmodelle: Interfaces passend zu allen Rust-Structs (MetaData, DirectoryNode, Diff) ; TypeScript
 	[#] Theme-Umschalter: Wechsel zwischen Dark-Mode, Light-Mode und automatischem System-Theme ; Svelte / CSS
 	[#] Mehrsprachigkeit (i18n): Sprachauswahl für Deutsch und Englisch in der gesamten Oberfläche ; TypeScript
-	[#] App-Navigation: Übersichtliche Sidebar oder Tab-Leiste für Scanner, Explorer, Diff und Settings ; Svelte / HTML
+	[#] App-Navigation: Übersichtliche Sidebar oder Tab-Leiste für Scanner, Explorer, Diff und Settings ; Svelte 
 	[#] Globale Statusleiste: Fußzeile mit aktuellem Programmstatus, aktivem Algorithmus und RAM-Verbrauch ; Svelte / TypeScript
 	[#] Tastenkürzel (Shortcuts): Schnelle Bedienung über Hotkeys (z. B. Strg+O, Strg+F, Esc zum Abbrechen) ; TypeScript
 
 Frontend - Scanner & Snapshot-Explorer:
-	[X] Start-Dashboard: Schnellstart-Kacheln und Liste der zuletzt geöffneten .hashed-Snapshots ; Svelte / HTML
+	[#] Start-Dashboard: Schnellstart-Kacheln und Liste der zuletzt geöffneten .hashed-Snapshots ; Svelte 
 	[X] Drag & Drop Zone: Hineinziehen von Ordnern zum Scannen oder .hashed-Dateien zum Öffnen ; Svelte / TypeScript
 	[X] Scan-Konfigurator: Auswahl von Zielordner, Hash-Algorithmus und Ignore-Optionen vor dem Start ; Svelte / TypeScript
 	[X] Animierte Fortschrittsanzeige: Live-Ladebalken mit Dateizähler, Geschwindigkeit und Restzeit (ETA) ; Svelte / CSS
-	[X] Metadaten-Karten: Visuelle Darstellung von OS, Scan-Dauer, Datum und Prüfsumme des Snapshots ; Svelte / HTML
+	[X] Metadaten-Karten: Visuelle Darstellung von OS, Scan-Dauer, Datum und Prüfsumme des Snapshots ; Svelte 
 	[X] Interaktiver Dateibaum: Auf- und zuklappbare Ordnerstruktur mit passenden Datei-Icons ; Svelte / TypeScript
 	[X] Virtuelles Scrolling: Flüssiges Scrollen im Dateibaum auch bei über 100.000 Dateien ; Svelte / TypeScript
 
 Frontend - Visueller Diff-Vergleich (Hauptfeature):
-	[X] Snapshot-Auswahlleiste: Gegenüberstellung von "Vor dem Update" (Links) und "Nach dem Update" (Rechts) ; Svelte / HTML
+	[X] Snapshot-Auswahlleiste: Gegenüberstellung von "Vor dem Update" (Links) und "Nach dem Update" (Rechts) ; Svelte 
 	[X] Diff-Zusammenfassungs-Badges: Farbige Zähler für +Neu, ~Geändert, -Gelöscht, ->Verschoben und =Gleich ; Svelte / CSS
 	[X] Farbcodierter Diff-Baum: Visuelle Markierung der Zeilen (Grün, Gelb, Rot, Blau, Grau) im Dateibaum ; Svelte / CSS
 	[X] Ansichts-Umschalter: Wechsel zwischen kombinierter Baumansicht (Unified) und Split-Screen (Side-by-Side) ; Svelte / TypeScript
 	[X] Schnellfilter-Schalter: Ein-/Ausblenden von unveränderten Dateien mit einem Klick ; Svelte / TypeScript
 	[X] Status-Filter: Gezieltes Filtern nach nur neuen, nur gelöschten oder nur veränderten Dateien ; Svelte / TypeScript
 	[X] Echtzeit-Suchleiste: Durchsuchen des Dateibaums nach Namen, Pfaden oder Dateiendungen (z. B. .dll) ; Svelte / TypeScript
-	[X] Datei-Detail-Inspektor: Seitenleiste mit altem vs. neuem Hash, Größenunterschied und Zeitstempel ; Svelte / HTML
+	[X] Datei-Detail-Inspektor: Seitenleiste mit altem vs. neuem Hash, Größenunterschied und Zeitstempel ; Svelte 
 	[X] Speicherplatz-Visualisierung: Kleines Balken- oder Treemap-Diagramm für Größenänderungen pro Ordner ; Svelte / TypeScript
 	[X] Explorer-Schnellzugriff: Button an jeder Datei, um ihren Speicherort direkt im OS-Dateimanager zu öffnen ; TypeScript / Rust
 
 Export & Reporting:
 	[X] Markdown-Changelog-Export: Speichert die gefundenen Update-Änderungen als formatierte .md-Datei ; Rust / TypeScript
-	[X] HTML-Report-Generator: Exportiert den Diff-Vergleich als eigenständige, teilbare Webseite ; Rust / HTML
+	[X] HTML-Report-Generator: Exportiert den Diff-Vergleich als eigenständige, teilbare Webseite ; Rust 
 	[X] CSV- / JSON-Datenexport: Exportiert Tabellen und Rohdaten für Excel oder externe Skripte ; Rust
 	[X] One-Click-Clipboard: Kopieren von Hashes, Dateinamen oder relativen Pfaden per Klick in die Zwischenablage ; TypeScript
 
 App-Ökosystem, Support & Extras:
-	[X] "Buy Me a Coffee"-Integration: Unterstützer-Button mit Link/QR-Code im Footer und Über-Menü ; Svelte / HTML
-	[X] GitHub-Sponsors / Ko-fi Link: Weitere Optionen für Spenden und Projekt-Support ; Svelte / HTML
-	[X] "Über Hashed"-Dialog: Modal mit App-Version, Lizenzinfos, Credits und Link zum Quellcode ; Svelte / HTML
+	[X] "Buy Me a Coffee"-Integration: Unterstützer-Button mit Link/QR-Code im Footer und Über-Menü ; Svelte 
+	[X] GitHub-Sponsors / Ko-fi Link: Weitere Optionen für Spenden und Projekt-Support ; Svelte 
+	[X] "Über Hashed"-Dialog: Modal mit App-Version, Lizenzinfos, Credits und Link zum Quellcode ; Svelte 
 	[X] In-App Bug-Reporter: Button, der ein vorausgefülltes GitHub-Issue inklusive Systeminfos öffnet ; TypeScript
 	[X] Auto-Updater: Automatische Prüfung auf neue Programmversionen beim App-Start ; Rust / TypeScript
 	[X] Einstellungs-Seite: Konfiguration von Standard-Algorithmus, Thread-Anzahl und Speicherorten ; Svelte / TypeScript

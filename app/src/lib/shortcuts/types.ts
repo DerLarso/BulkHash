@@ -31,6 +31,7 @@ export interface ParsedKeyCombo {
 
 /** Built-in BulkHash shortcut identifiers (extensible with arbitrary string IDs). */
 export type BuiltinShortcutId =
+  | "nav.dashboard"
   | "nav.scanner"
   | "nav.explorer"
   | "nav.diff"

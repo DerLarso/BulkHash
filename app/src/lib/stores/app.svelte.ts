@@ -33,7 +33,7 @@ export class AppStore {
   fileAssociation = $state<FileAssociationStatus | null>(null);
   openedFiles = $state<OpenedFileEntry[]>([]);
   lastNotificationAction = $state<NotificationActionEvent | null>(null);
-  activeSection = $state<AppSection>("scanner");
+  activeSection = $state<AppSection>("dashboard");
   sidebarCollapsed = $state(false);
   error = $state<string | null>(null);
   lastSyncedAt = $state<number | null>(null);

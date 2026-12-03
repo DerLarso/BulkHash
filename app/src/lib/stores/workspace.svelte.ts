@@ -8,6 +8,10 @@ import {
   type ToastInput,
   type ToastItem,
 } from "../types";
+import { normalizePathKey } from "../utils/paths";
+
+/** Callback registered by the root UI host to open a `.hashed` snapshot (with file picker / password modal). */
+export type SnapshotOpenHandler = (path?: string) => Promise<boolean>;
 
 const DEFAULT_TOAST_DURATION_MS = 4_500;
 const MAX_VISIBLE_TOASTS = 5;
@@ -25,9 +29,11 @@ export class WorkspaceStore {
   loadedDiffs = $state<LoadedDiffSummary[]>([]);
   selectedSnapshotId = $state<number | null>(null);
   selectedDiffId = $state<number | null>(null);
+  openingSnapshotPath = $state<string | null>(null);
   toasts = $state<ToastItem[]>([]);
 
   #toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  #snapshotOpenHandler: SnapshotOpenHandler | null = null;
 
   readonly hasActiveScans = $derived(
     this.activeScans.length > 0 ||
@@ -96,6 +102,40 @@ export class WorkspaceStore {
 
   selectDiff(diffId: number | null): void {
     this.selectedDiffId = diffId;
+  }
+
+  /** Finds a currently loaded snapshot session matching the given filesystem path, if any. */
+  findLoadedSnapshotByPath(path: string): LoadedSnapshotSummary | null {
+    const key = normalizePathKey(path);
+    if (!key) {
+      return null;
+    }
+    return (
+      this.loadedSnapshots.find(
+        (item) => item.source_path && normalizePathKey(item.source_path) === key,
+      ) ?? null
+    );
+  }
+
+  /** Registers the root snapshot-opening flow handler (invoked by `openSnapshot`). */
+  registerSnapshotOpener(handler: SnapshotOpenHandler): () => void {
+    this.#snapshotOpenHandler = handler;
+    return () => {
+      if (this.#snapshotOpenHandler === handler) {
+        this.#snapshotOpenHandler = null;
+      }
+    };
+  }
+
+  /**
+   * Opens a `.hashed` snapshot either by explicit path or via the native OS snapshot picker,
+   * prompting for a password if encrypted and navigating to Explorer on success.
+   */
+  async openSnapshot(path?: string): Promise<boolean> {
+    if (!this.#snapshotOpenHandler) {
+      return false;
+    }
+    return this.#snapshotOpenHandler(path);
   }
 
   /** Pushes a transient UI toast notification and returns its unique identifier. */
