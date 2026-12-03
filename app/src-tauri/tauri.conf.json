@@ -34,7 +34,12 @@
         "ext": ["hashed"],
         "name": "BulkHash Snapshot",
         "description": "BulkHash Directory Snapshot Archive",
-        "mimeType": "application/x-bulkhash-snapshot"
+        "mimeType": "application/x-bulkhash-snapshot",
+        "role": "Editor",
+        "exportedType": {
+          "identifier": "de.derlarso.BulkHash.hashed",
+          "conformsTo": ["public.zip-archive", "public.data"]
+        }
       }
     ],
     "icon": [

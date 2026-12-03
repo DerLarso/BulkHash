@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod events;
+pub mod file_association;
 pub mod info;
 pub mod notifications;
 pub mod state;
@@ -12,6 +13,15 @@ pub use events::{
     DEFAULT_PROGRESS_EMIT_INTERVAL, MAX_PROGRESS_EMIT_INTERVAL, MIN_PROGRESS_EMIT_INTERVAL,
     ProgressCalculator, SCAN_PROGRESS_EVENT, ScanProgressEvent, ScanProgressSession,
     clamp_progress_emit_interval,
+};
+pub use file_association::{
+    FILES_OPENED_EVENT, FileAssociationActionResult, FileAssociationBackend,
+    FileAssociationRegistrationScope, FileAssociationStatus, FileOpenSource, FilesOpenedEvent,
+    LinuxXdgPaths, OpenedFileEntry, OpenedPathKind, SNAPSHOT_MIME_TYPE, SNAPSHOT_TYPE_DESCRIPTION,
+    SNAPSHOT_TYPE_NAME, SNAPSHOT_UTI_IDENTIFIER, SystemFileAssociationBackend,
+    WINDOWS_SNAPSHOT_PROG_ID, classify_opened_path, collect_open_paths_from_args,
+    focus_main_window, handle_opened_paths, handle_os_open_urls, handle_single_instance_args,
+    is_snapshot_path, parse_open_arg_to_path,
 };
 pub use info::{
     AlgorithmDescriptor, AppDirectories, AppIdentity, AppInfo, AppStatus,
@@ -125,34 +135,14 @@ pub fn prepare_runtime_environment() {
 /// Extracts positional startup file/directory paths from process CLI arguments (skipping `argv[0]`).
 ///
 /// Arguments starting with `-` before a `--` separator are ignored as CLI flags; everything after
-/// `--` is preserved verbatim as a path. Empty arguments are ignored.
+/// `--` is preserved verbatim as a path. Supports `file://` URIs and ignores empty arguments.
 #[must_use]
 pub fn collect_startup_paths_from_args<I, S>(args: I) -> Vec<PathBuf>
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
 {
-    let mut paths = Vec::new();
-    let mut after_double_dash = false;
-
-    for raw in args.into_iter().skip(1) {
-        let arg = raw.into();
-        if arg.is_empty() {
-            continue;
-        }
-        if !after_double_dash {
-            if arg == "--" {
-                after_double_dash = true;
-                continue;
-            }
-            if arg.as_encoded_bytes().starts_with(b"-") {
-                continue;
-            }
-        }
-        paths.push(PathBuf::from(arg));
-    }
-
-    paths
+    file_association::collect_open_paths_from_args(args, None)
 }
 
 /// Configures a [`tauri::Builder`] with `BulkHash`'s plugins, managed [`AppState`], startup hook,
@@ -195,6 +185,11 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::get_app_info,
             commands::get_app_status,
             commands::take_startup_paths,
+            // File type association & external open-file queue
+            commands::file_association::take_pending_open_files,
+            commands::file_association::get_file_association_status,
+            commands::file_association::register_file_association,
+            commands::file_association::unregister_file_association,
             // Native file & folder dialogs
             commands::dialog::pick_folder,
             commands::dialog::pick_snapshot_file,
@@ -310,8 +305,19 @@ pub fn build_app_with_options<R: tauri::Runtime>(
 /// Returns [`BulkHashError::TauriError`] if the Tauri desktop runtime cannot be built.
 pub fn run_app() -> Result<(), BulkHashError> {
     let state = AppState::new();
-    state.push_startup_paths(collect_startup_paths_from_args(std::env::args_os()));
-    let app = build_app_with_state(tauri::Builder::default(), tauri::generate_context!(), state)?;
+    let cwd = std::env::current_dir().ok();
+    state.push_startup_paths(file_association::collect_open_paths_from_args(
+        std::env::args_os(),
+        cwd.as_deref(),
+    ));
+
+    let builder = tauri::Builder::default();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        let _ = file_association::handle_single_instance_args(app, &args, &cwd);
+    }));
+
+    let app = build_app_with_state(builder, tauri::generate_context!(), state)?;
     app.run(|app_handle, event| handle_run_event(app_handle, &event));
     Ok(())
 }
@@ -360,12 +366,17 @@ fn handle_window_event<R: tauri::Runtime>(window: &tauri::Window<R>, event: &tau
     }
 }
 
-/// Handles Tauri application run-loop lifecycle events (`ExitRequested`, `Exit`) to ensure
-/// graceful shutdown of all active scans.
+/// Handles Tauri application run-loop lifecycle events (`Opened`, `ExitRequested`, `Exit`) to
+/// route macOS/iOS file-association launches and ensure graceful shutdown of all active scans.
 pub fn handle_run_event<R: tauri::Runtime>(
     app_handle: &tauri::AppHandle<R>,
     event: &tauri::RunEvent,
 ) {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let tauri::RunEvent::Opened { urls } = event {
+        let _ = file_association::handle_os_open_urls(app_handle, urls);
+    }
+
     if matches!(
         event,
         tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit

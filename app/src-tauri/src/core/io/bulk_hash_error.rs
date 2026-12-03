@@ -17,6 +17,7 @@ pub enum BulkHashError {
     },
     DialogError(String),
     NotificationError(String),
+    FileAssociationError(String),
     HashMismatch {
         expected: String,
         actual: String,
@@ -80,6 +81,7 @@ impl BulkHashError {
             Self::InvalidFileExtension { .. } => "InvalidFileExtension",
             Self::DialogError(_) => "DialogError",
             Self::NotificationError(_) => "NotificationError",
+            Self::FileAssociationError(_) => "FileAssociationError",
             Self::HashMismatch { .. } => "HashMismatch",
             Self::UnsupportedAlgorithm(_) => "UnsupportedAlgorithm",
             Self::UnsupportedVersion(_) => "UnsupportedVersion",
@@ -145,6 +147,9 @@ impl fmt::Display for BulkHashError {
             }
             Self::DialogError(reason) => write!(f, "Native dialog error: {reason}"),
             Self::NotificationError(reason) => write!(f, "OS notification error: {reason}"),
+            Self::FileAssociationError(reason) => {
+                write!(f, "File association error: {reason}")
+            }
             Self::HashMismatch { expected, actual } => {
                 write!(f, "Hash mismatch: expected '{expected}', got '{actual}'")
             }

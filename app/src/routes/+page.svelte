@@ -23,6 +23,16 @@
     type NotificationSettings,
     type UpdateNotificationSettingsRequest,
   } from "../lib/notifications";
+  import {
+    formatFileAssociationError,
+    getFileAssociationStatus,
+    onFilesOpened,
+    registerFileAssociation,
+    takePendingOpenFiles,
+    unregisterFileAssociation,
+    type FileAssociationStatus,
+    type OpenedFileEntry,
+  } from "../lib/fileAssociation";
 
   interface AppDirectories {
     config_dir: string | null;
@@ -96,9 +106,14 @@
 
   let appInfo = $state<AppInfo | null>(null);
   let appStatus = $state<AppStatus | null>(null);
-  let startupPaths = $state<string[]>([]);
+  let openedFiles = $state<OpenedFileEntry[]>([]);
   let pingResult = $state<string | null>(null);
   let errorMsg = $state<string | null>(null);
+
+  let fileAssocStatus = $state<FileAssociationStatus | null>(null);
+  let fileAssocBusy = $state(false);
+  let fileAssocNote = $state<string | null>(null);
+  let fileAssocError = $state<string | null>(null);
 
   let dialogBusy = $state(false);
   let dialogLabel = $state<string | null>(null);
@@ -253,24 +268,63 @@
     }
   }
 
+  async function handleRegisterFileAssociation() {
+    if (fileAssocBusy) {
+      return;
+    }
+    fileAssocBusy = true;
+    fileAssocError = null;
+    fileAssocNote = null;
+    try {
+      const result = await registerFileAssociation();
+      fileAssocStatus = result.status;
+      fileAssocNote = result.message;
+    } catch (err) {
+      fileAssocError = formatFileAssociationError(err);
+    } finally {
+      fileAssocBusy = false;
+    }
+  }
+
+  async function handleUnregisterFileAssociation() {
+    if (fileAssocBusy) {
+      return;
+    }
+    fileAssocBusy = true;
+    fileAssocError = null;
+    fileAssocNote = null;
+    try {
+      const result = await unregisterFileAssociation();
+      fileAssocStatus = result.status;
+      fileAssocNote = result.message;
+    } catch (err) {
+      fileAssocError = formatFileAssociationError(err);
+    } finally {
+      fileAssocBusy = false;
+    }
+  }
+
   async function refreshBackendState() {
     errorMsg = null;
     try {
-      const [pong, info, status, initialPaths, notifSettings, notifPerm] = await Promise.all([
-        invoke<string>("ping"),
-        invoke<AppInfo>("get_app_info"),
-        invoke<AppStatus>("get_app_status"),
-        invoke<string[]>("take_startup_paths"),
-        getNotificationSettings(),
-        getNotificationPermission(),
-      ]);
+      const [pong, info, status, initialFiles, notifSettings, notifPerm, assocStatus] =
+        await Promise.all([
+          invoke<string>("ping"),
+          invoke<AppInfo>("get_app_info"),
+          invoke<AppStatus>("get_app_status"),
+          takePendingOpenFiles(),
+          getNotificationSettings(),
+          getNotificationPermission(),
+          getFileAssociationStatus(),
+        ]);
       pingResult = pong;
       appInfo = info;
       appStatus = status;
       notificationSettings = notifSettings;
       notificationPermission = notifPerm;
-      if (initialPaths.length > 0) {
-        startupPaths = [...startupPaths, ...initialPaths];
+      fileAssocStatus = assocStatus;
+      if (initialFiles.length > 0) {
+        openedFiles = [...openedFiles, ...initialFiles];
       }
     } catch (err) {
       errorMsg = formatIpcError(err);
@@ -279,20 +333,33 @@
 
   onMount(() => {
     void refreshBackendState();
-    let unlisten: (() => void) | null = null;
+    let unlistenNotif: (() => void) | null = null;
+    let unlistenFiles: (() => void) | null = null;
     let active = true;
     void onNotificationAction((event) => {
       lastNotificationAction = event;
     }).then((fn) => {
       if (active) {
-        unlisten = fn;
+        unlistenNotif = fn;
+      } else {
+        fn();
+      }
+    });
+    void onFilesOpened((event) => {
+      if (event.entries.length > 0) {
+        openedFiles = [...openedFiles, ...event.entries];
+      }
+    }).then((fn) => {
+      if (active) {
+        unlistenFiles = fn;
       } else {
         fn();
       }
     });
     return () => {
       active = false;
-      unlisten?.();
+      unlistenNotif?.();
+      unlistenFiles?.();
     };
   });
 </script>
@@ -495,6 +562,65 @@
                 ({lastNotificationAction.category})
               {/if}
             </span>
+          </div>
+        {/if}
+      </section>
+    {/if}
+
+    {#if fileAssocStatus}
+      <section class="card dialog-card">
+        <div class="card-head">
+          <h2>Dateityp-Verknüpfung (.{fileAssocStatus.extension})</h2>
+          <span class="hint">
+            Doppelklick auf .{fileAssocStatus.extension}-Dateien öffnet BulkHash (Single-Instance) ·
+            Status:
+            <strong>{fileAssocStatus.registered ? "Registriert" : "Nicht registriert"}</strong>
+          </span>
+        </div>
+
+        <div class="row">
+          <span>MIME-Typ / Bereich</span>
+          <strong>{fileAssocStatus.mime_type} ({fileAssocStatus.scope})</strong>
+        </div>
+
+        <span class="hint">{fileAssocStatus.detail}</span>
+
+        {#if fileAssocStatus.can_manage}
+          <div class="actions">
+            <button
+              type="button"
+              disabled={fileAssocBusy}
+              onclick={handleRegisterFileAssociation}
+            >
+              .{fileAssocStatus.extension} registrieren
+            </button>
+            <button
+              type="button"
+              disabled={fileAssocBusy || !fileAssocStatus.registered}
+              onclick={handleUnregisterFileAssociation}
+            >
+              Verknüpfung entfernen
+            </button>
+          </div>
+        {/if}
+
+        {#if fileAssocError}
+          <p class="dialog-error">{fileAssocError}</p>
+        {:else if fileAssocNote}
+          <span class="hint">{fileAssocNote}</span>
+        {/if}
+
+        {#if openedFiles.length > 0}
+          <div class="dialog-result">
+            <span class="result-label">Übergebene Dateien / Pfade ({openedFiles.length})</span>
+            <ul class="path-list">
+              {#each openedFiles as entry}
+                <li>
+                  <code>{entry.path}</code>
+                  <span class="hint"> ({entry.kind} · {entry.source})</span>
+                </li>
+              {/each}
+            </ul>
           </div>
         {/if}
       </section>

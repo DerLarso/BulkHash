@@ -1,6 +1,9 @@
 use crate::app::{
     commands::dialog::DialogBackend,
     events::{DEFAULT_PROGRESS_EMIT_INTERVAL, clamp_progress_emit_interval},
+    file_association::{
+        FileAssociationBackend, FileOpenSource, OpenedFileEntry, classify_opened_path,
+    },
     info::{AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo},
     notifications::{
         NotificationBackend, NotificationSettings, clamp_notification_min_duration_ms,
@@ -490,8 +493,9 @@ pub struct AppState {
     scans: Arc<Mutex<ScanRegistry>>,
     snapshots: Mutex<SnapshotStore>,
     diffs: Mutex<DiffStore>,
-    pending_startup_paths: Mutex<Vec<PathBuf>>,
+    pending_open_files: Mutex<Vec<OpenedFileEntry>>,
     dialog_backend: RwLock<Option<Arc<dyn DialogBackend>>>,
+    file_association_backend: RwLock<Option<Arc<dyn FileAssociationBackend>>>,
     notification_settings: RwLock<NotificationSettings>,
     notification_backend: RwLock<Option<Arc<dyn NotificationBackend>>>,
     main_window_focused: RwLock<Option<bool>>,
@@ -518,8 +522,9 @@ impl AppState {
             scans: Arc::new(Mutex::new(ScanRegistry::new())),
             snapshots: Mutex::new(SnapshotStore::new()),
             diffs: Mutex::new(DiffStore::new()),
-            pending_startup_paths: Mutex::new(Vec::new()),
+            pending_open_files: Mutex::new(Vec::new()),
             dialog_backend: RwLock::new(None),
+            file_association_backend: RwLock::new(None),
             notification_settings: RwLock::new(NotificationSettings::default()),
             notification_backend: RwLock::new(None),
             main_window_focused: RwLock::new(None),
@@ -547,6 +552,31 @@ impl AppState {
     #[must_use]
     pub fn dialog_backend(&self) -> Option<Arc<dyn DialogBackend>> {
         self.dialog_backend
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Installs an optional custom [`FileAssociationBackend`] override (used by automated tests to
+    /// exercise file-association IPC commands without mutating the host desktop or registry).
+    #[must_use]
+    pub fn with_file_association_backend(self, backend: Arc<dyn FileAssociationBackend>) -> Self {
+        self.set_file_association_backend(Some(backend));
+        self
+    }
+
+    /// Replaces or clears the optional [`FileAssociationBackend`] override.
+    pub fn set_file_association_backend(&self, backend: Option<Arc<dyn FileAssociationBackend>>) {
+        *self
+            .file_association_backend
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = backend;
+    }
+
+    /// Returns the currently installed [`FileAssociationBackend`] override, if any.
+    #[must_use]
+    pub fn file_association_backend(&self) -> Option<Arc<dyn FileAssociationBackend>> {
+        self.file_association_backend
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -687,8 +717,8 @@ impl AppState {
         self.diffs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lock_startup_paths(&self) -> MutexGuard<'_, Vec<PathBuf>> {
-        self.pending_startup_paths
+    fn lock_open_files(&self) -> MutexGuard<'_, Vec<OpenedFileEntry>> {
+        self.pending_open_files
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
@@ -1385,9 +1415,11 @@ impl AppState {
 
     /// Queues a startup path (for example, a `.hashed` file or folder passed at launch) for the
     /// frontend to consume once ready.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn push_startup_path(&self, path: PathBuf) {
-        let mut queue = self.lock_startup_paths();
-        queue.push(path);
+        let entry = classify_opened_path(&path, FileOpenSource::StartupArgs);
+        let mut queue = self.lock_open_files();
+        queue.push(entry);
     }
 
     /// Queues multiple startup paths in order.
@@ -1395,26 +1427,60 @@ impl AppState {
     where
         I: IntoIterator<Item = PathBuf>,
     {
-        let mut queue = self.lock_startup_paths();
-        queue.extend(paths);
+        let mut queue = self.lock_open_files();
+        queue.extend(
+            paths
+                .into_iter()
+                .map(|path| classify_opened_path(&path, FileOpenSource::StartupArgs)),
+        );
     }
 
-    /// Drains and returns all queued startup paths in FIFO order.
+    /// Queues classified externally opened file/directory entries in FIFO order.
+    pub fn push_open_files<I>(&self, entries: I)
+    where
+        I: IntoIterator<Item = OpenedFileEntry>,
+    {
+        let mut queue = self.lock_open_files();
+        queue.extend(entries);
+    }
+
+    /// Drains and returns all queued startup / externally opened paths as [`PathBuf`]s in FIFO
+    /// order.
     #[must_use]
     pub fn take_startup_paths(&self) -> Vec<PathBuf> {
-        let mut queue = self.lock_startup_paths();
+        let mut queue = self.lock_open_files();
+        std::mem::take(&mut *queue)
+            .into_iter()
+            .map(|entry| PathBuf::from(entry.path))
+            .collect()
+    }
+
+    /// Drains and returns all queued externally opened entries in FIFO order.
+    #[must_use]
+    pub fn take_pending_open_files(&self) -> Vec<OpenedFileEntry> {
+        let mut queue = self.lock_open_files();
         std::mem::take(&mut *queue)
     }
 
     /// Clones currently queued startup paths without removing them.
     #[must_use]
     pub fn peek_startup_paths(&self) -> Vec<PathBuf> {
-        self.lock_startup_paths().clone()
+        self.lock_open_files()
+            .iter()
+            .map(|entry| PathBuf::from(&entry.path))
+            .collect()
     }
 
-    /// Returns the number of startup paths awaiting consumption by the frontend.
+    /// Clones currently queued externally opened entries without removing them.
+    #[must_use]
+    pub fn peek_pending_open_files(&self) -> Vec<OpenedFileEntry> {
+        self.lock_open_files().clone()
+    }
+
+    /// Returns the number of startup / externally opened paths awaiting consumption by the
+    /// frontend.
     #[must_use]
     pub fn pending_startup_paths_count(&self) -> usize {
-        self.lock_startup_paths().len()
+        self.lock_open_files().len()
     }
 }
