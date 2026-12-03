@@ -43,6 +43,9 @@
   --transition-fast: 120ms ease;
   --transition-base: 180ms ease;
 
+  /* Layout metrics */
+  --statusbar-height: 32px;
+
   /* Light theme defaults */
   --bg-canvas: #f6f7f9;
   --bg-surface: #ffffff;
@@ -50,6 +53,13 @@
   --bg-subtle: #f1f3f6;
   --bg-hover: #eaedf2;
   --bg-active: #e2e7ef;
+
+  /* Frosted glass overlays (translucent surface with backdrop blur) */
+  --bg-glass: rgba(255, 255, 255, 0.72);
+  --bg-glass-elevated: rgba(255, 255, 255, 0.8);
+  --border-glass: rgba(15, 23, 42, 0.08);
+  --blur-glass: blur(14px) saturate(145%);
+  --shadow-glass-up: 0 -6px 20px -10px rgba(15, 23, 42, 0.14);
 
   --border-subtle: #e6e9ef;
   --border-default: #d7dce4;
@@ -102,6 +112,11 @@
     --bg-hover: #242c38;
     --bg-active: #2b3544;
 
+    --bg-glass: rgba(22, 27, 34, 0.68);
+    --bg-glass-elevated: rgba(28, 34, 43, 0.78);
+    --border-glass: rgba(241, 245, 249, 0.09);
+    --shadow-glass-up: 0 -8px 24px -10px rgba(0, 0, 0, 0.52);
+
     --border-subtle: #232a35;
     --border-default: #2e3746;
     --border-strong: #424f63;
@@ -153,6 +168,11 @@
   --bg-subtle: #1d242f;
   --bg-hover: #242c38;
   --bg-active: #2b3544;
+
+  --bg-glass: rgba(22, 27, 34, 0.68);
+  --bg-glass-elevated: rgba(28, 34, 43, 0.78);
+  --border-glass: rgba(241, 245, 249, 0.09);
+  --shadow-glass-up: 0 -8px 24px -10px rgba(0, 0, 0, 0.52);
 
   --border-subtle: #232a35;
   --border-default: #2e3746;

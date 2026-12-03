@@ -2,6 +2,17 @@ export { AppStore } from "./app.svelte";
 export { I18nStore } from "./i18n.svelte";
 export { SettingsStore } from "./settings.svelte";
 export {
+  TELEMETRY_MAX_SAMPLES,
+  TELEMETRY_SAMPLE_INTERVAL_MS,
+  TELEMETRY_WINDOW_SECONDS,
+  TelemetryStore,
+  computeNiceByteCeiling,
+  computeNiceCeiling,
+  summarizeMetricSeries,
+  type MetricSummary,
+  type TelemetrySample,
+} from "./telemetry.svelte";
+export {
   ThemeStore,
   isThemeMode,
   resolveThemeMode,

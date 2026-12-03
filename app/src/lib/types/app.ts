@@ -83,4 +83,7 @@ export interface AppStatus {
   loaded_diff_count: number;
   loaded_diffs: LoadedDiffSummary[];
   pending_startup_paths_count: number;
+  memory_usage_bytes?: number | null;
+  cpu_usage_percent?: number | null;
+  read_bytes_per_second?: number | null;
 }

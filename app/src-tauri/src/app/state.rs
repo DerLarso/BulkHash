@@ -4,7 +4,10 @@ use crate::app::{
     file_association::{
         FileAssociationBackend, FileOpenSource, OpenedFileEntry, classify_opened_path,
     },
-    info::{AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo},
+    info::{
+        AppDirectories, AppIdentity, AppInfo, AppStatus, FormatCapabilities, PlatformInfo,
+        ProcessCpuSampler, ProcessIoSampler, current_process_memory_bytes,
+    },
     notifications::{
         NotificationBackend, NotificationSettings, clamp_notification_min_duration_ms,
     },
@@ -506,6 +509,8 @@ pub struct AppState {
     notification_backend: RwLock<Option<Arc<dyn NotificationBackend>>>,
     main_window_focused: RwLock<Option<bool>>,
     next_notification_id: AtomicI32,
+    cpu_sampler: Mutex<ProcessCpuSampler>,
+    io_sampler: Mutex<ProcessIoSampler>,
 }
 
 impl Default for AppState {
@@ -537,6 +542,8 @@ impl AppState {
             notification_backend: RwLock::new(None),
             main_window_focused: RwLock::new(None),
             next_notification_id: AtomicI32::new(1),
+            cpu_sampler: Mutex::new(ProcessCpuSampler::new()),
+            io_sampler: Mutex::new(ProcessIoSampler::new()),
         }
     }
 
@@ -944,6 +951,19 @@ impl AppState {
         let loaded_diffs = self.list_diffs();
         let loaded_diff_count = loaded_diffs.len();
         let pending_startup_paths_count = self.pending_startup_paths_count();
+        let memory_usage_bytes = current_process_memory_bytes();
+        let logical_cpus =
+            std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let cpu_usage_percent = self
+            .cpu_sampler
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sample(logical_cpus);
+        let read_bytes_per_second = self
+            .io_sampler
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sample();
 
         AppStatus {
             initialized,
@@ -957,6 +977,9 @@ impl AppState {
             loaded_diff_count,
             loaded_diffs,
             pending_startup_paths_count,
+            memory_usage_bytes,
+            cpu_usage_percent,
+            read_bytes_per_second,
         }
     }
 

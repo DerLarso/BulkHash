@@ -4,10 +4,6 @@
 
   const { app, i18n, settings } = getAppStores();
 
-  const defaultAlgorithm = $derived(
-    settings.settings?.default_algorithm ?? app.info?.capabilities.default_algorithm ?? "Blake3",
-  );
-
   const defaultCompression = $derived(
     settings.settings?.default_compression_level ??
       app.info?.capabilities.default_compression_level ??
@@ -69,10 +65,6 @@
             <span class="muted">{i18n.t("settings.storageCard.pathUnavailable")}</span>
           {/if}
         </dd>
-      </div>
-      <div class="kv-row">
-        <dt>{i18n.t("settings.storageCard.defaultAlgorithm")}</dt>
-        <dd class="mono">{defaultAlgorithm}</dd>
       </div>
       <div class="kv-row">
         <dt>{i18n.t("settings.storageCard.defaultCompression")}</dt>

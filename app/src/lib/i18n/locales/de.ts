@@ -14,6 +14,7 @@ export const de: TranslationCatalog = {
   "nav.scanner": "Scanner",
   "nav.explorer": "Explorer",
   "nav.diff": "Diff",
+  "nav.monitor": "Ressourcen",
   "nav.settings": "Einstellungen",
 
   // Common actions & labels
@@ -65,6 +66,26 @@ export const de: TranslationCatalog = {
   "toast.regionLabel": "Benachrichtigungen",
   "toast.dismiss": "Meldung schließen",
 
+  // Global status bar
+  "statusbar.ariaLabel": "Programm-Statusleiste",
+  "statusbar.connecting": "Verbindet…",
+  "statusbar.preview": "Vorschau",
+  "statusbar.error": "Backend-Fehler",
+  "statusbar.scanning": "Scanne…",
+  "statusbar.scanningPercent": "Scanne… {percent} %",
+  "statusbar.paused": "Scan pausiert",
+  "statusbar.sessionSummary": "{snapshots} Snapshots · {diffs} Diffs",
+  "statusbar.readLabel": "Lesen",
+  "statusbar.readTitle": "Aktuelle Datenträger-Lesegeschwindigkeit: {speed}",
+  "statusbar.readUnavailable": "—",
+  "statusbar.cpuLabel": "CPU",
+  "statusbar.cpuPercent": "{percent} %",
+  "statusbar.cpuTitle": "Aktuelle BulkHash-CPU-Auslastung: {cpu}",
+  "statusbar.cpuUnavailable": "—",
+  "statusbar.ramLabel": "RAM",
+  "statusbar.ramTitle": "Aktueller BulkHash-Speicherverbrauch: {ram}",
+  "statusbar.ramUnavailable": "—",
+
   // Scanner page
   "scanner.title": "Scanner",
   "scanner.description":
@@ -76,7 +97,6 @@ export const de: TranslationCatalog = {
   "scanner.activeSubtitle": "Laufende Vorgänge im Rust-Backend",
   "scanner.defaultsCard.title": "Aktive Scan-Standardwerte",
   "scanner.defaultsCard.subtitle": "Geladen aus lokalen Einstellungen und Systemerkennung",
-  "scanner.defaultsCard.algorithm": "Algorithmus",
   "scanner.defaultsCard.compression": "Komprimierungsgrad",
   "scanner.defaultsCard.threads": "Worker-Threads",
   "scanner.defaultsCard.threadsAuto": "Automatisch ({count})",
@@ -110,6 +130,32 @@ export const de: TranslationCatalog = {
   "diff.identicalBadge": "Identisch",
   "diff.changesSummary": "+{added} · ~{modified} · -{removed}",
 
+  // Resource Monitor page
+  "monitor.title": "Ressourcenmonitor",
+  "monitor.description":
+    "Echtzeit-Auslastung des BulkHash-Prozesses über die letzten {seconds} Sekunden.",
+  "monitor.statusLive": "Live",
+  "monitor.statusPaused": "Pausiert",
+  "monitor.pause": "Pausieren",
+  "monitor.resume": "Fortsetzen",
+  "monitor.reset": "Leeren",
+  "monitor.now": "Jetzt",
+  "monitor.peak": "Spitze",
+  "monitor.average": "Ø 60s",
+  "monitor.previewTitle": "Desktop-Runtime erforderlich",
+  "monitor.previewDescription":
+    "CPU-, RAM- und SSD-Telemetrie des Prozesses ist in der Tauri-Desktop-App (`bun run tauri dev`) verfügbar.",
+  "monitor.cpu.title": "CPU-Auslastung",
+  "monitor.cpu.subtitle": "Prozess-Auslastung über alle Kerne",
+  "monitor.cpu.subtitleCores": "Normiert auf {cores} logische Kerne",
+  "monitor.cpu.ariaLabel": "CPU-Auslastung der letzten 60 Sekunden",
+  "monitor.ram.title": "RAM-Verbrauch",
+  "monitor.ram.subtitle": "Aktiver Arbeitsspeicher (RSS) von BulkHash",
+  "monitor.ram.ariaLabel": "RAM-Verbrauch der letzten 60 Sekunden",
+  "monitor.read.title": "SSD-Lesegeschwindigkeit",
+  "monitor.read.subtitle": "Aktuelle Datenträger-Leserate des BulkHash-Prozesses",
+  "monitor.read.ariaLabel": "SSD-Lesegeschwindigkeit der letzten 60 Sekunden",
+
   // Settings page
   "settings.title": "Einstellungen",
   "settings.description":
@@ -130,7 +176,6 @@ export const de: TranslationCatalog = {
   "settings.storageCard.inMemory": "In-Memory",
   "settings.storageCard.path": "Dateipfad",
   "settings.storageCard.pathUnavailable": "Nicht auf Festplatte gespeichert",
-  "settings.storageCard.defaultAlgorithm": "Standard-Algorithmus",
   "settings.storageCard.defaultCompression": "Standard-Komprimierung",
   "settings.storageCard.recentCount": "Zuletzt verwendet",
 };

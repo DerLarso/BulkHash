@@ -114,3 +114,29 @@ export function formatDateTime(
   }
   return new Intl.DateTimeFormat(LOCALE_METADATA[locale].bcp47, options).format(date);
 }
+
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+
+/** Formats a byte count into a concise human-readable string using the locale's decimal separator. */
+export function formatBytes(locale: AppLocale, bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "0 B";
+  }
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const fractionDigits = unitIndex === 0 ? 0 : value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  const formatted = formatNumber(locale, value, {
+    minimumFractionDigits: unitIndex === 0 ? 0 : fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
+  return `${formatted} ${BYTE_UNITS[unitIndex]}`;
+}
+
+/** Formats a throughput value in bytes per second (e.g. `485 MB/s`, `1,42 GB/s`). */
+export function formatBytesPerSecond(locale: AppLocale, bytesPerSecond: number): string {
+  return `${formatBytes(locale, bytesPerSecond)}/s`;
+}

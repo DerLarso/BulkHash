@@ -4,10 +4,6 @@
 
   const { app, i18n, settings, workspace } = getAppStores();
 
-  const activeAlgorithm = $derived(
-    settings.settings?.default_algorithm ?? app.info?.capabilities.default_algorithm ?? "Blake3",
-  );
-
   const compressionLevel = $derived(
     settings.settings?.default_compression_level ??
       app.info?.capabilities.default_compression_level ??
@@ -49,7 +45,7 @@
           <li class="item-row">
             <div class="item-main">
               <code class="path-code">{scan.target_path}</code>
-              <span class="meta mono">{scan.algorithm} · {scan.phase}</span>
+              <span class="meta mono">{scan.phase}</span>
             </div>
             <Badge tone={scan.state === "Paused" ? "warning" : "info"} dot>{scan.state}</Badge>
           </li>
@@ -68,10 +64,6 @@
     subtitle={i18n.t("scanner.defaultsCard.subtitle")}
   >
     <dl class="kv-list">
-      <div class="kv-row">
-        <dt>{i18n.t("scanner.defaultsCard.algorithm")}</dt>
-        <dd class="mono">{activeAlgorithm}</dd>
-      </div>
       <div class="kv-row">
         <dt>{i18n.t("scanner.defaultsCard.compression")}</dt>
         <dd class="mono">{compressionLevel}</dd>

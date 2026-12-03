@@ -2,6 +2,8 @@ import { isTauriRuntime, type AppLocale } from "../api";
 import {
   LOCALE_METADATA,
   detectBrowserLocale,
+  formatBytes,
+  formatBytesPerSecond,
   formatDateTime,
   formatNumber,
   isAppLocale,
@@ -74,6 +76,16 @@ export class I18nStore {
     options?: Intl.DateTimeFormatOptions,
   ): string {
     return formatDateTime(this.locale, value, options);
+  }
+
+  /** Formats a byte count using the active locale's conventions (e.g. `48,2 MB` / `48.2 MB`). */
+  formatBytes(bytes: number): string {
+    return formatBytes(this.locale, bytes);
+  }
+
+  /** Formats a byte-per-second rate using the active locale's conventions (e.g. `485 MB/s`). */
+  formatBytesPerSecond(bytesPerSecond: number): string {
+    return formatBytesPerSecond(this.locale, bytesPerSecond);
   }
 
   /** Synchronizes local UI locale from an authoritative `settings.json` value. */

@@ -8,6 +8,7 @@ use crate::core::{
 };
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// Window label of the primary desktop window configured in `tauri.conf.json`.
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -304,7 +305,7 @@ pub struct AppInfo {
 }
 
 /// Live runtime status snapshot returned to the desktop frontend via `get_app_status`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AppStatus {
     pub initialized: bool,
     pub shutting_down: bool,
@@ -319,4 +320,433 @@ pub struct AppStatus {
     #[serde(default)]
     pub loaded_diffs: Vec<LoadedDiffSummary>,
     pub pending_startup_paths_count: usize,
+    /// Current resident memory usage (RSS / working set) of the `BulkHash` backend process in bytes,
+    /// when supported by the host operating system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_usage_bytes: Option<u64>,
+    /// Recent total CPU utilization of the `BulkHash` process normalized across all logical CPU
+    /// cores (`0.0..=100.0`), when supported by the host operating system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_usage_percent: Option<f64>,
+    /// Recent storage read throughput of the `BulkHash` process in bytes per second, when
+    /// supported by the host operating system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_bytes_per_second: Option<f64>,
+}
+
+/// Parses the `VmRSS:` entry (in KiB) from Linux `/proc/self/status` contents into bytes.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn parse_proc_status_vm_rss_bytes(contents: &str) -> Option<u64> {
+    for line in contents.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            let kib = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+            return kib.checked_mul(1024);
+        }
+    }
+    None
+}
+
+/// Queries the current process's resident memory usage (RSS / working set) in bytes.
+///
+/// Returns `None` if the host OS does not expose this metric or the query fails.
+#[must_use]
+pub fn current_process_memory_bytes() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = fs::read_to_string("/proc/self/status").ok()?;
+        parse_proc_status_vm_rss_bytes(&status)
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+        // SAFETY: `getrusage` writes into a valid `libc::rusage` buffer for `RUSAGE_SELF`.
+        let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+        if rc != 0 {
+            return None;
+        }
+        // SAFETY: `getrusage` succeeded and initialized `usage`.
+        let usage = unsafe { usage.assume_init() };
+        // On macOS, `ru_maxrss` is reported directly in bytes.
+        u64::try_from(usage.ru_maxrss).ok()
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct ProcessMemoryCounters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn K32GetProcessMemoryInfo(
+                process: *mut std::ffi::c_void,
+                ppsmem_counters: *mut ProcessMemoryCounters,
+                cb: u32,
+            ) -> i32;
+        }
+
+        let mut counters = ProcessMemoryCounters {
+            cb: u32::try_from(std::mem::size_of::<ProcessMemoryCounters>()).ok()?,
+            page_fault_count: 0,
+            peak_working_set_size: 0,
+            working_set_size: 0,
+            quota_peak_paged_pool_usage: 0,
+            quota_paged_pool_usage: 0,
+            quota_peak_non_paged_pool_usage: 0,
+            quota_non_paged_pool_usage: 0,
+            pagefile_usage: 0,
+            peak_pagefile_usage: 0,
+        };
+
+        // SAFETY: Calling Win32 `K32GetProcessMemoryInfo` with a valid buffer and current pseudo-handle.
+        let ok = unsafe {
+            let handle = GetCurrentProcess();
+            K32GetProcessMemoryInfo(handle, &raw mut counters, counters.cb)
+        };
+        if ok == 0 {
+            return None;
+        }
+        u64::try_from(counters.working_set_size).ok()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// Queries cumulative CPU time (user + kernel across all threads) consumed by the current
+/// `BulkHash` process.
+#[must_use]
+pub fn current_process_cpu_time() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+        // SAFETY: `getrusage` writes into a valid `libc::rusage` buffer for `RUSAGE_SELF`.
+        let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+        if rc != 0 {
+            return None;
+        }
+        // SAFETY: `getrusage` succeeded and initialized `usage`.
+        let usage = unsafe { usage.assume_init() };
+        let user_secs = u64::try_from(usage.ru_utime.tv_sec).ok()?;
+        let user_nanos = u32::try_from(usage.ru_utime.tv_usec).ok()?.checked_mul(1_000)?;
+        let sys_secs = u64::try_from(usage.ru_stime.tv_sec).ok()?;
+        let sys_nanos = u32::try_from(usage.ru_stime.tv_usec).ok()?.checked_mul(1_000)?;
+        Some(Duration::new(user_secs, user_nanos).saturating_add(Duration::new(sys_secs, sys_nanos)))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        #[derive(Default, Clone, Copy)]
+        struct FileTime {
+            low_date_time: u32,
+            high_date_time: u32,
+        }
+
+        impl FileTime {
+            const fn to_u64(self) -> u64 {
+                ((self.high_date_time as u64) << 32) | (self.low_date_time as u64)
+            }
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn GetProcessTimes(
+                process: *mut std::ffi::c_void,
+                creation_time: *mut FileTime,
+                exit_time: *mut FileTime,
+                kernel_time: *mut FileTime,
+                user_time: *mut FileTime,
+            ) -> i32;
+        }
+
+        let mut creation = FileTime::default();
+        let mut exit = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+
+        // SAFETY: Calling Win32 `GetProcessTimes` with valid `FileTime` pointers and current handle.
+        let ok = unsafe {
+            let handle = GetCurrentProcess();
+            GetProcessTimes(
+                handle,
+                &raw mut creation,
+                &raw mut exit,
+                &raw mut kernel,
+                &raw mut user,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        // Win32 FILETIME units are 100-nanosecond intervals.
+        let total_100ns = kernel.to_u64().saturating_add(user.to_u64());
+        let secs = total_100ns / 10_000_000;
+        let rem_nanos = u32::try_from((total_100ns % 10_000_000) * 100).ok()?;
+        Some(Duration::new(secs, rem_nanos))
+    }
+
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// Computes normalized `0.0..=100.0` process CPU usage percentage from a CPU-time delta, wall-time
+/// delta, and logical core count, rounded to one decimal place.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn compute_cpu_usage_percent(
+    delta_cpu: Duration,
+    delta_wall: Duration,
+    logical_cpus: usize,
+) -> f64 {
+    let wall_secs = delta_wall.as_secs_f64();
+    if wall_secs <= 0.0 {
+        return 0.0;
+    }
+    let cores = logical_cpus.max(1) as f64;
+    let raw = (delta_cpu.as_secs_f64() / (wall_secs * cores)) * 100.0;
+    if !raw.is_finite() {
+        return 0.0;
+    }
+    let clamped = raw.clamp(0.0, 100.0);
+    (clamped * 10.0).round() / 10.0
+}
+
+const MIN_CPU_SAMPLE_WINDOW: Duration = Duration::from_millis(100);
+
+/// Stateful delta sampler measuring the `BulkHash` process's recent CPU utilization (`0.0..=100.0`).
+#[derive(Debug, Default)]
+pub struct ProcessCpuSampler {
+    last_sample: Option<(Instant, Duration)>,
+    last_percent: Option<f64>,
+}
+
+impl ProcessCpuSampler {
+    /// Creates a new sampler anchored at the current process CPU time.
+    #[must_use]
+    pub fn new() -> Self {
+        let last_sample = current_process_cpu_time().map(|cpu| (Instant::now(), cpu));
+        Self {
+            last_sample,
+            last_percent: None,
+        }
+    }
+
+    /// Samples current process CPU utilization normalized across `logical_cpus`.
+    pub fn sample(&mut self, logical_cpus: usize) -> Option<f64> {
+        let current_cpu = current_process_cpu_time()?;
+        let now = Instant::now();
+
+        let Some((prev_instant, prev_cpu)) = self.last_sample else {
+            self.last_sample = Some((now, current_cpu));
+            self.last_percent = Some(0.0);
+            return Some(0.0);
+        };
+
+        let delta_wall = now.saturating_duration_since(prev_instant);
+        if delta_wall < MIN_CPU_SAMPLE_WINDOW {
+            return self.last_percent.or(Some(0.0));
+        }
+
+        let delta_cpu = current_cpu.saturating_sub(prev_cpu);
+        let percent = compute_cpu_usage_percent(delta_cpu, delta_wall, logical_cpus);
+        self.last_sample = Some((now, current_cpu));
+        self.last_percent = Some(percent);
+        Some(percent)
+    }
+}
+
+/// Parses the `read_bytes:` counter from Linux `/proc/self/io` contents.
+#[cfg(any(target_os = "linux", test))]
+#[must_use]
+pub fn parse_proc_io_read_bytes(contents: &str) -> Option<u64> {
+    for line in contents.lines() {
+        if let Some(rest) = line.strip_prefix("read_bytes:") {
+            return rest.split_whitespace().next()?.parse::<u64>().ok();
+        }
+    }
+    None
+}
+
+/// Queries cumulative storage bytes read by the current `BulkHash` process.
+#[must_use]
+pub fn current_process_read_bytes() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let io = fs::read_to_string("/proc/self/io").ok()?;
+        parse_proc_io_read_bytes(&io)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        #[derive(Default)]
+        struct IoCounters {
+            read_operation_count: u64,
+            write_operation_count: u64,
+            other_operation_count: u64,
+            read_transfer_count: u64,
+            write_transfer_count: u64,
+            other_transfer_count: u64,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn GetProcessIoCounters(
+                process: *mut std::ffi::c_void,
+                io_counters: *mut IoCounters,
+            ) -> i32;
+        }
+
+        let mut counters = IoCounters::default();
+        // SAFETY: Calling Win32 `GetProcessIoCounters` with a valid buffer and current handle.
+        let ok = unsafe {
+            let handle = GetCurrentProcess();
+            GetProcessIoCounters(handle, &raw mut counters)
+        };
+        if ok == 0 {
+            return None;
+        }
+        Some(counters.read_transfer_count)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// Computes read throughput in bytes per second from a byte delta and elapsed wall duration.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn compute_bytes_per_second(delta_bytes: u64, delta_wall: Duration) -> f64 {
+    let wall_secs = delta_wall.as_secs_f64();
+    if wall_secs <= 0.0 {
+        return 0.0;
+    }
+    let raw = delta_bytes as f64 / wall_secs;
+    if raw.is_finite() && raw >= 0.0 {
+        raw.round()
+    } else {
+        0.0
+    }
+}
+
+/// Stateful delta sampler measuring the `BulkHash` process's recent storage read throughput
+/// in bytes per second.
+#[derive(Debug, Default)]
+pub struct ProcessIoSampler {
+    last_sample: Option<(Instant, u64)>,
+    last_bps: Option<f64>,
+}
+
+impl ProcessIoSampler {
+    /// Creates a new sampler anchored at the current cumulative process read bytes.
+    #[must_use]
+    pub fn new() -> Self {
+        let last_sample = current_process_read_bytes().map(|bytes| (Instant::now(), bytes));
+        Self {
+            last_sample,
+            last_bps: None,
+        }
+    }
+
+    /// Samples recent storage read throughput in bytes per second.
+    pub fn sample(&mut self) -> Option<f64> {
+        let current_bytes = current_process_read_bytes()?;
+        let now = Instant::now();
+
+        let Some((prev_instant, prev_bytes)) = self.last_sample else {
+            self.last_sample = Some((now, current_bytes));
+            self.last_bps = Some(0.0);
+            return Some(0.0);
+        };
+
+        let delta_wall = now.saturating_duration_since(prev_instant);
+        if delta_wall < MIN_CPU_SAMPLE_WINDOW {
+            return self.last_bps.or(Some(0.0));
+        }
+
+        let delta_bytes = current_bytes.saturating_sub(prev_bytes);
+        let bps = compute_bytes_per_second(delta_bytes, delta_wall);
+        self.last_sample = Some((now, current_bytes));
+        self.last_bps = Some(bps);
+        Some(bps)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_linux_proc_status_vm_rss() {
+        let sample = "Name:\tBulkHash\nVmPeak:\t  120000 kB\nVmRSS:\t   48212 kB\nThreads:\t8\n";
+        assert_eq!(parse_proc_status_vm_rss_bytes(sample), Some(48_212 * 1024));
+        assert_eq!(parse_proc_status_vm_rss_bytes("Name:\tBulkHash\n"), None);
+    }
+
+    #[test]
+    fn current_process_memory_returns_positive_on_supported_desktop() {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        assert!(current_process_memory_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn computes_normalized_cpu_usage_percent() {
+        // 1 full core busy for 1s on a 4-core machine => 25.0%
+        assert_eq!(
+            compute_cpu_usage_percent(Duration::from_secs(1), Duration::from_secs(1), 4),
+            25.0
+        );
+        // Clamp above 100%
+        assert_eq!(
+            compute_cpu_usage_percent(Duration::from_secs(10), Duration::from_secs(1), 4),
+            100.0
+        );
+        // Zero wall window returns 0.0 safely
+        assert_eq!(
+            compute_cpu_usage_percent(Duration::from_millis(50), Duration::ZERO, 4),
+            0.0
+        );
+    }
+
+    #[test]
+    fn current_process_cpu_time_is_available_on_supported_desktop() {
+        #[cfg(any(unix, target_os = "windows"))]
+        assert!(current_process_cpu_time().is_some());
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn parses_proc_io_read_bytes_and_computes_throughput() {
+        let sample = "rchar: 9000\nwchar: 120\nread_bytes: 52428800\nwrite_bytes: 0\n";
+        assert_eq!(parse_proc_io_read_bytes(sample), Some(52_428_800));
+        assert_eq!(parse_proc_io_read_bytes("rchar: 123\n"), None);
+        assert_eq!(
+            compute_bytes_per_second(100_000_000, Duration::from_secs(2)),
+            50_000_000.0
+        );
+        assert_eq!(compute_bytes_per_second(1024, Duration::ZERO), 0.0);
+    }
 }

@@ -36,6 +36,13 @@ export const PRIMARY_NAV_ITEMS: readonly NavigationItem[] = [
     descriptionKey: "diff.description",
     group: "primary",
   },
+  {
+    id: "monitor",
+    href: "/monitor",
+    labelKey: "nav.monitor",
+    descriptionKey: "monitor.description",
+    group: "primary",
+  },
 ];
 
 /** Secondary utility sections pinned to the bottom of the sidebar. */

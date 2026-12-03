@@ -18,6 +18,7 @@ import {
 import { isTerminalScanPhase, type AppInfo, type AppStatus } from "../types";
 import type { AppSection, BackendConnectionState } from "../types/ui";
 import type { SettingsStore } from "./settings.svelte";
+import { TELEMETRY_SAMPLE_INTERVAL_MS, type TelemetryStore } from "./telemetry.svelte";
 import type { WorkspaceStore } from "./workspace.svelte";
 
 /**
@@ -46,13 +47,17 @@ export class AppStore {
 
   #settings: SettingsStore;
   #workspace: WorkspaceStore;
+  #telemetry: TelemetryStore;
   #unlisteners: UnlistenFn[] = [];
   #destroyed = false;
   #bootstrapInFlight: Promise<void> | null = null;
+  #pollTimer: ReturnType<typeof setInterval> | null = null;
+  #visibilityListener: (() => void) | null = null;
 
-  constructor(settings: SettingsStore, workspace: WorkspaceStore) {
+  constructor(settings: SettingsStore, workspace: WorkspaceStore, telemetry: TelemetryStore) {
     this.#settings = settings;
     this.#workspace = workspace;
+    this.#telemetry = telemetry;
   }
 
   /** Navigates to one of the top-level application sections. */
@@ -82,6 +87,7 @@ export class AppStore {
       this.status = nextStatus;
       this.lastSyncedAt = Date.now();
       this.#workspace.syncFromAppStatus(nextStatus);
+      this.#telemetry.recordFromStatus(nextStatus, this.#workspace.scanProgress, this.lastSyncedAt);
       return nextStatus;
     } catch (err) {
       this.error = formatIpcError(err);
@@ -104,9 +110,10 @@ export class AppStore {
     return this.#bootstrapInFlight;
   }
 
-  /** Tears down all active Tauri event subscriptions. */
+  /** Tears down all active Tauri event subscriptions and status polling timers. */
   destroy(): void {
     this.#destroyed = true;
+    this.#stopStatusPolling();
     this.#clearListeners();
     this.#workspace.destroy();
   }
@@ -141,6 +148,7 @@ export class AppStore {
       this.fileAssociation = assocStatus;
       this.lastSyncedAt = Date.now();
       this.#workspace.syncFromAppStatus(appStatus);
+      this.#telemetry.recordFromStatus(appStatus, this.#workspace.scanProgress, this.lastSyncedAt);
 
       if (pendingFiles.length > 0) {
         this.#appendOpenedFiles(pendingFiles);
@@ -154,6 +162,7 @@ export class AppStore {
       }
 
       this.connection = "ready";
+      this.#startStatusPolling();
     } catch (err) {
       if (this.#destroyed) {
         return;
@@ -206,6 +215,43 @@ export class AppStore {
     if (fresh.length > 0) {
       this.openedFiles = [...this.openedFiles, ...fresh];
     }
+  }
+
+  #startStatusPolling(intervalMs = TELEMETRY_SAMPLE_INTERVAL_MS): void {
+    this.#stopStatusPolling();
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    this.#pollTimer = setInterval(() => {
+      if (this.#destroyed || !this.isReady) {
+        return;
+      }
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
+      void this.refreshStatus();
+    }, intervalMs);
+
+    if (typeof document !== "undefined") {
+      this.#visibilityListener = () => {
+        if (!document.hidden && !this.#destroyed && this.isReady) {
+          void this.refreshStatus();
+        }
+      };
+      document.addEventListener("visibilitychange", this.#visibilityListener);
+    }
+  }
+
+  #stopStatusPolling(): void {
+    if (this.#pollTimer !== null) {
+      clearInterval(this.#pollTimer);
+      this.#pollTimer = null;
+    }
+    if (typeof document !== "undefined" && this.#visibilityListener) {
+      document.removeEventListener("visibilitychange", this.#visibilityListener);
+    }
+    this.#visibilityListener = null;
   }
 
   #clearListeners(): void {

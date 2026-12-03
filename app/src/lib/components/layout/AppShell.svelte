@@ -25,7 +25,7 @@
       </header>
     {/if}
 
-    <main class="shell-main">
+    <main class="shell-main" class:has-statusbar={Boolean(statusbar)}>
       {#if children}
         {@render children()}
       {/if}
@@ -61,6 +61,7 @@
   }
 
   .shell-column {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -68,9 +69,14 @@
   }
 
   .shell-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
     flex-shrink: 0;
-    border-bottom: 1px solid var(--border-subtle);
-    background-color: var(--bg-surface);
+    border-bottom: 1px solid var(--border-glass);
+    background-color: var(--bg-glass);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
   }
 
   .shell-main {
@@ -80,9 +86,35 @@
     overflow-x: hidden;
   }
 
+  .shell-main.has-statusbar {
+    padding-bottom: calc(var(--statusbar-height) + var(--space-3));
+  }
+
   .shell-statusbar {
-    flex-shrink: 0;
-    border-top: 1px solid var(--border-subtle);
-    background-color: var(--bg-surface);
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background-color: var(--bg-glass);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    border-top: 1px solid var(--border-glass);
+    box-shadow: var(--shadow-glass-up);
+  }
+
+  .shell-statusbar::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 18px;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      transparent,
+      color-mix(in srgb, var(--bg-canvas) 45%, transparent)
+    );
   }
 </style>

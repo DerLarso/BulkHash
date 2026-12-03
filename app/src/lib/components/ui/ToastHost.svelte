@@ -48,8 +48,10 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-md);
-    border: 1px solid var(--border-default);
-    background-color: var(--bg-elevated);
+    border: 1px solid var(--border-glass);
+    background-color: var(--bg-glass-elevated);
+    backdrop-filter: var(--blur-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
     box-shadow: var(--shadow-md);
     border-left-width: 3px;
   }

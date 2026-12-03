@@ -1,5 +1,5 @@
 /** Top-level workspace sections supported by the application architecture. */
-export type AppSection = "scanner" | "explorer" | "diff" | "settings";
+export type AppSection = "scanner" | "explorer" | "diff" | "monitor" | "settings";
 
 /** Connection lifecycle between the Svelte frontend and the Tauri Rust backend. */
 export type BackendConnectionState =

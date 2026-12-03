@@ -12,6 +12,7 @@ export const en = {
   "nav.scanner": "Scanner",
   "nav.explorer": "Explorer",
   "nav.diff": "Diff",
+  "nav.monitor": "Resources",
   "nav.settings": "Settings",
 
   // Common actions & labels
@@ -63,6 +64,26 @@ export const en = {
   "toast.regionLabel": "Notifications",
   "toast.dismiss": "Dismiss notification",
 
+  // Global status bar
+  "statusbar.ariaLabel": "Application status bar",
+  "statusbar.connecting": "Connecting…",
+  "statusbar.preview": "Preview",
+  "statusbar.error": "Backend error",
+  "statusbar.scanning": "Scanning…",
+  "statusbar.scanningPercent": "Scanning… {percent}%",
+  "statusbar.paused": "Scan paused",
+  "statusbar.sessionSummary": "{snapshots} Snapshots · {diffs} Diffs",
+  "statusbar.readLabel": "Read",
+  "statusbar.readTitle": "Current storage read speed: {speed}",
+  "statusbar.readUnavailable": "—",
+  "statusbar.cpuLabel": "CPU",
+  "statusbar.cpuPercent": "{percent}%",
+  "statusbar.cpuTitle": "Current BulkHash CPU usage: {cpu}",
+  "statusbar.cpuUnavailable": "—",
+  "statusbar.ramLabel": "RAM",
+  "statusbar.ramTitle": "Current BulkHash memory usage: {ram}",
+  "statusbar.ramUnavailable": "—",
+
   // Scanner page
   "scanner.title": "Scanner",
   "scanner.description":
@@ -74,7 +95,6 @@ export const en = {
   "scanner.activeSubtitle": "Live jobs currently tracked by the Rust backend",
   "scanner.defaultsCard.title": "Active Scan Defaults",
   "scanner.defaultsCard.subtitle": "Loaded from local settings and platform detection",
-  "scanner.defaultsCard.algorithm": "Algorithm",
   "scanner.defaultsCard.compression": "Compression level",
   "scanner.defaultsCard.threads": "Worker threads",
   "scanner.defaultsCard.threadsAuto": "Auto ({count})",
@@ -108,6 +128,32 @@ export const en = {
   "diff.identicalBadge": "Identical",
   "diff.changesSummary": "+{added} · ~{modified} · -{removed}",
 
+  // Resource Monitor page
+  "monitor.title": "Resource Monitor",
+  "monitor.description":
+    "Live BulkHash process utilization across the last {seconds} seconds.",
+  "monitor.statusLive": "Live",
+  "monitor.statusPaused": "Paused",
+  "monitor.pause": "Pause",
+  "monitor.resume": "Resume",
+  "monitor.reset": "Clear",
+  "monitor.now": "Now",
+  "monitor.peak": "Peak",
+  "monitor.average": "Avg 60s",
+  "monitor.previewTitle": "Desktop runtime required",
+  "monitor.previewDescription":
+    "Process CPU, RAM, and storage read telemetry is available when running inside Tauri (`bun run tauri dev`).",
+  "monitor.cpu.title": "CPU Usage",
+  "monitor.cpu.subtitle": "Process utilization across all cores",
+  "monitor.cpu.subtitleCores": "Normalized across {cores} logical cores",
+  "monitor.cpu.ariaLabel": "CPU utilization over the last 60 seconds",
+  "monitor.ram.title": "Memory Usage",
+  "monitor.ram.subtitle": "Resident working set (RSS) of BulkHash",
+  "monitor.ram.ariaLabel": "Memory usage over the last 60 seconds",
+  "monitor.read.title": "SSD Read Speed",
+  "monitor.read.subtitle": "Storage read throughput of the BulkHash process",
+  "monitor.read.ariaLabel": "Storage read speed over the last 60 seconds",
+
   // Settings page
   "settings.title": "Settings",
   "settings.description":
@@ -128,7 +174,6 @@ export const en = {
   "settings.storageCard.inMemory": "In-Memory",
   "settings.storageCard.path": "File path",
   "settings.storageCard.pathUnavailable": "Not persisted on disk",
-  "settings.storageCard.defaultAlgorithm": "Default algorithm",
   "settings.storageCard.defaultCompression": "Default compression",
   "settings.storageCard.recentCount": "Recent entries",
 } as const;
