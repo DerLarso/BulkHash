@@ -2,6 +2,7 @@ import { getContext, setContext } from "svelte";
 import { AppStore } from "./app.svelte";
 import { DragDropStore } from "./dragDrop.svelte";
 import { I18nStore } from "./i18n.svelte";
+import { ScanConfigStore } from "./scanConfig.svelte";
 import { SettingsStore } from "./settings.svelte";
 import { ShortcutStore } from "./shortcuts.svelte";
 import { TelemetryStore } from "./telemetry.svelte";
@@ -15,6 +16,7 @@ export interface AppStores {
   readonly app: AppStore;
   readonly dragDrop: DragDropStore;
   readonly i18n: I18nStore;
+  readonly scanConfig: ScanConfigStore;
   readonly settings: SettingsStore;
   readonly shortcuts: ShortcutStore;
   readonly telemetry: TelemetryStore;
@@ -28,6 +30,7 @@ export interface AppStores {
 export function createAppStores(): AppStores {
   const workspace = new WorkspaceStore();
   const dragDrop = new DragDropStore();
+  const scanConfig = new ScanConfigStore();
   const settings = new SettingsStore();
   const shortcuts = new ShortcutStore();
   const telemetry = new TelemetryStore();
@@ -39,6 +42,7 @@ export function createAppStores(): AppStores {
     app,
     dragDrop,
     i18n,
+    scanConfig,
     settings,
     shortcuts,
     telemetry,

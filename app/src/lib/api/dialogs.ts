@@ -352,7 +352,7 @@ export function pickSingleHashFile(defaultDirectory?: string): Promise<string | 
   });
 }
 
-/** Opens a strict single-file picker for loading a `.gitignore` / `.bulkhashignore` file. */
+/** Opens a strict single-file picker for loading a `.gitignore` file. */
 export function pickIgnoreFile(defaultDirectory?: string): Promise<string | null> {
   return pickFile({
     title: "Ignore-Datei auswählen",

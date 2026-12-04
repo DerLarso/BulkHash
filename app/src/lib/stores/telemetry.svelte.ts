@@ -178,11 +178,34 @@ export class TelemetryStore {
     });
   }
 
-  /** Appends a raw sample and trims the buffer to the rolling 60-second window. */
+  /** Appends a raw sample and trims the buffer by time so the full 60-second window is always retained. */
   pushSample(sample: TelemetrySample): void {
-    const next = [...this.samples, sample];
-    if (next.length > TELEMETRY_MAX_SAMPLES) {
-      next.splice(0, next.length - TELEMETRY_MAX_SAMPLES);
+    const minSpacingMs = TELEMETRY_SAMPLE_INTERVAL_MS * 0.4;
+    const retainWindowMs = TELEMETRY_WINDOW_SECONDS * 1_000 + TELEMETRY_SAMPLE_INTERVAL_MS * 4;
+    const hardCap = TELEMETRY_MAX_SAMPLES * 2;
+
+    const next = [...this.samples];
+    const last = next[next.length - 1];
+    if (last && sample.timestamp - last.timestamp < minSpacingMs) {
+      // Coalesce rapid ad-hoc status refreshes without shrinking the rolling time window.
+      next[next.length - 1] = {
+        ...sample,
+        timestamp: last.timestamp,
+      };
+    } else {
+      next.push(sample);
+    }
+
+    const cutoffTs = sample.timestamp - retainWindowMs;
+    let firstKeepIdx = 0;
+    while (firstKeepIdx < next.length - 2 && next[firstKeepIdx + 1].timestamp < cutoffTs) {
+      firstKeepIdx += 1;
+    }
+    if (firstKeepIdx > 0) {
+      next.splice(0, firstKeepIdx);
+    }
+    if (next.length > hardCap) {
+      next.splice(0, next.length - hardCap);
     }
     this.samples = next;
   }

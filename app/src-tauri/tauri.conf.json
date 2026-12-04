@@ -22,7 +22,6 @@
         "center": true,
         "devtools": false,
         "zoomHotkeysEnabled": false,
-        "browserAcceleratorKeys": false,
         "browserExtensionsEnabled": false,
         "allowLinkPreview": false,
         "generalAutofillEnabled": false

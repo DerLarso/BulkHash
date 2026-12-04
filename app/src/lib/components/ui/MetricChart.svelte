@@ -169,16 +169,23 @@
 
     if (plotPoints.length === 1) {
       const p = plotPoints[0];
-      const leftX = Math.max(0, p.x - 4).toFixed(2);
-      linePath = `M ${leftX} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
-      areaPath = `M ${leftX} ${baselineY} L ${leftX} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${p.y.toFixed(2)} L ${p.x.toFixed(2)} ${baselineY} Z`;
+      const yStr = p.y.toFixed(2);
+      const xStr = p.x.toFixed(2);
+      linePath = `M 0.00 ${yStr} L ${xStr} ${yStr}`;
+      areaPath = `M 0.00 ${baselineY} L 0.00 ${yStr} L ${xStr} ${yStr} L ${xStr} ${baselineY} Z`;
     } else if (plotPoints.length >= 2) {
-      linePath = plotPoints
-        .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
-        .join(" ");
       const first = plotPoints[0];
       const last = plotPoints[plotPoints.length - 1];
-      areaPath = `${linePath} L ${last.x.toFixed(2)} ${baselineY} L ${first.x.toFixed(2)} ${baselineY} Z`;
+      const segments = plotPoints
+        .map((p, idx) => `${idx === 0 && first.x <= 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
+        .join(" ");
+      if (first.x > 0) {
+        linePath = `M 0.00 ${first.y.toFixed(2)} ${segments}`;
+        areaPath = `${linePath} L ${last.x.toFixed(2)} ${baselineY} L 0.00 ${baselineY} Z`;
+      } else {
+        linePath = segments;
+        areaPath = `${linePath} L ${last.x.toFixed(2)} ${baselineY} L ${first.x.toFixed(2)} ${baselineY} Z`;
+      }
     }
 
     const startDotY = canGlide && prev ? valueToY(prev.value) : valueToY(latest.value);

@@ -7,6 +7,15 @@ export {
   type RegisteredDropZone,
 } from "./dragDrop.svelte";
 export { I18nStore } from "./i18n.svelte";
+export {
+  FALLBACK_ALGORITHMS,
+  FALLBACK_COMPRESSION_PRESETS,
+  ScanConfigStore,
+  clampCompressionLevel,
+  type HiddenFilterPreset,
+  type ScanSaveMode,
+  type ScanValidationCode,
+} from "./scanConfig.svelte";
 export { SettingsStore } from "./settings.svelte";
 export { ShortcutStore, type SetComboResult } from "./shortcuts.svelte";
 export {

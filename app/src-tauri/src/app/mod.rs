@@ -113,19 +113,6 @@ pub fn prepare_runtime_environment() {
         if !is_single_threaded_process() {
             return;
         }
-
-        let wayland_active =
-            std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
-        let explicit_sync_override = std::env::var_os(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR).is_some();
-
-        if wayland_active && !explicit_sync_override {
-            // SAFETY: Verified above via `/proc/self` that this process currently has a single
-            // thread, so mutating the process environment cannot race with concurrent readers.
-            unsafe {
-                std::env::set_var(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR, "1");
-            }
-        }
-
         // Route `GtkFileChooserNative` through XDG Desktop Portal so desktop environments such as
         // KDE Plasma (Dolphin/KFileWidget) and GNOME present their native file dialogs with
         // editable path bars and portal/KIO mounts, while GTK3 falls back automatically if no
