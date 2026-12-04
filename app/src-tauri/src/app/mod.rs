@@ -6,10 +6,8 @@ pub mod notifications;
 pub mod settings;
 pub mod state;
 
-pub use commands::dialog::{
-    DialogBackend, NativeDialogMode, NativeDialogSpec, RawDialogResult,
-};
 pub use crate::core::scan_control::{ScanProgressPhase, ScanProgressSnapshot};
+pub use commands::dialog::{DialogBackend, NativeDialogMode, NativeDialogSpec, RawDialogResult};
 pub use events::{
     DEFAULT_PROGRESS_EMIT_INTERVAL, MAX_PROGRESS_EMIT_INTERVAL, MIN_PROGRESS_EMIT_INTERVAL,
     ProgressCalculator, SCAN_PROGRESS_EVENT, ScanProgressEvent, ScanProgressSession,
@@ -28,8 +26,8 @@ pub use file_association::{
 pub use info::{
     AlgorithmDescriptor, AppDirectories, AppIdentity, AppInfo, AppStatus,
     CompressionPresetDescriptor, DEFAULT_APP_IDENTIFIER, FormatCapabilities,
-    GTK_USE_PORTAL_ENV_VAR, MAIN_WINDOW_LABEL, PlatformInfo, SNAPSHOT_FILE_EXTENSION,
-    WEBKIT_DMABUF_ENV_VAR,
+    GTK_USE_PORTAL_ENV_VAR, MAIN_WINDOW_LABEL, NV_DISABLE_EXPLICIT_SYNC_ENV_VAR, PlatformInfo,
+    SNAPSHOT_FILE_EXTENSION,
 };
 pub use notifications::{
     DEFAULT_NOTIFICATION_MIN_DURATION_MS, MAX_NOTIFICATION_BODY_LEN,
@@ -46,8 +44,8 @@ pub use settings::{
     DiffViewMode, MAX_DEFAULT_IGNORE_PATTERNS, MAX_DEFAULT_THREAD_COUNT, MAX_IGNORE_PATTERN_LEN,
     MAX_RECENT_FILES_LIMIT, MAX_RECENT_LABEL_LEN, RecentEntryKind, RecentFileEntry,
     SETTINGS_CHANGED_EVENT, SETTINGS_FILE_NAME, SettingsLoadOutcome, ThemeMode,
-    clamp_max_recent_files, load_settings_from_path, normalize_thread_count,
-    save_settings_to_path, validate_default_ignore_patterns, validate_optional_settings_path,
+    clamp_max_recent_files, load_settings_from_path, normalize_thread_count, save_settings_to_path,
+    validate_default_ignore_patterns, validate_optional_settings_path,
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
@@ -118,13 +116,13 @@ pub fn prepare_runtime_environment() {
 
         let wayland_active =
             std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
-        let dmabuf_override = std::env::var_os(WEBKIT_DMABUF_ENV_VAR).is_some();
+        let explicit_sync_override = std::env::var_os(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR).is_some();
 
-        if wayland_active && !dmabuf_override {
+        if wayland_active && !explicit_sync_override {
             // SAFETY: Verified above via `/proc/self` that this process currently has a single
             // thread, so mutating the process environment cannot race with concurrent readers.
             unsafe {
-                std::env::set_var(WEBKIT_DMABUF_ENV_VAR, "1");
+                std::env::set_var(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR, "1");
             }
         }
 
@@ -283,7 +281,12 @@ pub fn build_app<R: tauri::Runtime>(
     builder: tauri::Builder<R>,
     context: tauri::Context<R>,
 ) -> Result<tauri::App<R>, BulkHashError> {
-    build_app_with_options(builder, context, AppState::new(), AppSetupOptions::default())
+    build_app_with_options(
+        builder,
+        context,
+        AppState::new(),
+        AppSetupOptions::default(),
+    )
 }
 
 /// Builds a configured `BulkHash` Tauri [`tauri::App`] with a custom initial [`AppState`].

@@ -20,7 +20,7 @@ pub const SNAPSHOT_FILE_EXTENSION: &str = "hashed";
 pub const DEFAULT_APP_IDENTIFIER: &str = "de.derlarso.BulkHash";
 
 /// Linux `WebKitGTK` environment variable used to avoid DMABUF rendering crashes under Wayland.
-pub const WEBKIT_DMABUF_ENV_VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+pub const NV_DISABLE_EXPLICIT_SYNC_ENV_VAR: &str = "__NV_DISABLE_EXPLICIT_SYNC";
 
 /// Linux `GTK3` environment variable that routes `GtkFileChooserNative` through XDG Desktop Portal
 /// (opening native KDE/Dolphin or GNOME file dialogs with editable path bars and portal mounts).
@@ -92,7 +92,7 @@ impl PlatformInfo {
         let default_rayon_threads = rayon::current_num_threads();
         let wayland_detected = cfg!(target_os = "linux")
             && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|val| !val.is_empty());
-        let webkit_dmabuf_disabled = std::env::var_os(WEBKIT_DMABUF_ENV_VAR)
+        let webkit_dmabuf_disabled = std::env::var_os(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR)
             .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"));
 
         Self {
@@ -443,10 +443,16 @@ pub fn current_process_cpu_time() -> Option<Duration> {
         // SAFETY: `getrusage` succeeded and initialized `usage`.
         let usage = unsafe { usage.assume_init() };
         let user_secs = u64::try_from(usage.ru_utime.tv_sec).ok()?;
-        let user_nanos = u32::try_from(usage.ru_utime.tv_usec).ok()?.checked_mul(1_000)?;
+        let user_nanos = u32::try_from(usage.ru_utime.tv_usec)
+            .ok()?
+            .checked_mul(1_000)?;
         let sys_secs = u64::try_from(usage.ru_stime.tv_sec).ok()?;
-        let sys_nanos = u32::try_from(usage.ru_stime.tv_usec).ok()?.checked_mul(1_000)?;
-        Some(Duration::new(user_secs, user_nanos).saturating_add(Duration::new(sys_secs, sys_nanos)))
+        let sys_nanos = u32::try_from(usage.ru_stime.tv_usec)
+            .ok()?
+            .checked_mul(1_000)?;
+        Some(
+            Duration::new(user_secs, user_nanos).saturating_add(Duration::new(sys_secs, sys_nanos)),
+        )
     }
 
     #[cfg(target_os = "windows")]
