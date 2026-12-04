@@ -533,6 +533,7 @@
 
     {#if activeRecentList.length === 0}
       <EmptyState
+        compact
         title={i18n.t("dashboard.recent.emptyTitle")}
         description={i18n.t("dashboard.recent.emptyDescription")}
       >
@@ -703,7 +704,7 @@
   .dashboard-stack {
     display: flex;
     flex-direction: column;
-    gap: var(--space-5);
+    gap: var(--space-4);
   }
 
   /* Quick-start tiles */
@@ -717,8 +718,8 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: var(--space-3);
-    padding: var(--space-4);
+    gap: 10px;
+    padding: 14px var(--space-4);
     border-radius: var(--radius-lg);
     border: 1px solid var(--border-subtle);
     background-color: var(--bg-surface);
@@ -758,8 +759,8 @@
   }
 
   .tile-icon {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border-radius: var(--radius-md);
     display: inline-flex;
     align-items: center;

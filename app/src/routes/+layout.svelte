@@ -5,7 +5,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, type Snippet } from "svelte";
-  import { getSectionHref, resolveSectionFromPath } from "#lib";
+  import { attachDesktopHardening, getSectionHref, resolveSectionFromPath } from "#lib";
   import type { AppLocale, ThemeMode } from "#lib/api";
   import {
     AppShell,
@@ -58,6 +58,7 @@
       () => activeSection,
       () => isMacPlatform(app.info?.platform.os),
     );
+    const detachDesktopHardening = attachDesktopHardening();
     const unbindBuiltins = [
       shortcuts.bind("nav.dashboard", () => void goto(getSectionHref("dashboard"))),
       shortcuts.bind("nav.scanner", () => void goto(getSectionHref("scanner"))),
@@ -69,6 +70,7 @@
     ];
 
     return () => {
+      detachDesktopHardening();
       detachShortcuts();
       for (const unbind of unbindBuiltins) {
         unbind();

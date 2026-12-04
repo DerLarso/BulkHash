@@ -5,14 +5,20 @@
     title: string;
     description?: string;
     tone?: "neutral" | "error";
+    compact?: boolean;
     icon?: Snippet;
     actions?: Snippet;
   }
 
-  let { title, description, tone = "neutral", icon, actions }: Props = $props();
+  let { title, description, tone = "neutral", compact = false, icon, actions }: Props = $props();
 </script>
 
-<div class="empty-state" class:is-error={tone === "error"} role={tone === "error" ? "alert" : undefined}>
+<div
+  class="empty-state"
+  class:is-error={tone === "error"}
+  class:is-compact={compact}
+  role={tone === "error" ? "alert" : undefined}
+>
   {#if icon}
     <div class="empty-icon" aria-hidden="true">
       {@render icon()}
@@ -41,6 +47,10 @@
     border-radius: var(--radius-lg);
     border: 1px dashed var(--border-default);
     background-color: var(--bg-surface);
+  }
+
+  .empty-state.is-compact {
+    padding: var(--space-5);
   }
 
   .empty-state.is-error {
@@ -88,5 +98,9 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: var(--space-2);
+  }
+
+  .empty-state.is-compact .empty-actions {
+    margin-top: var(--space-2);
   }
 </style>

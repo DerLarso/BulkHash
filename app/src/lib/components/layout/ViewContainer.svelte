@@ -21,7 +21,7 @@
   .view-container {
     width: 100%;
     margin: 0 auto;
-    padding: var(--space-6) var(--space-6) var(--space-10);
+    padding: var(--space-5) var(--space-6);
   }
 
   .width-narrow {

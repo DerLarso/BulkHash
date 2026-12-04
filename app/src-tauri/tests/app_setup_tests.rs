@@ -150,6 +150,12 @@ fn mock_tauri_app_setup_initializes_real_config_state_and_main_window() {
         assert_eq!(app_handle.config().app.windows[0].title, "BulkHash");
         assert_eq!(app_handle.config().app.windows[0].min_width, Some(800.0));
         assert_eq!(app_handle.config().app.windows[0].min_height, Some(540.0));
+        assert_eq!(app_handle.config().app.windows[0].devtools, Some(false));
+        assert!(!app_handle.config().app.windows[0].zoom_hotkeys_enabled);
+        assert!(!app_handle.config().app.windows[0].browser_accelerator_keys);
+        assert!(!app_handle.config().app.windows[0].browser_extensions_enabled);
+        assert!(!app_handle.config().app.windows[0].allow_link_preview);
+        assert!(!app_handle.config().app.windows[0].general_autofill_enabled);
 
         let state = app_handle.state::<AppState>();
         assert!(state.is_initialized());

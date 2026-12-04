@@ -84,6 +84,7 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    overscroll-behavior: none;
   }
 
   .shell-main.has-statusbar {

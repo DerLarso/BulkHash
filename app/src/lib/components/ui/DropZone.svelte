@@ -336,7 +336,7 @@
 
   .dropzone.variant-compact {
     flex-wrap: wrap;
-    padding: var(--space-4) var(--space-5);
+    padding: var(--space-3) var(--space-4);
   }
 
   .dropzone:hover:not(.is-disabled) {
@@ -387,6 +387,10 @@
     flex-direction: column;
   }
 
+  .dropzone.variant-compact .dropzone-main {
+    flex: 1 1 260px;
+  }
+
   .dropzone-icon {
     width: 40px;
     height: 40px;
@@ -406,6 +410,11 @@
   .dropzone.variant-default .dropzone-icon {
     width: 46px;
     height: 46px;
+  }
+
+  .dropzone.variant-compact .dropzone-icon {
+    width: 36px;
+    height: 36px;
   }
 
   .dropzone.is-hovered .dropzone-icon {
