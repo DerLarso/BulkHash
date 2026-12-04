@@ -301,6 +301,13 @@
           {@const percent = progress ? Math.max(0, Math.min(100, Math.round(progress.percent))) : null}
           {@const isIndeterminate = percent === null || Boolean(progress?.indeterminate)}
           {@const isPaused = scan.state === "Paused"}
+          {@const etaText =
+            !isPaused &&
+            progress?.eta_seconds != null &&
+            Number.isFinite(progress.eta_seconds) &&
+            progress.eta_seconds >= 0
+              ? i18n.formatDurationSeconds(progress.eta_seconds)
+              : ""}
           <li class="active-scan-row">
             <div class="active-scan-top">
               <div class="item-main">
@@ -355,6 +362,9 @@
               <span>{progress?.phase ?? scan.phase}</span>
               {#if progress && progress.bytes_per_second > 0}
                 <span>{i18n.formatBytesPerSecond(progress.bytes_per_second)}</span>
+              {/if}
+              {#if etaText}
+                <span>{i18n.t("scanner.active.etaRemaining", { eta: etaText })}</span>
               {/if}
               {#if !isIndeterminate}
                 <span class="progress-percent">{percent}%</span>

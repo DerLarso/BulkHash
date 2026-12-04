@@ -217,6 +217,7 @@ export const en = {
   "scanner.active.pause": "Pause",
   "scanner.active.resume": "Resume",
   "scanner.active.cancel": "Cancel",
+  "scanner.active.etaRemaining": "{eta} left",
   "scanner.active.filesProgress": "{completed} / {total} files",
   "scanner.active.controlErrorTitle": "Scan control failed",
   "scanner.targetCard.title": "Selected Scan Target",

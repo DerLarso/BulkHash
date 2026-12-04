@@ -5,6 +5,7 @@ import {
   formatBytes,
   formatBytesPerSecond,
   formatDateTime,
+  formatDurationSeconds,
   formatNumber,
   formatRelativeTime,
   isAppLocale,
@@ -87,6 +88,11 @@ export class I18nStore {
   /** Formats a byte-per-second rate using the active locale's conventions (e.g. `485 MB/s`). */
   formatBytesPerSecond(bytesPerSecond: number): string {
     return formatBytesPerSecond(this.locale, bytesPerSecond);
+  }
+
+  /** Formats a duration in seconds into a concise string (e.g. `14s`, `2m 05s`, `1h 12m`). */
+  formatDurationSeconds(seconds: number): string {
+    return formatDurationSeconds(seconds);
   }
 
   /** Formats a timestamp as localized relative time (or short date beyond 7 days). */

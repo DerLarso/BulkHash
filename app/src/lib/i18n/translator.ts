@@ -141,6 +141,31 @@ export function formatBytesPerSecond(locale: AppLocale, bytesPerSecond: number):
   return `${formatBytes(locale, bytesPerSecond)}/s`;
 }
 
+/** Formats a duration in seconds into a concise human-readable string (e.g. `< 1s`, `18s`, `2m 14s`, `1h 05m`). */
+export function formatDurationSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return "";
+  }
+  if (seconds === 0) {
+    return "0s";
+  }
+  if (seconds < 1) {
+    return "< 1s";
+  }
+  const totalSeconds = Math.ceil(seconds);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const remSeconds = totalSeconds % 60;
+  if (totalMinutes < 60) {
+    return remSeconds > 0 ? `${totalMinutes}m ${remSeconds}s` : `${totalMinutes}m`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const remMinutes = totalMinutes % 60;
+  return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
+}
+
 /**
  * Formats a timestamp relative to `nowMs` (e.g. `"vor 5 Minuten"` / `"5 minutes ago"`,
  * `"gestern"` / `"yesterday"`) when within the last 7 days, falling back to a concise date.

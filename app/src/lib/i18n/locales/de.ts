@@ -222,6 +222,7 @@ export const de: TranslationCatalog = {
   "scanner.active.pause": "Pausieren",
   "scanner.active.resume": "Fortsetzen",
   "scanner.active.cancel": "Abbrechen",
+  "scanner.active.etaRemaining": "Noch {eta}",
   "scanner.active.filesProgress": "{completed} / {total} Dateien",
   "scanner.active.controlErrorTitle": "Scan-Steuerung fehlgeschlagen",
   "scanner.targetCard.title": "Ausgewähltes Scan-Ziel",
