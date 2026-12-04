@@ -14,7 +14,7 @@
   import { getAppStores, type ScanValidationCode } from "../../stores";
   import { formatAlgorithmName, getBaseName } from "../../utils/paths";
   import ScanConfigurator from "../scanner/ScanConfigurator.svelte";
-  import { Badge, Button, Card, DropZone, SectionHeader } from "../ui";
+  import { Badge, Button, Card, DropZone, SectionHeader, SnapshotMetadataCard } from "../ui";
 
   const { app, i18n, scanConfig, settings, workspace } = getAppStores();
 
@@ -378,12 +378,17 @@
 
   {#if scanConfig.lastDirectoryResult}
     {@const res = scanConfig.lastDirectoryResult}
-    <Card
+    <SnapshotMetadataCard
       title={i18n.t("scanner.result.directoryTitle")}
-      subtitle={i18n.t("scanner.result.directorySubtitle", {
-        name: res.root_name,
-        algorithm: formatAlgo(res.meta.algorithm),
-      })}
+      rootName={res.root_name}
+      meta={res.meta}
+      treeHash={res.tree_hash}
+      fileCount={res.file_count}
+      hashedFileCount={res.hashed_file_count}
+      errorCount={res.error_count}
+      totalSize={res.total_size}
+      archivePath={res.saved_path}
+      skippedCount={res.ignored_count + res.hidden_skipped_count}
     >
       {#snippet actions()}
         {#if res.snapshot_id != null}
@@ -405,56 +410,7 @@
           {i18n.t("scanner.result.dismiss")}
         </Button>
       {/snippet}
-
-      <div class="result-grid">
-        <div class="result-stat">
-          <span class="result-label">{i18n.t("scanner.result.filesHashed")}</span>
-          <span class="result-value mono">
-            {i18n.formatNumber(res.hashed_file_count)} / {i18n.formatNumber(res.file_count)}
-          </span>
-        </div>
-        <div class="result-stat">
-          <span class="result-label">{i18n.t("scanner.result.totalSize")}</span>
-          <span class="result-value mono">{i18n.formatBytes(res.total_size)}</span>
-        </div>
-        <div class="result-stat">
-          <span class="result-label">{i18n.t("scanner.result.skipped")}</span>
-          <span class="result-value mono">
-            {i18n.formatNumber(res.ignored_count + res.hidden_skipped_count)}
-          </span>
-        </div>
-        <div class="result-stat">
-          <span class="result-label">{i18n.t("scanner.result.errors")}</span>
-          <span class="result-value mono" class:is-danger={res.error_count > 0}>
-            {i18n.formatNumber(res.error_count)}
-          </span>
-        </div>
-      </div>
-
-      <dl class="kv-list result-kv">
-        {#if res.saved_path}
-          <div class="kv-row">
-            <dt>{i18n.t("scanner.result.savedPath")}</dt>
-            <dd class="path-dd">
-              <code class="path-code" title={res.saved_path}>{res.saved_path}</code>
-            </dd>
-          </div>
-        {/if}
-        <div class="kv-row">
-          <dt>{i18n.t("scanner.result.treeHash")}</dt>
-          <dd class="hash-dd">
-            <code class="hash-code">{res.tree_hash}</code>
-            <Button
-              variant="ghost"
-              size="sm"
-              onclick={() => void handleCopyDigest(res.tree_hash)}
-            >
-              {copiedHash ? i18n.t("scanner.result.copied") : i18n.t("scanner.result.copyHash")}
-            </Button>
-          </dd>
-        </div>
-      </dl>
-    </Card>
+    </SnapshotMetadataCard>
   {:else if scanConfig.lastSingleFileResult}
     {@const res = scanConfig.lastSingleFileResult}
     <Card
@@ -697,46 +653,10 @@
     font-weight: 600;
   }
 
-  .result-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: var(--space-2);
-    margin-bottom: var(--space-3);
-  }
-
-  .result-stat {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: var(--space-3);
-    border-radius: var(--radius-md);
-    background-color: var(--bg-subtle);
-  }
-
-  .result-label {
-    font-size: var(--text-xs);
-    color: var(--text-muted);
-  }
-
-  .result-value {
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .result-value.is-danger {
-    color: var(--tone-danger);
-  }
-
   .kv-list {
     margin: 0;
     display: flex;
     flex-direction: column;
-  }
-
-  .result-kv {
-    border-top: 1px solid var(--border-subtle);
-    padding-top: var(--space-2);
   }
 
   .kv-row {
@@ -764,10 +684,6 @@
     font-weight: 500;
     color: var(--text-primary);
     text-align: right;
-  }
-
-  .path-dd {
-    overflow: hidden;
   }
 
   .hash-dd {

@@ -1352,8 +1352,13 @@ impl AppState {
     ///
     /// Returns [`BulkHashError::SnapshotNotFound`] if no loaded snapshot matches `snapshot_id`.
     pub fn remove_snapshot(&self, snapshot_id: u64) -> Result<(), BulkHashError> {
-        let mut store = self.lock_snapshots();
-        if store.entries.remove(&snapshot_id).is_some() {
+        let removed = {
+            let mut store = self.lock_snapshots();
+            store.entries.remove(&snapshot_id)
+        };
+        if let Some(record) = removed {
+            drop(record);
+            reclaim_unused_heap();
             Ok(())
         } else {
             Err(BulkHashError::SnapshotNotFound(snapshot_id))
@@ -1362,9 +1367,15 @@ impl AppState {
 
     /// Clears all loaded snapshots from session memory and returns how many were removed.
     pub fn clear_snapshots(&self) -> usize {
-        let mut store = self.lock_snapshots();
-        let count = store.entries.len();
-        store.entries.clear();
+        let drained = {
+            let mut store = self.lock_snapshots();
+            std::mem::take(&mut store.entries)
+        };
+        let count = drained.len();
+        drop(drained);
+        if count > 0 {
+            reclaim_unused_heap();
+        }
         count
     }
 
@@ -1560,8 +1571,13 @@ impl AppState {
     ///
     /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
     pub fn remove_diff(&self, diff_id: u64) -> Result<(), BulkHashError> {
-        let mut store = self.lock_diffs();
-        if store.entries.remove(&diff_id).is_some() {
+        let removed = {
+            let mut store = self.lock_diffs();
+            store.entries.remove(&diff_id)
+        };
+        if let Some(record) = removed {
+            drop(record);
+            reclaim_unused_heap();
             Ok(())
         } else {
             Err(BulkHashError::DiffNotFound(diff_id))
@@ -1570,9 +1586,15 @@ impl AppState {
 
     /// Clears all loaded [`TreeDiff`] sessions from memory and returns how many were removed.
     pub fn clear_diffs(&self) -> usize {
-        let mut store = self.lock_diffs();
-        let count = store.entries.len();
-        store.entries.clear();
+        let drained = {
+            let mut store = self.lock_diffs();
+            std::mem::take(&mut store.entries)
+        };
+        let count = drained.len();
+        drop(drained);
+        if count > 0 {
+            reclaim_unused_heap();
+        }
         count
     }
 
@@ -1662,5 +1684,21 @@ impl AppState {
     #[must_use]
     pub fn pending_startup_paths_count(&self) -> usize {
         self.lock_open_files().len()
+    }
+}
+
+/// Hints the OS allocator to release unused free-list pages back to the kernel so process RSS
+/// drops promptly after unloading large snapshot trees or diff sessions.
+pub(crate) fn reclaim_unused_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> libc::c_int;
+        }
+        // SAFETY: `malloc_trim(0)` is a standard glibc call that trims free heap pages across
+        // arenas back to the OS without affecting any live allocations.
+        unsafe {
+            let _ = malloc_trim(0);
+        }
     }
 }

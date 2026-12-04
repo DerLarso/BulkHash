@@ -5,6 +5,7 @@ import {
   formatBytes,
   formatBytesPerSecond,
   formatDateTime,
+  formatDurationMs,
   formatDurationSeconds,
   formatNumber,
   formatRelativeTime,
@@ -93,6 +94,11 @@ export class I18nStore {
   /** Formats a duration in seconds into a concise string (e.g. `14s`, `2m 05s`, `1h 12m`). */
   formatDurationSeconds(seconds: number): string {
     return formatDurationSeconds(seconds);
+  }
+
+  /** Formats a duration in milliseconds into a concise string (e.g. `42 ms`, `1.4 s`, `2m 15s`). */
+  formatDurationMs(ms: number): string {
+    return formatDurationMs(this.locale, ms);
   }
 
   /** Formats a timestamp as localized relative time (or short date beyond 7 days). */

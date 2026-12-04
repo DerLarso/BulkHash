@@ -1,8 +1,128 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { closeSnapshot, formatSnapshotError, getSnapshotDetails, isTauriRuntime } from "../../api";
   import { getAppStores } from "../../stores";
-  import { Badge, Card, DropZone, SectionHeader } from "../ui";
+  import type { SnapshotDetailsResponse } from "../../types";
+  import { formatAlgorithmName, getBaseName } from "../../utils/paths";
+  import { Button, Card, DropZone, SectionHeader, SnapshotMetadataCard } from "../ui";
 
-  const { i18n, workspace } = getAppStores();
+  const { app, i18n, shortcuts, workspace } = getAppStores();
+
+  let detailsCache = $state<Record<number, SnapshotDetailsResponse>>({});
+  let infoSnapshotId = $state<number | null>(null);
+  let loadingSnapshotId = $state<number | null>(null);
+  let detailsError = $state<string | null>(null);
+  let closingSnapshotId = $state<number | null>(null);
+
+  let detailsRequestSeq = 0;
+
+  const activeSnapshotId = $derived(
+    workspace.selectedSnapshotId ?? workspace.loadedSnapshots[0]?.snapshot_id ?? null,
+  );
+
+  const infoDetails = $derived<SnapshotDetailsResponse | null>(
+    infoSnapshotId !== null ? (detailsCache[infoSnapshotId] ?? null) : null,
+  );
+
+  // Keep a snapshot selected whenever at least one is loaded.
+  $effect(() => {
+    if (workspace.selectedSnapshotId === null && workspace.loadedSnapshots.length > 0) {
+      workspace.selectSnapshot(workspace.loadedSnapshots[0].snapshot_id);
+    }
+  });
+
+  // Drop cached details (and close modal if needed) when snapshots are removed.
+  $effect(() => {
+    const activeIds = new Set(workspace.loadedSnapshots.map((snap) => snap.snapshot_id));
+    if (infoSnapshotId !== null && !activeIds.has(infoSnapshotId)) {
+      infoSnapshotId = null;
+    }
+    const cachedIds = Object.keys(detailsCache).map(Number);
+    if (cachedIds.some((id) => !activeIds.has(id))) {
+      const next: Record<number, SnapshotDetailsResponse> = {};
+      for (const id of cachedIds) {
+        if (activeIds.has(id)) {
+          next[id] = detailsCache[id];
+        }
+      }
+      detailsCache = next;
+    }
+  });
+
+  function openSnapshotInfo(snapshotId: number) {
+    workspace.selectSnapshot(snapshotId);
+    infoSnapshotId = snapshotId;
+    detailsError = null;
+
+    if (!isTauriRuntime() || detailsCache[snapshotId]) {
+      loadingSnapshotId = null;
+      return;
+    }
+
+    const requestId = ++detailsRequestSeq;
+    loadingSnapshotId = snapshotId;
+
+    void getSnapshotDetails(snapshotId)
+      .then((details) => {
+        if (requestId !== detailsRequestSeq) {
+          return;
+        }
+        detailsCache = { ...detailsCache, [snapshotId]: details };
+        loadingSnapshotId = null;
+      })
+      .catch((err) => {
+        if (requestId !== detailsRequestSeq) {
+          return;
+        }
+        loadingSnapshotId = null;
+        detailsError = formatSnapshotError(err);
+      });
+  }
+
+  function closeInfoModal() {
+    infoSnapshotId = null;
+    detailsError = null;
+  }
+
+  function handleBackdropClick(event: MouseEvent) {
+    if (event.target === event.currentTarget) {
+      closeInfoModal();
+    }
+  }
+
+  async function handleCloseSnapshot(snapshotId: number) {
+    if (closingSnapshotId !== null || !isTauriRuntime()) {
+      return;
+    }
+    closingSnapshotId = snapshotId;
+    try {
+      await closeSnapshot(snapshotId);
+      const nextCache = { ...detailsCache };
+      delete nextCache[snapshotId];
+      detailsCache = nextCache;
+      if (infoSnapshotId === snapshotId) {
+        infoSnapshotId = null;
+      }
+      await app.refreshStatus();
+    } catch (err) {
+      workspace.notify({
+        tone: "danger",
+        title: i18n.t("explorer.closeErrorTitle"),
+        message: formatSnapshotError(err),
+      });
+    } finally {
+      closingSnapshotId = null;
+    }
+  }
+
+  onMount(() => {
+    return shortcuts.bind("action.cancel", () => {
+      if (infoSnapshotId === null) {
+        return false;
+      }
+      closeInfoModal();
+    });
+  });
 </script>
 
 <SectionHeader title={i18n.t("explorer.title")} description={i18n.t("explorer.description")} />
@@ -22,36 +142,133 @@
     >
       <ul class="item-list">
         {#each workspace.loadedSnapshots as snap (snap.snapshot_id)}
-          {@const selected = workspace.selectedSnapshotId === snap.snapshot_id}
-          <li>
+          {@const selected = activeSnapshotId === snap.snapshot_id}
+          {@const displayName = snap.source_path
+            ? getBaseName(snap.source_path)
+            : (detailsCache[snap.snapshot_id]?.root_name ?? `#${snap.snapshot_id}`)}
+          <li class="item-row" class:is-selected={selected}>
             <button
               type="button"
-              class="item-row"
-              class:is-selected={selected}
+              class="item-select"
               onclick={() => workspace.selectSnapshot(snap.snapshot_id)}
             >
               <span class="item-main">
-                <code class="path-code">{snap.source_path ?? `#${snap.snapshot_id}`}</code>
+                <span class="snap-name">{displayName}</span>
                 <span class="meta">
                   {i18n.t("explorer.filesCount", { count: i18n.formatNumber(snap.files_hashed) })}
                   {#if snap.algorithm}
-                    · <span class="mono">{snap.algorithm}</span>
+                    · <span class="mono">
+                      {formatAlgorithmName(snap.algorithm, app.info?.capabilities.supported_algorithms)}
+                    </span>
                   {/if}
                   · <span class="mono">v{snap.version}</span>
                 </span>
               </span>
-              <Badge tone={snap.encrypted ? "info" : "neutral"}>
-                {snap.encrypted
-                  ? i18n.t("explorer.encryptedBadge")
-                  : i18n.t("explorer.unencryptedBadge")}
-              </Badge>
             </button>
+
+            <div class="row-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={`${i18n.t("explorer.infoAction")} (${displayName})`}
+                onclick={() => openSnapshotInfo(snap.snapshot_id)}
+              >
+                <svg
+                  class="info-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 16v-4" />
+                  <path d="M12 8h.01" />
+                </svg>
+                <span>{i18n.t("explorer.infoAction")}</span>
+              </Button>
+
+              <button
+                type="button"
+                class="unload-btn"
+                title={i18n.t("explorer.closeSnapshot")}
+                aria-label={`${i18n.t("explorer.closeSnapshot")} (${displayName})`}
+                disabled={closingSnapshotId !== null}
+                onclick={() => void handleCloseSnapshot(snap.snapshot_id)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <line x1="18" x2="6" y1="6" y2="18" />
+                  <line x1="6" x2="18" y1="6" y2="18" />
+                </svg>
+              </button>
+            </div>
           </li>
         {/each}
       </ul>
     </Card>
   {/if}
 </div>
+
+{#if infoSnapshotId !== null}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="modal-backdrop" onclick={handleBackdropClick}>
+    <div
+      class="modal-container"
+      role="dialog"
+      aria-modal="true"
+      aria-label={i18n.t("explorer.infoDialogLabel")}
+    >
+      {#if infoDetails}
+        <SnapshotMetadataCard
+          rootName={infoDetails.root_name}
+          meta={infoDetails.meta}
+          treeHash={infoDetails.summary.tree_hash}
+          fileCount={infoDetails.file_count}
+          hashedFileCount={infoDetails.hashed_file_count}
+          errorCount={infoDetails.error_count}
+          totalSize={infoDetails.total_size}
+          archivePath={infoDetails.summary.source_path}
+          encrypted={infoDetails.summary.encrypted}
+        >
+          {#snippet actions()}
+            <Button variant="ghost" size="sm" onclick={closeInfoModal}>
+              {i18n.t("common.close")}
+            </Button>
+          {/snippet}
+        </SnapshotMetadataCard>
+      {:else if loadingSnapshotId !== null}
+        <Card title={i18n.t("explorer.infoDialogLabel")}>
+          {#snippet actions()}
+            <Button variant="ghost" size="sm" onclick={closeInfoModal}>
+              {i18n.t("common.close")}
+            </Button>
+          {/snippet}
+          <p class="status-note">{i18n.t("explorer.detailsLoading")}</p>
+        </Card>
+      {:else if detailsError}
+        <Card title={i18n.t("explorer.detailsErrorTitle")}>
+          {#snippet actions()}
+            <Button variant="ghost" size="sm" onclick={closeInfoModal}>
+              {i18n.t("common.close")}
+            </Button>
+          {/snippet}
+          <p class="error-note" role="alert">{detailsError}</p>
+        </Card>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 <style>
   .explorer-stack {
@@ -74,11 +291,10 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: var(--space-3);
+    padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
     border: 1px solid transparent;
     background-color: var(--bg-subtle);
-    text-align: left;
     transition:
       background-color var(--transition-fast),
       border-color var(--transition-fast);
@@ -93,6 +309,19 @@
     background-color: var(--accent-soft);
   }
 
+  .item-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: var(--space-1) 0;
+    border: none;
+    background: transparent;
+    text-align: left;
+  }
+
+  .item-select:focus-visible {
+    box-shadow: none;
+  }
+
   .item-main {
     min-width: 0;
     display: flex;
@@ -100,8 +329,9 @@
     gap: 2px;
   }
 
-  .path-code {
-    font-size: var(--text-xs);
+  .snap-name {
+    font-size: var(--text-sm);
+    font-weight: 600;
     color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -111,5 +341,118 @@
   .meta {
     font-size: var(--text-xs);
     color: var(--text-muted);
+  }
+
+  .row-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex-shrink: 0;
+  }
+
+  .info-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  .unload-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast),
+      color var(--transition-fast),
+      opacity var(--transition-fast);
+  }
+
+  .unload-btn:hover:not(:disabled) {
+    background-color: var(--tone-danger-bg);
+    border-color: var(--tone-danger-border);
+    color: var(--tone-danger);
+  }
+
+  .unload-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .unload-btn svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-5);
+    background-color: color-mix(in srgb, var(--bg-canvas) 54%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    animation: modal-fade-in 150ms ease;
+  }
+
+  .modal-container {
+    width: 100%;
+    max-width: 680px;
+    max-height: calc(100vh - var(--space-10));
+    overflow-y: auto;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    animation: modal-scale-in 170ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .status-note {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+  }
+
+  .error-note {
+    font-size: var(--text-xs);
+    color: var(--tone-danger);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background-color: var(--tone-danger-bg);
+    border: 1px solid var(--tone-danger-border);
+  }
+
+  @keyframes modal-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes modal-scale-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .modal-backdrop,
+    .modal-container {
+      animation: none;
+    }
   }
 </style>

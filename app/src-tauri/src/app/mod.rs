@@ -124,6 +124,16 @@ pub fn prepare_runtime_environment() {
                 std::env::set_var(GTK_USE_PORTAL_ENV_VAR, "1");
             }
         }
+        #[cfg(target_env = "gnu")]
+        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+            // Cap glibc malloc arenas so repeated Rayon / tokio-blocking scan-and-unload cycles
+            // reuse memory instead of accumulating fragmented per-thread arenas in RSS.
+            // SAFETY: `mallopt` with `M_ARENA_MAX` is a standard glibc tuning call invoked before
+            // worker threads are spawned.
+            unsafe {
+                let _ = libc::mallopt(libc::M_ARENA_MAX, 4);
+            }
+        }
     }
 }
 

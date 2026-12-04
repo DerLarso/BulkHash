@@ -11,7 +11,7 @@ use crate::app::{
     events::ScanProgressSession,
     notifications::{ScanCompletionNotice, notify_scan_outcome},
     settings::RecentFileEntry,
-    state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex},
+    state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex, reclaim_unused_heap},
 };
 use crate::core::{
     hash_manager::HashAlgorithm,
@@ -171,6 +171,16 @@ pub async fn scan_directory<R: tauri::Runtime>(
         control.set_phase(ScanProgressPhase::Finalizing);
 
         let tree = DirectoryNode::build_tree(scanner.get_path(), scanner.get_list());
+        let total_size = scanner.get_total_size();
+        let ignored_count = scanner.get_ignored_count();
+        let hidden_skipped_count = scanner.get_hidden_skipped_count();
+        let paused_time = scanner.get_paused_time();
+        let files_counted = scanner.get_hash_manager().get_files_counted();
+        let hash_time = scanner.get_hash_time();
+        // Release the flat `Vec<FileInfo>` before building the subtree index and saving so peak
+        // memory stays low and temporary scan buffers can be reclaimed promptly.
+        drop(scanner);
+
         let (subtree_index, counts) = if store_in_session {
             let index = SnapshotSubtreeIndex::build(&tree);
             let counts = index.root_counts();
@@ -178,19 +188,11 @@ pub async fn scan_directory<R: tauri::Runtime>(
         } else {
             (None, tree.summary_counts())
         };
-        let total_size = scanner.get_total_size();
-        let ignored_count = scanner.get_ignored_count();
-        let hidden_skipped_count = scanner.get_hidden_skipped_count();
-        let paused_time = scanner.get_paused_time();
 
-        let mut meta = MetaData::new(
-            scanner.get_hash_manager().get_files_counted(),
-            scanner.get_hash_time(),
-            Utc::now(),
-        )
-        .with_algorithm(algorithm)
-        .with_total_size(total_size)
-        .with_hidden_filter(hidden_filter);
+        let mut meta = MetaData::new(files_counted, hash_time, Utc::now())
+            .with_algorithm(algorithm)
+            .with_total_size(total_size)
+            .with_hidden_filter(hidden_filter);
         if !ignore_list.is_empty() {
             meta = meta.with_ignore_list(ignore_list);
         }
@@ -218,6 +220,7 @@ pub async fn scan_directory<R: tauri::Runtime>(
 
         let inline_tree = (store_in_session && include_tree).then(|| snapshot.get_tree().clone());
         active_guard.finish();
+        reclaim_unused_heap();
 
         Ok(CompletedDirectoryScan {
             snapshot,

@@ -166,6 +166,26 @@ export function formatDurationSeconds(seconds: number): string {
   return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`;
 }
 
+/** Formats a duration in milliseconds into a concise string (e.g. `42 ms`, `1.4 s`, `2m 15s`). */
+export function formatDurationMs(locale: AppLocale, ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) {
+    return "";
+  }
+  if (ms < 1_000) {
+    return `${Math.round(ms)} ms`;
+  }
+  const seconds = ms / 1_000;
+  if (seconds < 60) {
+    const decimals = seconds < 10 ? 2 : 1;
+    const formatted = formatNumber(locale, seconds, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    return `${formatted} s`;
+  }
+  return formatDurationSeconds(seconds);
+}
+
 /**
  * Formats a timestamp relative to `nowMs` (e.g. `"vor 5 Minuten"` / `"5 minutes ago"`,
  * `"gestern"` / `"yesterday"`) when within the last 7 days, falling back to a concise date.

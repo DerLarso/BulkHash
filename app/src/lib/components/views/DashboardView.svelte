@@ -470,7 +470,7 @@
             }}
           >
             {i18n.t("dashboard.recent.tabSnapshots")}
-            <span class="segment-count mono">{i18n.formatNumber(recentSnapshots.length)}</span>
+            <span class="segment-count">{i18n.formatNumber(recentSnapshots.length)}</span>
           </button>
           <button
             type="button"
@@ -484,7 +484,7 @@
             }}
           >
             {i18n.t("dashboard.recent.tabDirectories")}
-            <span class="segment-count mono">{i18n.formatNumber(recentDirectories.length)}</span>
+            <span class="segment-count">{i18n.formatNumber(recentDirectories.length)}</span>
           </button>
         </div>
       {/if}
@@ -940,6 +940,7 @@
     color: var(--text-secondary);
     font-size: var(--text-xs);
     font-weight: 500;
+    line-height: 1;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -959,7 +960,9 @@
   }
 
   .segment-count {
-    font-size: 0.6875rem;
+    font-size: var(--text-xs);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
   }
 

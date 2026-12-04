@@ -65,7 +65,7 @@ Frontend - Scanner & Snapshot-Explorer:
 	[#] Drag & Drop Zone: Hineinziehen von Ordnern zum Scannen oder .hashed-Dateien zum Öffnen ; Svelte / TypeScript
 	[#] Scan-Konfigurator: Auswahl von Zielordner, Hash-Algorithmus und Ignore-Optionen vor dem Start ; Svelte / TypeScript
 	[#] Animierte Fortschrittsanzeige: Live-Ladebalken mit Dateizähler, Geschwindigkeit und Restzeit (ETA) ; Svelte / CSS
-	[X] Metadaten-Karten: Visuelle Darstellung von OS, Scan-Dauer, Datum und Prüfsumme des Snapshots ; Svelte 
+	[#] Metadaten-Karten: Visuelle Darstellung von OS, Scan-Dauer, Datum und Prüfsumme des Snapshots ; Svelte 
 	[X] Interaktiver Dateibaum: Auf- und zuklappbare Ordnerstruktur mit passenden Datei-Icons ; Svelte / TypeScript
 	[X] Virtuelles Scrolling: Flüssiges Scrollen im Dateibaum auch bei über 100.000 Dateien ; Svelte / TypeScript
 
