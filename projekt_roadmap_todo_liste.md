@@ -66,8 +66,8 @@ Frontend - Scanner & Snapshot-Explorer:
 	[#] Scan-Konfigurator: Auswahl von Zielordner, Hash-Algorithmus und Ignore-Optionen vor dem Start ; Svelte / TypeScript
 	[#] Animierte Fortschrittsanzeige: Live-Ladebalken mit Dateizähler, Geschwindigkeit und Restzeit (ETA) ; Svelte / CSS
 	[#] Metadaten-Karten: Visuelle Darstellung von OS, Scan-Dauer, Datum und Prüfsumme des Snapshots ; Svelte 
-	[X] Interaktiver Dateibaum: Auf- und zuklappbare Ordnerstruktur mit passenden Datei-Icons ; Svelte / TypeScript
-	[X] Virtuelles Scrolling: Flüssiges Scrollen im Dateibaum auch bei über 100.000 Dateien ; Svelte / TypeScript
+	[#] Interaktiver Dateibaum: Auf- und zuklappbare Ordnerstruktur mit passenden Datei-Icons ; Svelte / TypeScript
+	[#] Virtuelles Scrolling: Flüssiges Scrollen im Dateibaum auch bei über 100.000 Dateien ; Svelte / TypeScript
 
 Frontend - Visueller Diff-Vergleich (Hauptfeature):
 	[X] Snapshot-Auswahlleiste: Gegenüberstellung von "Vor dem Update" (Links) und "Nach dem Update" (Rechts) ; Svelte 

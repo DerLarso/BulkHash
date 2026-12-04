@@ -5,10 +5,20 @@ import {
   type LoadedDiffSummary,
   type LoadedSnapshotSummary,
   type ScanProgressEvent,
+  type SnapshotDirectoryView,
   type ToastInput,
   type ToastItem,
 } from "../types";
 import { normalizePathKey } from "../utils/paths";
+
+/** Persisted interactive file tree state for a loaded snapshot across tab switches. */
+export interface ExplorerTreeSnapshotState {
+  dirCache: Record<string, SnapshotDirectoryView>;
+  expandedPaths: string[];
+  selectedKey: string | null;
+  onlyErrors: boolean;
+  scrollTop: number;
+}
 
 /** Callback registered by the root UI host to open a `.hashed` snapshot (with file picker / password modal). */
 export type SnapshotOpenHandler = (path?: string) => Promise<boolean>;
@@ -36,6 +46,8 @@ export class WorkspaceStore {
   loadedDiffs = $state<LoadedDiffSummary[]>([]);
   selectedSnapshotId = $state<number | null>(null);
   selectedDiffId = $state<number | null>(null);
+  explorerViewingSnapshotId = $state<number | null>(null);
+  explorerTreeStates = $state<Record<number, ExplorerTreeSnapshotState>>({});
   stagedScanTarget = $state<StagedScanTarget | null>(null);
   openingSnapshotPath = $state<string | null>(null);
   toasts = $state<ToastItem[]>([]);
@@ -74,6 +86,24 @@ export class WorkspaceStore {
       this.selectedSnapshotId = status.loaded_snapshots[0]?.snapshot_id ?? null;
     }
 
+    const activeSnapshotIds = new Set(status.loaded_snapshots.map((item) => item.snapshot_id));
+    if (
+      this.explorerViewingSnapshotId !== null &&
+      !activeSnapshotIds.has(this.explorerViewingSnapshotId)
+    ) {
+      this.explorerViewingSnapshotId = null;
+    }
+    const cachedTreeIds = Object.keys(this.explorerTreeStates).map(Number);
+    if (cachedTreeIds.some((id) => !activeSnapshotIds.has(id))) {
+      const nextStates: Record<number, ExplorerTreeSnapshotState> = {};
+      for (const id of cachedTreeIds) {
+        if (activeSnapshotIds.has(id)) {
+          nextStates[id] = this.explorerTreeStates[id];
+        }
+      }
+      this.explorerTreeStates = nextStates;
+    }
+
     if (
       this.selectedDiffId !== null &&
       !status.loaded_diffs.some((item) => item.diff_id === this.selectedDiffId)
@@ -106,6 +136,48 @@ export class WorkspaceStore {
 
   selectSnapshot(snapshotId: number | null): void {
     this.selectedSnapshotId = snapshotId;
+  }
+
+  /** Opens or closes the Explorer file-tree view for a specific loaded snapshot. */
+  setExplorerViewingSnapshot(snapshotId: number | null): void {
+    this.explorerViewingSnapshotId = snapshotId;
+    if (snapshotId !== null) {
+      this.selectedSnapshotId = snapshotId;
+    }
+  }
+
+  /** Updates persisted interactive file-tree state for a loaded snapshot. */
+  updateExplorerTreeState(
+    snapshotId: number,
+    patch: Partial<ExplorerTreeSnapshotState>,
+  ): void {
+    const existing = this.explorerTreeStates[snapshotId] ?? {
+      dirCache: {},
+      expandedPaths: [],
+      selectedKey: null,
+      onlyErrors: false,
+      scrollTop: 0,
+    };
+    this.explorerTreeStates = {
+      ...this.explorerTreeStates,
+      [snapshotId]: {
+        ...existing,
+        ...patch,
+      },
+    };
+  }
+
+  /** Removes persisted file-tree state for a snapshot (e.g. when unloaded). */
+  clearExplorerTreeState(snapshotId: number): void {
+    if (this.explorerViewingSnapshotId === snapshotId) {
+      this.explorerViewingSnapshotId = null;
+    }
+    if (!(snapshotId in this.explorerTreeStates)) {
+      return;
+    }
+    const next = { ...this.explorerTreeStates };
+    delete next[snapshotId];
+    this.explorerTreeStates = next;
   }
 
   selectDiff(diffId: number | null): void {

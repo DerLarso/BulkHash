@@ -4,6 +4,7 @@
   import { getAppStores } from "../../stores";
   import type { SnapshotDetailsResponse } from "../../types";
   import { formatAlgorithmName, getBaseName } from "../../utils/paths";
+  import { SnapshotFileTree } from "../explorer";
   import { Button, Card, DropZone, SectionHeader, SnapshotMetadataCard } from "../ui";
 
   const { app, i18n, shortcuts, workspace } = getAppStores();
@@ -19,6 +20,23 @@
   const activeSnapshotId = $derived(
     workspace.selectedSnapshotId ?? workspace.loadedSnapshots[0]?.snapshot_id ?? null,
   );
+
+  const viewingSnapshotId = $derived(workspace.explorerViewingSnapshotId);
+
+  const viewingSnapshot = $derived(
+    viewingSnapshotId !== null
+      ? (workspace.loadedSnapshots.find((snap) => snap.snapshot_id === viewingSnapshotId) ?? null)
+      : null,
+  );
+
+  const viewingSnapshotName = $derived.by(() => {
+    if (!viewingSnapshot) {
+      return "";
+    }
+    return viewingSnapshot.source_path
+      ? getBaseName(viewingSnapshot.source_path)
+      : (detailsCache[viewingSnapshot.snapshot_id]?.root_name ?? `#${viewingSnapshot.snapshot_id}`);
+  });
 
   const infoDetails = $derived<SnapshotDetailsResponse | null>(
     infoSnapshotId !== null ? (detailsCache[infoSnapshotId] ?? null) : null,
@@ -49,7 +67,18 @@
     }
   });
 
+  function openSnapshotTree(snapshotId: number) {
+    infoSnapshotId = null;
+    detailsError = null;
+    workspace.setExplorerViewingSnapshot(snapshotId);
+  }
+
+  function closeTreeModal() {
+    workspace.setExplorerViewingSnapshot(null);
+  }
+
   function openSnapshotInfo(snapshotId: number) {
+    workspace.setExplorerViewingSnapshot(null);
     workspace.selectSnapshot(snapshotId);
     infoSnapshotId = snapshotId;
     detailsError = null;
@@ -90,6 +119,12 @@
     }
   }
 
+  function handleTreeBackdropClick(event: MouseEvent) {
+    if (event.target === event.currentTarget) {
+      closeTreeModal();
+    }
+  }
+
   async function handleCloseSnapshot(snapshotId: number) {
     if (closingSnapshotId !== null || !isTauriRuntime()) {
       return;
@@ -103,6 +138,7 @@
       if (infoSnapshotId === snapshotId) {
         infoSnapshotId = null;
       }
+      workspace.clearExplorerTreeState(snapshotId);
       await app.refreshStatus();
     } catch (err) {
       workspace.notify({
@@ -117,10 +153,15 @@
 
   onMount(() => {
     return shortcuts.bind("action.cancel", () => {
-      if (infoSnapshotId === null) {
-        return false;
+      if (infoSnapshotId !== null) {
+        closeInfoModal();
+        return;
       }
-      closeInfoModal();
+      if (workspace.explorerViewingSnapshotId !== null) {
+        closeTreeModal();
+        return;
+      }
+      return false;
     });
   });
 </script>
@@ -167,6 +208,28 @@
             </button>
 
             <div class="row-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={`${i18n.t("explorer.viewAction")} (${displayName})`}
+                onclick={() => openSnapshotTree(snap.snapshot_id)}
+              >
+                <svg
+                  class="info-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span>{i18n.t("explorer.viewAction")}</span>
+              </Button>
+
               <Button
                 variant="secondary"
                 size="sm"
@@ -218,6 +281,27 @@
     </Card>
   {/if}
 </div>
+
+{#if viewingSnapshot && viewingSnapshotId !== null}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="modal-backdrop" onclick={handleTreeBackdropClick}>
+    <div
+      class="modal-container is-wide"
+      role="dialog"
+      aria-modal="true"
+      aria-label={i18n.t("explorer.tree.ariaLabel")}
+    >
+      <SnapshotFileTree
+        snapshotId={viewingSnapshotId}
+        snapshotName={viewingSnapshotName}
+        algorithm={viewingSnapshot.algorithm}
+        errorCount={detailsCache[viewingSnapshotId]?.error_count}
+        onClose={closeTreeModal}
+      />
+    </div>
+  </div>
+{/if}
 
 {#if infoSnapshotId !== null}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -413,6 +497,10 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
     animation: modal-scale-in 170ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .modal-container.is-wide {
+    max-width: 960px;
   }
 
   .status-note {
