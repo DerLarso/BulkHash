@@ -2,13 +2,39 @@
   import { getAppStores } from "../../stores";
   import { Badge, Card, LanguageSwitcher, SectionHeader, ThemeSwitcher } from "../ui";
 
-  const { app, i18n, settings } = getAppStores();
+  const { app, i18n, settings, workspace } = getAppStores();
 
+  const customTitlebarSupported = $derived(
+    Boolean(app.info?.platform.custom_titlebar_supported),
+  );
+  const customTitlebarActive = $derived(
+    Boolean(app.info?.custom_titlebar_active),
+  );
+  const customTitlebarEnabled = $derived(
+    settings.settings?.custom_titlebar_enabled ?? true,
+  );
+  const customTitlebarRestartRequired = $derived(
+    customTitlebarSupported &&
+      settings.settings !== null &&
+      customTitlebarEnabled !== customTitlebarActive,
+  );
   const defaultCompression = $derived(
     settings.settings?.default_compression_level ??
       app.info?.capabilities.default_compression_level ??
       6,
   );
+
+  async function toggleCustomTitlebar() {
+    const nextValue = !customTitlebarEnabled;
+    const updated = await settings.patch({ custom_titlebar_enabled: nextValue });
+    if (!updated && settings.error) {
+      workspace.notify({
+        tone: "danger",
+        title: i18n.t("settings.appearanceCard.customTitlebarSaveErrorTitle"),
+        message: settings.error,
+      });
+    }
+  }
 </script>
 
 <SectionHeader title={i18n.t("settings.title")} description={i18n.t("settings.description")} />
@@ -38,6 +64,38 @@
           <LanguageSwitcher fullNames />
         </div>
       </div>
+
+      {#if customTitlebarSupported}
+        <div class="setting-row">
+          <div class="setting-copy">
+            <span class="setting-label-row">
+              <span class="setting-label" id="custom-titlebar-label">
+                {i18n.t("settings.appearanceCard.customTitlebarLabel")}
+              </span>
+              {#if customTitlebarRestartRequired}
+                <Badge tone="warning">
+                  {i18n.t("settings.appearanceCard.restartRequired")}
+                </Badge>
+              {/if}
+            </span>
+            <p class="setting-hint">{i18n.t("settings.appearanceCard.customTitlebarHint")}</p>
+          </div>
+          <div class="setting-control">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={customTitlebarEnabled}
+              aria-labelledby="custom-titlebar-label"
+              class="toggle-switch"
+              class:is-on={customTitlebarEnabled}
+              disabled={settings.saving}
+              onclick={() => void toggleCustomTitlebar()}
+            >
+              <span class="toggle-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+      {/if}
     </div>
   </Card>
 
@@ -121,6 +179,13 @@
     gap: 2px;
   }
 
+  .setting-label-row {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
   .setting-label {
     font-size: var(--text-sm);
     font-weight: 600;
@@ -134,6 +199,50 @@
 
   .setting-control {
     flex-shrink: 0;
+  }
+
+  .toggle-switch {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    padding: 2px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-subtle);
+    display: inline-flex;
+    align-items: center;
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+
+  .toggle-switch:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+
+  .toggle-switch.is-on {
+    background-color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .toggle-switch:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .toggle-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-surface);
+    box-shadow: var(--shadow-xs);
+    transform: translateX(0);
+    transition: transform var(--transition-fast);
+  }
+
+  .toggle-switch.is-on .toggle-thumb {
+    background-color: #ffffff;
+    transform: translateX(18px);
   }
 
   .kv-list {

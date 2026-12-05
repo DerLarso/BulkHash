@@ -82,9 +82,21 @@ pub struct PlatformInfo {
     pub wayland_detected: bool,
     pub webkit_dmabuf_disabled: bool,
     pub elevated_scan_supported: bool,
+    pub custom_titlebar_supported: bool,
 }
 
 impl PlatformInfo {
+    /// Returns `true` on desktop operating systems that support borderless windows with a custom
+    /// titlebar (`Linux`, `Windows`, and `macOS`).
+    #[must_use]
+    pub const fn is_custom_titlebar_supported() -> bool {
+        cfg!(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos"
+        ))
+    }
+
     /// Probes the current host platform and threading environment.
     #[must_use]
     pub fn detect() -> Self {
@@ -96,6 +108,7 @@ impl PlatformInfo {
         let webkit_dmabuf_disabled = std::env::var_os(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR)
             .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"));
         let elevated_scan_supported = crate::app::elevated_scan::is_elevated_scan_supported();
+        let custom_titlebar_supported = Self::is_custom_titlebar_supported();
 
         Self {
             os: String::from(std::env::consts::OS),
@@ -106,6 +119,7 @@ impl PlatformInfo {
             wayland_detected,
             webkit_dmabuf_disabled,
             elevated_scan_supported,
+            custom_titlebar_supported,
         }
     }
 }
@@ -305,6 +319,8 @@ pub struct AppInfo {
     pub capabilities: FormatCapabilities,
     pub directories: AppDirectories,
     pub initialized: bool,
+    #[serde(default)]
+    pub custom_titlebar_active: bool,
 }
 
 /// Live runtime status snapshot returned to the desktop frontend via `get_app_status`.

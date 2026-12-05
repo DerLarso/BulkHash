@@ -101,6 +101,9 @@ pub fn update_settings<R: tauri::Runtime>(
         if let Some(locale) = request.locale {
             current.locale = locale;
         }
+        if let Some(custom_titlebar_enabled) = request.custom_titlebar_enabled {
+            current.custom_titlebar_enabled = custom_titlebar_enabled;
+        }
         if let Some(sound_effects) = request.sound_effects_enabled {
             current.sound_effects_enabled = sound_effects;
         }

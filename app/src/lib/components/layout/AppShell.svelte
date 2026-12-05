@@ -2,49 +2,74 @@
   import type { Snippet } from "svelte";
 
   interface Props {
+    titlebar?: Snippet;
     sidebar?: Snippet;
     topbar?: Snippet;
     statusbar?: Snippet;
     children?: Snippet;
   }
 
-  let { sidebar, topbar, statusbar, children }: Props = $props();
+  let { titlebar, sidebar, topbar, statusbar, children }: Props = $props();
 </script>
 
-<div class="app-shell" class:has-sidebar={Boolean(sidebar)}>
-  {#if sidebar}
-    <aside class="shell-sidebar">
-      {@render sidebar()}
-    </aside>
+<div class="app-frame" class:has-titlebar={Boolean(titlebar)}>
+  {#if titlebar}
+    <div class="shell-titlebar">
+      {@render titlebar()}
+    </div>
   {/if}
 
-  <div class="shell-column">
-    {#if topbar}
-      <header class="shell-topbar">
-        {@render topbar()}
-      </header>
+  <div class="app-shell" class:has-sidebar={Boolean(sidebar)}>
+    {#if sidebar}
+      <aside class="shell-sidebar">
+        {@render sidebar()}
+      </aside>
     {/if}
 
-    <main class="shell-main" class:has-statusbar={Boolean(statusbar)}>
-      {#if children}
-        {@render children()}
+    <div class="shell-column">
+      {#if topbar}
+        <header class="shell-topbar">
+          {@render topbar()}
+        </header>
       {/if}
-    </main>
 
-    {#if statusbar}
-      <footer class="shell-statusbar">
-        {@render statusbar()}
-      </footer>
-    {/if}
+      <main class="shell-main" class:has-statusbar={Boolean(statusbar)}>
+        {#if children}
+          {@render children()}
+        {/if}
+      </main>
+
+      {#if statusbar}
+        <footer class="shell-statusbar">
+          {@render statusbar()}
+        </footer>
+      {/if}
+    </div>
   </div>
 </div>
 
 <style>
-  .app-shell {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+  .app-frame {
+    display: flex;
+    flex-direction: column;
     height: 100vh;
     width: 100vw;
+    overflow: hidden;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  .shell-titlebar {
+    flex-shrink: 0;
+    z-index: 40;
+  }
+
+  .app-shell {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     overflow: hidden;
     background-color: var(--bg-canvas);
     color: var(--text-primary);

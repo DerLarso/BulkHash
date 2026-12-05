@@ -44,6 +44,7 @@
   --transition-base: 180ms ease;
 
   /* Layout metrics */
+  --titlebar-height: 38px;
   --statusbar-height: 32px;
 
   /* Light theme defaults */

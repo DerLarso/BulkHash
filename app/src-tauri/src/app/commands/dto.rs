@@ -1442,6 +1442,8 @@ pub struct UpdateSettingsRequest {
     #[serde(default)]
     pub locale: Option<AppLocale>,
     #[serde(default)]
+    pub custom_titlebar_enabled: Option<bool>,
+    #[serde(default)]
     pub sound_effects_enabled: Option<bool>,
     #[serde(default)]
     pub onboarding_completed: Option<bool>,

@@ -507,6 +507,16 @@ export const de: TranslationCatalog = {
   "settings.appearanceCard.languageLabel": "Oberflächensprache",
   "settings.appearanceCard.languageHint":
     "Gilt sowohl für die Benutzeroberfläche als auch für OS-Benachrichtigungen.",
+  "settings.appearanceCard.customTitlebarLabel": "Benutzerdefinierte Titelleiste",
+  "settings.appearanceCard.customTitlebarHint":
+    "Integrierte BulkHash-Headbar anstelle der nativen Betriebssystem-Titelleiste verwenden. Wird nach einem Neustart wirksam.",
+  "settings.appearanceCard.restartRequired": "Neustart erforderlich",
+  "settings.appearanceCard.customTitlebarSaveErrorTitle":
+    "Titelleisten-Einstellung konnte nicht gespeichert werden",
+  "titlebar.minimize": "Fenster minimieren",
+  "titlebar.maximize": "Fenster maximieren",
+  "titlebar.restore": "Fenster wiederherstellen",
+  "titlebar.close": "Fenster schließen",
   "settings.storageCard.title": "Konfigurationsdatei",
   "settings.storageCard.subtitle": "Lokale JSON-Persistenz verwaltet durch das Rust-Backend",
   "settings.storageCard.status": "Speichermodus",

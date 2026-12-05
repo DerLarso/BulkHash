@@ -142,6 +142,7 @@ fn settings_update_persists_and_reloads_across_restarts() {
                     "default_save_directory": tmp.path().to_string_lossy(),
                     "theme": "dark",
                     "locale": "de",
+                    "custom_titlebar_enabled": false,
                     "sound_effects_enabled": true,
                     "diff_view_mode": "side_by_side",
                     "diff_hide_unchanged": true,
@@ -164,6 +165,7 @@ fn settings_update_persists_and_reloads_across_restarts() {
         assert_eq!(updated.default_thread_count, Some(4));
         assert_eq!(updated.theme, ThemeMode::Dark);
         assert_eq!(updated.locale, AppLocale::De);
+        assert!(!updated.custom_titlebar_enabled);
         assert!(updated.sound_effects_enabled);
         assert_eq!(updated.diff_view_mode, DiffViewMode::SideBySide);
         assert!(updated.diff_hide_unchanged);

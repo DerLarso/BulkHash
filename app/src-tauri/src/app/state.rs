@@ -415,6 +415,7 @@ struct AppRuntimeMetadata {
     initialized: bool,
     identity: AppIdentity,
     directories: AppDirectories,
+    custom_titlebar_active: bool,
 }
 
 impl AppRuntimeMetadata {
@@ -423,6 +424,7 @@ impl AppRuntimeMetadata {
             initialized: false,
             identity: AppIdentity::from_cargo_metadata(),
             directories: AppDirectories::default(),
+            custom_titlebar_active: PlatformInfo::is_custom_titlebar_supported(),
         }
     }
 }
@@ -895,6 +897,12 @@ impl AppState {
         meta.initialized = true;
     }
 
+    /// Records whether the custom frameless titlebar is active for the lifetime of the current
+    /// application session (applied once at startup so setting changes take effect on restart).
+    pub fn set_custom_titlebar_active(&self, active: bool) {
+        self.write_metadata().custom_titlebar_active = active;
+    }
+
     /// Returns `true` once Tauri's `.setup()` hook has completed initialization.
     #[must_use]
     pub fn is_initialized(&self) -> bool {
@@ -930,6 +938,7 @@ impl AppState {
             capabilities: FormatCapabilities::current(),
             directories: meta.directories.clone(),
             initialized: meta.initialized,
+            custom_titlebar_active: meta.custom_titlebar_active,
         }
     }
 

@@ -51,6 +51,10 @@ const fn default_max_recent_files() -> usize {
     DEFAULT_MAX_RECENT_FILES
 }
 
+const fn default_custom_titlebar_enabled() -> bool {
+    true
+}
+
 /// Preferred UI color theme persisted in user settings.
 #[derive(
     Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
@@ -225,6 +229,9 @@ pub struct AppSettings {
     /// Preferred UI language (`en`, `de`).
     #[serde(default)]
     pub locale: AppLocale,
+    /// Whether the custom frameless window headbar is enabled on supported desktop OSes.
+    #[serde(default = "default_custom_titlebar_enabled")]
+    pub custom_titlebar_enabled: bool,
     /// Whether optional completion sound effects are enabled in the frontend.
     #[serde(default)]
     pub sound_effects_enabled: bool,
@@ -263,6 +270,7 @@ impl Default for AppSettings {
             default_scan_directory: None,
             theme: ThemeMode::System,
             locale: AppLocale::En,
+            custom_titlebar_enabled: default_custom_titlebar_enabled(),
             sound_effects_enabled: false,
             onboarding_completed: false,
             diff_view_mode: DiffViewMode::Unified,

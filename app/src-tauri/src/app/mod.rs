@@ -344,7 +344,34 @@ pub fn run_app() -> Result<(), BulkHashError> {
     Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)]
+/// Creates the primary `main` webview window from `tauri.conf.json` with the startup decoration
+/// mode baked in before GTK/OS window realization.
+///
+/// Setting `decorations` at builder time (with `"create": false` in `tauri.conf.json`) avoids
+/// calling `set_decorations(...)` on an already-realized GTK3 window, which otherwise triggers
+/// `gtk_window_set_titlebar() called on a realized window` and breaks native titlebars on Linux.
+fn create_main_window<R: tauri::Runtime>(
+    app: &tauri::App<R>,
+    custom_titlebar_active: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(window_config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW_LABEL)
+        .cloned()
+    else {
+        return Ok(());
+    };
+
+    let builder = tauri::WebviewWindowBuilder::from_config(app, &window_config)?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.decorations(!custom_titlebar_active);
+    builder.build()?;
+    Ok(())
+}
+
 fn setup_app<R: tauri::Runtime>(
     app: &mut tauri::App<R>,
     options: AppSetupOptions,
@@ -384,7 +411,13 @@ fn setup_app<R: tauri::Runtime>(
         }
     }
 
+    let custom_titlebar_active =
+        PlatformInfo::is_custom_titlebar_supported() && state.settings().custom_titlebar_enabled;
+    state.set_custom_titlebar_active(custom_titlebar_active);
     state.mark_initialized(identity, directories);
+    if options.ensure_base_directories && app.get_webview_window(MAIN_WINDOW_LABEL).is_none() {
+        create_main_window(app, custom_titlebar_active)?;
+    }
     notifications::register_notification_action_handler(app);
 
     Ok(())

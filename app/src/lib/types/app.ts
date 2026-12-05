@@ -21,6 +21,7 @@ export interface PlatformInfo {
   wayland_detected: boolean;
   webkit_dmabuf_disabled: boolean;
   elevated_scan_supported: boolean;
+  custom_titlebar_supported: boolean;
 }
 
 /** Descriptor for a supported hash algorithm exposed by Rust's `FormatCapabilities`. */
@@ -69,6 +70,7 @@ export interface AppInfo {
   capabilities: FormatCapabilities;
   directories: AppDirectories;
   initialized: boolean;
+  custom_titlebar_active: boolean;
 }
 
 /** Live runtime status snapshot returned by `get_app_status`. */

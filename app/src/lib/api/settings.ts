@@ -50,6 +50,7 @@ export interface AppSettings {
   default_scan_directory?: string | null;
   theme: ThemeMode;
   locale: AppLocale;
+  custom_titlebar_enabled: boolean;
   sound_effects_enabled: boolean;
   onboarding_completed: boolean;
   diff_view_mode: DiffViewMode;
@@ -81,6 +82,7 @@ export interface UpdateSettingsRequest {
   default_scan_directory?: string | null;
   theme?: ThemeMode;
   locale?: AppLocale;
+  custom_titlebar_enabled?: boolean;
   sound_effects_enabled?: boolean;
   onboarding_completed?: boolean;
   diff_view_mode?: DiffViewMode;
@@ -190,6 +192,9 @@ export async function updateSettings(patch: UpdateSettingsRequest): Promise<AppS
   }
   if (patch.locale !== undefined) {
     request.locale = patch.locale;
+  }
+  if (patch.custom_titlebar_enabled !== undefined) {
+    request.custom_titlebar_enabled = patch.custom_titlebar_enabled;
   }
   if (patch.sound_effects_enabled !== undefined) {
     request.sound_effects_enabled = patch.sound_effects_enabled;

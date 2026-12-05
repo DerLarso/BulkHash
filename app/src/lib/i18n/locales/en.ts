@@ -502,6 +502,15 @@ export const en = {
   "settings.appearanceCard.languageLabel": "Interface language",
   "settings.appearanceCard.languageHint":
     "Applies to the desktop UI as well as OS desktop notifications.",
+  "settings.appearanceCard.customTitlebarLabel": "Custom window titlebar",
+  "settings.appearanceCard.customTitlebarHint":
+    "Use BulkHash's integrated headbar instead of the native operating system window bar. Takes effect after restarting the app.",
+  "settings.appearanceCard.restartRequired": "Restart required",
+  "settings.appearanceCard.customTitlebarSaveErrorTitle": "Could not update titlebar setting",
+  "titlebar.minimize": "Minimize window",
+  "titlebar.maximize": "Maximize window",
+  "titlebar.restore": "Restore window",
+  "titlebar.close": "Close window",
   "settings.storageCard.title": "Configuration File",
   "settings.storageCard.subtitle": "Local JSON persistence managed by the Rust backend",
   "settings.storageCard.status": "Storage mode",

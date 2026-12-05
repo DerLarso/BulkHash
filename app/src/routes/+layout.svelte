@@ -12,6 +12,7 @@
     DragDropHost,
     Sidebar,
     SnapshotOpenHost,
+    Titlebar,
     ToastHost,
   } from "#lib/components";
   import { isMacPlatform } from "#lib/shortcuts";
@@ -30,6 +31,11 @@
   let lastSyncedSettingsLocale: AppLocale | null = null;
 
   const activeSection = $derived(resolveSectionFromPath(page.url.pathname));
+  const showCustomTitlebar = $derived(
+    Boolean(
+      app.info?.platform.custom_titlebar_supported && app.info?.custom_titlebar_active,
+    ),
+  );
 
   $effect(() => {
     app.navigate(activeSection);
@@ -80,7 +86,7 @@
   });
 </script>
 
-<AppShell>
+<AppShell titlebar={showCustomTitlebar ? customTitlebar : undefined}>
   {#snippet sidebar()}
     <Sidebar {activeSection} />
   {/snippet}
@@ -89,6 +95,10 @@
     {@render children()}
   {/if}
 </AppShell>
+
+{#snippet customTitlebar()}
+  <Titlebar />
+{/snippet}
 
 <DragDropHost />
 <SnapshotOpenHost />
