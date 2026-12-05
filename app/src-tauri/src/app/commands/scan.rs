@@ -9,6 +9,7 @@ use crate::app::{
         verify_save_destination_fs,
     },
     events::ScanProgressSession,
+    elevated_scan::{ElevatedScanWorkerRequest, run_elevated_directory_scan},
     notifications::{ScanCompletionNotice, notify_scan_outcome},
     settings::RecentFileEntry,
     state::{ActiveScanSummary, AppState, ScanJobKind, SnapshotSubtreeIndex, reclaim_unused_heap},
@@ -72,6 +73,7 @@ pub async fn scan_directory<R: tauri::Runtime>(
         save_to_path,
         compression_level,
         encryption,
+        elevated,
     } = request;
 
     let _ = validate_non_empty_path(&path, "path")?;
@@ -131,6 +133,8 @@ pub async fn scan_directory<R: tauri::Runtime>(
     let guard = state.register_scan(ScanJobKind::Directory, target_path.clone(), algorithm)?;
     let job_id = guard.job_id();
     let notify_target_path = target_path.clone();
+    let progress_emit_interval_ms =
+        u64::try_from(state.progress_emit_interval().as_millis()).unwrap_or(100);
     let progress = ScanProgressSession::start_tauri(
         app.clone(),
         job_id,
@@ -156,30 +160,70 @@ pub async fn scan_directory<R: tauri::Runtime>(
             None => IgnoreList::new(),
         };
 
-        let mut scanner = ScanManager::new(algorithm)
-            .with_control(control.clone())
-            .with_hidden_filter(hidden_filter);
-        if !ignore_list.is_empty() {
-            scanner = scanner.with_ignore_list(ignore_list.clone());
-        }
-        if let Some(threads) = thread_count {
-            scanner.set_thread_count(Some(threads));
-        }
+        let (
+            tree,
+            total_size,
+            ignored_count,
+            hidden_skipped_count,
+            paused_time,
+            files_counted,
+            hash_time,
+        ) = if elevated {
+            let worker_req = ElevatedScanWorkerRequest {
+                path: target_path,
+                algorithm,
+                thread_count,
+                ignore_list: ignore_list.clone(),
+                hidden_filter,
+                progress_interval_ms: progress_emit_interval_ms,
+            };
+            let output = run_elevated_directory_scan(&worker_req, &control)?;
+            control.checkpoint()?;
+            control.set_phase(ScanProgressPhase::Finalizing);
+            (
+                output.tree,
+                output.total_size,
+                output.ignored_count,
+                output.hidden_skipped_count,
+                output.paused_time,
+                output.files_counted,
+                output.hash_time,
+            )
+        } else {
+            let mut scanner = ScanManager::new(algorithm)
+                .with_control(control.clone())
+                .with_hidden_filter(hidden_filter);
+            if !ignore_list.is_empty() {
+                scanner = scanner.with_ignore_list(ignore_list.clone());
+            }
+            if let Some(threads) = thread_count {
+                scanner.set_thread_count(Some(threads));
+            }
 
-        scanner.start_hash(target_path)?;
-        control.checkpoint()?;
-        control.set_phase(ScanProgressPhase::Finalizing);
+            scanner.start_hash(target_path)?;
+            control.checkpoint()?;
+            control.set_phase(ScanProgressPhase::Finalizing);
 
-        let tree = DirectoryNode::build_tree(scanner.get_path(), scanner.get_list());
-        let total_size = scanner.get_total_size();
-        let ignored_count = scanner.get_ignored_count();
-        let hidden_skipped_count = scanner.get_hidden_skipped_count();
-        let paused_time = scanner.get_paused_time();
-        let files_counted = scanner.get_hash_manager().get_files_counted();
-        let hash_time = scanner.get_hash_time();
-        // Release the flat `Vec<FileInfo>` before building the subtree index and saving so peak
-        // memory stays low and temporary scan buffers can be reclaimed promptly.
-        drop(scanner);
+            let tree = DirectoryNode::build_tree(scanner.get_path(), scanner.get_list());
+            let total_size = scanner.get_total_size();
+            let ignored_count = scanner.get_ignored_count();
+            let hidden_skipped_count = scanner.get_hidden_skipped_count();
+            let paused_time = scanner.get_paused_time();
+            let files_counted = scanner.get_hash_manager().get_files_counted();
+            let hash_time = scanner.get_hash_time();
+            // Release the flat `Vec<FileInfo>` before building the subtree index and saving so peak
+            // memory stays low and temporary scan buffers can be reclaimed promptly.
+            drop(scanner);
+            (
+                tree,
+                total_size,
+                ignored_count,
+                hidden_skipped_count,
+                paused_time,
+                files_counted,
+                hash_time,
+            )
+        };
 
         let (subtree_index, counts) = if store_in_session {
             let index = SnapshotSubtreeIndex::build(&tree);

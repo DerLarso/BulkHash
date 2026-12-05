@@ -262,6 +262,11 @@ pub struct ScanDirectoryRequest {
     /// Optional AES-256-GCM + Argon2id encryption configuration applied when saving.
     #[serde(default)]
     pub encryption: Option<EncryptionRequest>,
+    /// When `true` on Linux, runs a strictly read-only scan worker via `pkexec` (Polkit) so
+    /// root-owned directories such as `/root` can be hashed while keeping the GUI and snapshot
+    /// saving unprivileged (default: `false`).
+    #[serde(default)]
+    pub elevated: bool,
 }
 
 /// Response payload returned by `scan_directory`.

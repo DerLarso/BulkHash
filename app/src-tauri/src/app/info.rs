@@ -81,6 +81,7 @@ pub struct PlatformInfo {
     pub default_rayon_threads: usize,
     pub wayland_detected: bool,
     pub webkit_dmabuf_disabled: bool,
+    pub elevated_scan_supported: bool,
 }
 
 impl PlatformInfo {
@@ -94,6 +95,7 @@ impl PlatformInfo {
             && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|val| !val.is_empty());
         let webkit_dmabuf_disabled = std::env::var_os(NV_DISABLE_EXPLICIT_SYNC_ENV_VAR)
             .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"));
+        let elevated_scan_supported = crate::app::elevated_scan::is_elevated_scan_supported();
 
         Self {
             os: String::from(std::env::consts::OS),
@@ -103,6 +105,7 @@ impl PlatformInfo {
             default_rayon_threads,
             wayland_detected,
             webkit_dmabuf_disabled,
+            elevated_scan_supported,
         }
     }
 }

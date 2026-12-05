@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod elevated_scan;
 pub mod events;
 pub mod file_association;
 pub mod info;

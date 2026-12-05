@@ -20,6 +20,7 @@ export interface PlatformInfo {
   default_rayon_threads: number;
   wayland_detected: boolean;
   webkit_dmabuf_disabled: boolean;
+  elevated_scan_supported: boolean;
 }
 
 /** Descriptor for a supported hash algorithm exposed by Rust's `FormatCapabilities`. */

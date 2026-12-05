@@ -140,6 +140,8 @@ export class ScanConfigStore {
   lastError = $state<string | null>(null);
   lastDirectoryResult = $state<ScanDirectoryResponse | null>(null);
   lastSingleFileResult = $state<HashSingleFileResponse | null>(null);
+  /** Per-scan opt-in to run a strictly read-only `pkexec` worker on Linux (never persisted). */
+  elevatedScan = $state(false);
 
   #hydrated = false;
 
@@ -197,6 +199,7 @@ export class ScanConfigStore {
       this.storeInSession = true;
       this.compressionLevel = 6;
       this.encryptSnapshot = false;
+      this.elevatedScan = false;
       this.clearPasswords();
       this.kdfPreset = "standard";
       this.payloadCompression = "deflate";
@@ -385,6 +388,7 @@ export class ScanConfigStore {
       },
       store_in_session: this.savesToDisk ? this.storeInSession : true,
       include_tree: false,
+      elevated: this.elevatedScan,
     };
 
     if (this.saveMode === "folder") {

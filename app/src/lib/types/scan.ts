@@ -87,6 +87,7 @@ export interface ScanDirectoryRequest {
   save_to_path?: string | null;
   compression_level?: CompressionLevelInput | null;
   encryption?: EncryptionRequest | null;
+  elevated?: boolean;
 }
 
 /** Response payload returned by `scan_directory`. */

@@ -946,6 +946,31 @@
           {/if}
         </div>
 
+        {#if app.info?.platform.elevated_scan_supported}
+          <div class="divider"></div>
+
+          <div class="toggle-row compact">
+            <div class="toggle-copy">
+              <span class="toggle-label">{i18n.t("scanner.config.performance.elevatedLabel")}</span>
+              <p class="toggle-hint">{i18n.t("scanner.config.performance.elevatedHint")}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={scanConfig.elevatedScan}
+              aria-label={i18n.t("scanner.config.performance.elevatedLabel")}
+              class="switch"
+              class:is-on={scanConfig.elevatedScan}
+              disabled={controlsDisabled}
+              onclick={() => {
+                scanConfig.elevatedScan = !scanConfig.elevatedScan;
+              }}
+            >
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+        {/if}
+
         <p class="info-note">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />

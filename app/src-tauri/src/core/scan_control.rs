@@ -858,6 +858,41 @@ impl ScanControl {
         }
     }
 
+    /// Mirrors a remote [`ScanProgressSnapshot`] (for example from a read-only elevated scan
+    /// worker) into this controller's live counters and wakes progress listeners.
+    pub fn apply_progress_snapshot(&self, snapshot: &ScanProgressSnapshot) {
+        self.set_phase(snapshot.phase);
+        self.pause
+            .files_discovered
+            .store(snapshot.files_discovered, Ordering::Relaxed);
+        self.pause
+            .files_completed
+            .store(snapshot.files_completed, Ordering::Relaxed);
+        self.pause
+            .files_failed
+            .store(snapshot.files_failed, Ordering::Relaxed);
+        self.pause
+            .bytes_total
+            .store(snapshot.bytes_total, Ordering::Relaxed);
+        self.pause
+            .bytes_hashed
+            .store(snapshot.bytes_hashed, Ordering::Relaxed);
+        self.pause
+            .bytes_skipped
+            .store(snapshot.bytes_skipped, Ordering::Relaxed);
+        if let Some(ref file) = snapshot.current_file {
+            self.pause.set_current_file_string(file);
+        } else {
+            self.pause.clear_current_file();
+        }
+        if let Some(alg) = snapshot.effective_algorithm {
+            self.pause
+                .effective_algorithm
+                .store(encode_algorithm(alg), Ordering::Release);
+        }
+        self.pause.notify_progress();
+    }
+
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.cancel_token.is_cancelled()
