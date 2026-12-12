@@ -470,6 +470,21 @@ export const de: TranslationCatalog = {
   "diff.closeDiff": "Vergleich schließen",
   "diff.closeErrorTitle": "Vergleich konnte nicht geschlossen werden",
 
+  // Diff Summary Badges
+  "diff.summary.ariaLabel": "Diff-Zusammenfassung",
+  "diff.summary.added": "Neu",
+  "diff.summary.modified": "Geändert",
+  "diff.summary.removed": "Gelöscht",
+  "diff.summary.moved": "Verschoben",
+  "diff.summary.unchanged": "Gleich",
+  "diff.summary.error": "Fehler",
+  "diff.summary.movedUnavailable": "Move-/Rename-Erkennung ist derzeit noch nicht aktiv.",
+  "diff.summary.totalFiles": "{count} Dateien insgesamt",
+  "diff.summary.totalChanges": "{count} Änderungen",
+  "diff.summary.noChanges": "Keine Änderungen",
+  "diff.summary.warningsCount": "{count} Hinweis(e)",
+  "diff.summary.truncated": "Gekürzt",
+
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",
   "diff.selector.beforeBadge": "Vor dem Update",

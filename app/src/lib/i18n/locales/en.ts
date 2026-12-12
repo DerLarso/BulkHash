@@ -465,6 +465,21 @@ export const en = {
   "diff.closeDiff": "Close comparison",
   "diff.closeErrorTitle": "Could not close comparison",
 
+  // Diff Summary Badges
+  "diff.summary.ariaLabel": "Diff summary",
+  "diff.summary.added": "Added",
+  "diff.summary.modified": "Modified",
+  "diff.summary.removed": "Removed",
+  "diff.summary.moved": "Moved",
+  "diff.summary.unchanged": "Unchanged",
+  "diff.summary.error": "Errors",
+  "diff.summary.movedUnavailable": "Move/rename detection is not enabled yet.",
+  "diff.summary.totalFiles": "{count} total files",
+  "diff.summary.totalChanges": "{count} changes",
+  "diff.summary.noChanges": "No changes",
+  "diff.summary.warningsCount": "{count} notice(s)",
+  "diff.summary.truncated": "Truncated",
+
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",
   "diff.selector.beforeBadge": "Before Update",

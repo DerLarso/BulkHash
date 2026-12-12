@@ -1,16 +1,29 @@
 <script lang="ts">
-  import { closeDiff, formatDiffError, isTauriRuntime } from "../../api";
+  import { closeDiff, formatDiffError, getDiffStatistics, isTauriRuntime } from "../../api";
   import { getAppStores } from "../../stores";
+  import type { DiffStatistics } from "../../types";
   import { getBaseName } from "../../utils/paths";
-  import { SnapshotSelectorBar } from "../diff";
+  import { DiffSummaryBadges, SnapshotSelectorBar } from "../diff";
   import { Badge, Card, EmptyState, SectionHeader } from "../ui";
 
   const { app, i18n, workspace } = getAppStores();
 
   let closingDiffId = $state<number | null>(null);
+  let statsCache = $state<Record<number, DiffStatistics>>({});
+  let statsRequestSeq = 0;
 
   const activeDiffId = $derived(
     workspace.selectedDiffId ?? workspace.loadedDiffs[0]?.diff_id ?? null,
+  );
+
+  const activeDiff = $derived(
+    activeDiffId !== null
+      ? (workspace.loadedDiffs.find((diff) => diff.diff_id === activeDiffId) ?? null)
+      : null,
+  );
+
+  const activeStats = $derived<DiffStatistics | null>(
+    activeDiffId !== null ? (statsCache[activeDiffId] ?? null) : null,
   );
 
   // Keep a loaded diff selected whenever at least one diff session exists.
@@ -18,6 +31,40 @@
     if (workspace.selectedDiffId === null && workspace.loadedDiffs.length > 0) {
       workspace.selectDiff(workspace.loadedDiffs[0].diff_id);
     }
+  });
+
+  // Clean up cached statistics when diffs are closed.
+  $effect(() => {
+    const activeIds = new Set(workspace.loadedDiffs.map((diff) => diff.diff_id));
+    const cachedIds = Object.keys(statsCache).map(Number);
+    if (cachedIds.some((id) => !activeIds.has(id))) {
+      const next: Record<number, DiffStatistics> = {};
+      for (const id of cachedIds) {
+        if (activeIds.has(id)) {
+          next[id] = statsCache[id];
+        }
+      }
+      statsCache = next;
+    }
+  });
+
+  // Load storage delta statistics for the currently active diff session.
+  $effect(() => {
+    const diffId = activeDiffId;
+    if (diffId === null || !isTauriRuntime() || statsCache[diffId]) {
+      return;
+    }
+    const requestId = ++statsRequestSeq;
+    void getDiffStatistics({ diff_id: diffId })
+      .then((stats) => {
+        if (requestId !== statsRequestSeq) {
+          return;
+        }
+        statsCache = { ...statsCache, [diffId]: stats };
+      })
+      .catch(() => {
+        // Non-fatal: summary badges still render accurately from LoadedDiffSummary.
+      });
   });
 
   function formatSideLabel(label: string | null | undefined, fallback: string): string {
@@ -35,6 +82,9 @@
     closingDiffId = diffId;
     try {
       await closeDiff(diffId);
+      const nextCache = { ...statsCache };
+      delete nextCache[diffId];
+      statsCache = nextCache;
       await app.refreshStatus();
     } catch (err) {
       workspace.notify({
@@ -51,7 +101,24 @@
 <SectionHeader title={i18n.t("diff.title")} description={i18n.t("diff.description")} />
 
 <div class="diff-stack">
-  <SnapshotSelectorBar />
+  <SnapshotSelectorBar
+    onCompared={(diffId, response) => {
+      statsCache = { ...statsCache, [diffId]: response.statistics };
+    }}
+  />
+
+  {#if activeDiff}
+    <DiffSummaryBadges
+      counts={activeStats?.files ?? activeDiff.file_counts}
+      leftLabel={formatSideLabel(activeDiff.left_label, activeDiff.left_root_name)}
+      rightLabel={formatSideLabel(activeDiff.right_label, activeDiff.right_root_name)}
+      isLiveComparison={activeDiff.is_live_comparison}
+      isIdentical={activeDiff.is_identical}
+      truncated={activeDiff.truncated}
+      warningCount={activeDiff.warning_count}
+      netDeltaBytes={activeStats?.storage.net_delta_bytes ?? null}
+    />
+  {/if}
 
   {#if workspace.loadedDiffs.length > 0}
     <Card
@@ -75,13 +142,7 @@
                 <strong class="diff-title" title={`${diff.left_label ?? diff.left_root_name} → ${diff.right_label ?? diff.right_root_name}`}>
                   {leftName} → {rightName}
                 </strong>
-                <span class="meta mono">
-                  {i18n.t("diff.changesSummary", {
-                    added: i18n.formatNumber(diff.file_counts.added),
-                    modified: i18n.formatNumber(diff.file_counts.modified),
-                    removed: i18n.formatNumber(diff.file_counts.removed),
-                  })}
-                </span>
+                <DiffSummaryBadges variant="compact" counts={diff.file_counts} />
               </span>
             </button>
             <div class="row-actions">
@@ -170,7 +231,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 5px;
   }
 
   .diff-title {
@@ -180,11 +241,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .meta {
-    font-size: var(--text-xs);
-    color: var(--text-muted);
   }
 
   .row-actions {
