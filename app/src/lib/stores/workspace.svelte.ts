@@ -30,6 +30,31 @@ export interface StagedScanTarget {
   addedAt: number;
 }
 
+/** Right-hand comparison target mode in the Visual Diff selection bar. */
+export type DiffTargetMode = "snapshot" | "live";
+
+/** Selected snapshot source for either side of the Visual Diff selection bar. */
+export type DiffSnapshotSelection =
+  | {
+      kind: "loaded";
+      snapshotId: number;
+      sourcePath?: string | null;
+      label: string;
+    }
+  | {
+      kind: "file";
+      path: string;
+      label: string;
+    };
+
+/** Persisted Visual Diff selection state (Before Update vs. After Update / Live folder). */
+export interface DiffSelectionState {
+  left: DiffSnapshotSelection | null;
+  rightMode: DiffTargetMode;
+  rightSnapshot: DiffSnapshotSelection | null;
+  rightLivePath: string | null;
+}
+
 const DEFAULT_TOAST_DURATION_MS = 4_500;
 const MAX_VISIBLE_TOASTS = 5;
 
@@ -48,6 +73,12 @@ export class WorkspaceStore {
   selectedDiffId = $state<number | null>(null);
   explorerViewingSnapshotId = $state<number | null>(null);
   explorerTreeStates = $state<Record<number, ExplorerTreeSnapshotState>>({});
+  diffSelection = $state<DiffSelectionState>({
+    left: null,
+    rightMode: "snapshot",
+    rightSnapshot: null,
+    rightLivePath: null,
+  });
   stagedScanTarget = $state<StagedScanTarget | null>(null);
   openingSnapshotPath = $state<string | null>(null);
   toasts = $state<ToastItem[]>([]);
@@ -110,6 +141,8 @@ export class WorkspaceStore {
     ) {
       this.selectedDiffId = status.loaded_diffs[0]?.diff_id ?? null;
     }
+
+    this.#syncDiffSelectionSnapshots(status.loaded_snapshots);
   }
 
   /** Applies an incoming `bulkhash:scan-progress` event while guarding sequence monotonicity. */
@@ -182,6 +215,66 @@ export class WorkspaceStore {
 
   selectDiff(diffId: number | null): void {
     this.selectedDiffId = diffId;
+  }
+
+  /** Sets the Left ("Before Update") snapshot selection in the Diff view. */
+  setDiffLeft(selection: DiffSnapshotSelection | null): void {
+    this.diffSelection = {
+      ...this.diffSelection,
+      left: selection,
+    };
+  }
+
+  /** Sets the Right ("After Update") snapshot selection and switches target mode to snapshot. */
+  setDiffRightSnapshot(selection: DiffSnapshotSelection | null): void {
+    this.diffSelection = {
+      ...this.diffSelection,
+      rightMode: selection ? "snapshot" : this.diffSelection.rightMode,
+      rightSnapshot: selection,
+    };
+  }
+
+  /** Sets the Right live folder target path and switches target mode to live when non-empty. */
+  setDiffRightLivePath(path: string | null): void {
+    const trimmed = path?.trim() || null;
+    this.diffSelection = {
+      ...this.diffSelection,
+      rightMode: trimmed ? "live" : this.diffSelection.rightMode,
+      rightLivePath: trimmed,
+    };
+  }
+
+  /** Switches the Right comparison target mode between `.hashed` snapshot and live directory. */
+  setDiffRightMode(mode: DiffTargetMode): void {
+    if (this.diffSelection.rightMode === mode) {
+      return;
+    }
+    this.diffSelection = {
+      ...this.diffSelection,
+      rightMode: mode,
+    };
+  }
+
+  /** Swaps Left and Right snapshot selections (only applies in snapshot-to-snapshot mode). */
+  swapDiffSnapshots(): void {
+    if (this.diffSelection.rightMode !== "snapshot") {
+      return;
+    }
+    this.diffSelection = {
+      ...this.diffSelection,
+      left: this.diffSelection.rightSnapshot,
+      rightSnapshot: this.diffSelection.left,
+    };
+  }
+
+  /** Clears both sides of the Visual Diff selection bar. */
+  clearDiffSelection(): void {
+    this.diffSelection = {
+      ...this.diffSelection,
+      left: null,
+      rightSnapshot: null,
+      rightLivePath: null,
+    };
   }
 
   /** Stages a folder or single file to be configured and scanned in the Scanner view. */
@@ -285,6 +378,72 @@ export class WorkspaceStore {
 
   destroy(): void {
     this.clearToasts();
+  }
+
+  #syncDiffSelectionSnapshots(loadedSnapshots: LoadedSnapshotSummary[]): void {
+    const byId = new Map<number, LoadedSnapshotSummary>();
+    const byPath = new Map<string, LoadedSnapshotSummary>();
+    for (const snap of loadedSnapshots) {
+      byId.set(snap.snapshot_id, snap);
+      if (snap.source_path) {
+        const key = normalizePathKey(snap.source_path);
+        if (key) {
+          byPath.set(key, snap);
+        }
+      }
+    }
+
+    const reconcile = (
+      current: DiffSnapshotSelection | null,
+    ): { next: DiffSnapshotSelection | null; changed: boolean } => {
+      if (!current) {
+        return { next: null, changed: false };
+      }
+      if (current.kind === "loaded") {
+        const live = byId.get(current.snapshotId);
+        if (live) {
+          if (live.source_path !== current.sourcePath) {
+            return {
+              next: { ...current, sourcePath: live.source_path ?? null },
+              changed: true,
+            };
+          }
+          return { next: current, changed: false };
+        }
+        if (current.sourcePath) {
+          return {
+            next: { kind: "file", path: current.sourcePath, label: current.label },
+            changed: true,
+          };
+        }
+        return { next: null, changed: true };
+      }
+
+      const key = normalizePathKey(current.path);
+      const matched = key ? byPath.get(key) : undefined;
+      if (matched) {
+        return {
+          next: {
+            kind: "loaded",
+            snapshotId: matched.snapshot_id,
+            sourcePath: matched.source_path ?? current.path,
+            label: current.label,
+          },
+          changed: true,
+        };
+      }
+      return { next: current, changed: false };
+    };
+
+    const leftRes = reconcile(this.diffSelection.left);
+    const rightRes = reconcile(this.diffSelection.rightSnapshot);
+    if (leftRes.changed || rightRes.changed) {
+      this.diffSelection = {
+        ...this.diffSelection,
+        left: leftRes.next,
+        rightSnapshot: rightRes.next,
+      };
+    }
   }
 
   #clearToastTimer(id: string): void {

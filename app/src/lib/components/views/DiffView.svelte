@@ -1,54 +1,131 @@
 <script lang="ts">
+  import { closeDiff, formatDiffError, isTauriRuntime } from "../../api";
   import { getAppStores } from "../../stores";
+  import { getBaseName } from "../../utils/paths";
+  import { SnapshotSelectorBar } from "../diff";
   import { Badge, Card, EmptyState, SectionHeader } from "../ui";
 
-  const { i18n, workspace } = getAppStores();
+  const { app, i18n, workspace } = getAppStores();
+
+  let closingDiffId = $state<number | null>(null);
+
+  const activeDiffId = $derived(
+    workspace.selectedDiffId ?? workspace.loadedDiffs[0]?.diff_id ?? null,
+  );
+
+  // Keep a loaded diff selected whenever at least one diff session exists.
+  $effect(() => {
+    if (workspace.selectedDiffId === null && workspace.loadedDiffs.length > 0) {
+      workspace.selectDiff(workspace.loadedDiffs[0].diff_id);
+    }
+  });
+
+  function formatSideLabel(label: string | null | undefined, fallback: string): string {
+    const raw = label?.trim();
+    if (!raw) {
+      return fallback;
+    }
+    return getBaseName(raw) || fallback;
+  }
+
+  async function handleCloseDiff(diffId: number) {
+    if (closingDiffId !== null || !isTauriRuntime()) {
+      return;
+    }
+    closingDiffId = diffId;
+    try {
+      await closeDiff(diffId);
+      await app.refreshStatus();
+    } catch (err) {
+      workspace.notify({
+        tone: "danger",
+        title: i18n.t("diff.closeErrorTitle"),
+        message: formatDiffError(err),
+      });
+    } finally {
+      closingDiffId = null;
+    }
+  }
 </script>
 
 <SectionHeader title={i18n.t("diff.title")} description={i18n.t("diff.description")} />
 
-{#if workspace.loadedDiffs.length > 0}
-  <Card
-    title={i18n.t("diff.loadedTitle", {
-      count: i18n.formatNumber(workspace.loadedDiffs.length),
-    })}
-    subtitle={i18n.t("diff.loadedSubtitle")}
-  >
-    <ul class="item-list">
-      {#each workspace.loadedDiffs as diff (diff.diff_id)}
-        <li class="item-row">
-          <div class="item-main">
-            <strong class="diff-title">
-              {diff.left_label ?? diff.left_root_name} → {diff.right_label ?? diff.right_root_name}
-            </strong>
-            <span class="meta mono">
-              {i18n.t("diff.changesSummary", {
-                added: i18n.formatNumber(diff.file_counts.added),
-                modified: i18n.formatNumber(diff.file_counts.modified),
-                removed: i18n.formatNumber(diff.file_counts.removed),
-              })}
-            </span>
-          </div>
-          <div class="badges">
-            {#if diff.is_live_comparison}
-              <Badge tone="info">{i18n.t("diff.liveBadge")}</Badge>
-            {/if}
-            {#if diff.is_identical}
-              <Badge tone="success">{i18n.t("diff.identicalBadge")}</Badge>
-            {/if}
-          </div>
-        </li>
-      {/each}
-    </ul>
-  </Card>
-{:else}
-  <EmptyState
-    title={i18n.t("diff.emptyTitle")}
-    description={i18n.t("diff.emptyDescription")}
-  />
-{/if}
+<div class="diff-stack">
+  <SnapshotSelectorBar />
+
+  {#if workspace.loadedDiffs.length > 0}
+    <Card
+      title={i18n.t("diff.loadedTitle", {
+        count: i18n.formatNumber(workspace.loadedDiffs.length),
+      })}
+      subtitle={i18n.t("diff.loadedSubtitle")}
+    >
+      <ul class="item-list">
+        {#each workspace.loadedDiffs as diff (diff.diff_id)}
+          {@const selected = activeDiffId === diff.diff_id}
+          {@const leftName = formatSideLabel(diff.left_label, diff.left_root_name)}
+          {@const rightName = formatSideLabel(diff.right_label, diff.right_root_name)}
+          <li class="item-row" class:is-selected={selected}>
+            <button
+              type="button"
+              class="item-select"
+              onclick={() => workspace.selectDiff(diff.diff_id)}
+            >
+              <span class="item-main">
+                <strong class="diff-title" title={`${diff.left_label ?? diff.left_root_name} → ${diff.right_label ?? diff.right_root_name}`}>
+                  {leftName} → {rightName}
+                </strong>
+                <span class="meta mono">
+                  {i18n.t("diff.changesSummary", {
+                    added: i18n.formatNumber(diff.file_counts.added),
+                    modified: i18n.formatNumber(diff.file_counts.modified),
+                    removed: i18n.formatNumber(diff.file_counts.removed),
+                  })}
+                </span>
+              </span>
+            </button>
+            <div class="row-actions">
+              <div class="badges">
+                {#if diff.is_live_comparison}
+                  <Badge tone="info">{i18n.t("diff.liveBadge")}</Badge>
+                {/if}
+                {#if diff.is_identical}
+                  <Badge tone="success">{i18n.t("diff.identicalBadge")}</Badge>
+                {/if}
+              </div>
+              <button
+                type="button"
+                class="close-btn"
+                title={i18n.t("diff.closeDiff")}
+                aria-label={`${i18n.t("diff.closeDiff")} (${leftName} → ${rightName})`}
+                disabled={closingDiffId !== null}
+                onclick={() => void handleCloseDiff(diff.diff_id)}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" x2="6" y1="6" y2="18" />
+                  <line x1="6" x2="18" y1="6" y2="18" />
+                </svg>
+              </button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    </Card>
+  {:else}
+    <EmptyState
+      title={i18n.t("diff.emptyTitle")}
+      description={i18n.t("diff.emptyDescription")}
+    />
+  {/if}
+</div>
 
 <style>
+  .diff-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
   .item-list {
     list-style: none;
     padding: 0;
@@ -62,9 +139,31 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: var(--space-3);
+    padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
+    border: 1px solid transparent;
     background-color: var(--bg-subtle);
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+
+  .item-row:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .item-row.is-selected {
+    background-color: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+
+  .item-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: var(--space-1) 0;
+    border: none;
+    background: transparent;
+    text-align: left;
   }
 
   .item-main {
@@ -88,10 +187,48 @@
     color: var(--text-muted);
   }
 
+  .row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
   .badges {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     flex-shrink: 0;
+  }
+
+  .close-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast);
+  }
+
+  .close-btn:hover:not(:disabled) {
+    background-color: var(--bg-active);
+    color: var(--text-primary);
+  }
+
+  .close-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .close-btn svg {
+    width: 14px;
+    height: 14px;
   }
 </style>

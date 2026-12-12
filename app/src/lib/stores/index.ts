@@ -37,6 +37,9 @@ export {
 } from "./theme.svelte";
 export {
   WorkspaceStore,
+  type DiffSelectionState,
+  type DiffSnapshotSelection,
+  type DiffTargetMode,
   type SnapshotOpenHandler,
   type StagedScanTarget,
 } from "./workspace.svelte";

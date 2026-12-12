@@ -70,7 +70,7 @@ Frontend - Scanner & Snapshot-Explorer:
 	[#] Virtuelles Scrolling: Flüssiges Scrollen im Dateibaum auch bei über 100.000 Dateien ; Svelte / TypeScript
 
 Frontend - Visueller Diff-Vergleich (Hauptfeature):
-	[X] Snapshot-Auswahlleiste: Gegenüberstellung von "Vor dem Update" (Links) und "Nach dem Update" (Rechts) ; Svelte 
+	[#] Snapshot-Auswahlleiste: Gegenüberstellung von "Vor dem Update" (Links) und "Nach dem Update" (Rechts) ; Svelte 
 	[X] Diff-Zusammenfassungs-Badges: Farbige Zähler für +Neu, ~Geändert, -Gelöscht, ->Verschoben und =Gleich ; Svelte / CSS
 	[X] Farbcodierter Diff-Baum: Visuelle Markierung der Zeilen (Grün, Gelb, Rot, Blau, Grau) im Dateibaum ; Svelte / CSS
 	[X] Ansichts-Umschalter: Wechsel zwischen kombinierter Baumansicht (Unified) und Split-Screen (Side-by-Side) ; Svelte / TypeScript
