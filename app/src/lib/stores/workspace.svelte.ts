@@ -2,6 +2,7 @@ import {
   isTerminalScanPhase,
   type ActiveScanSummary,
   type AppStatus,
+  type DiffDirectoryView,
   type LoadedDiffSummary,
   type LoadedSnapshotSummary,
   type ScanProgressEvent,
@@ -17,6 +18,14 @@ export interface ExplorerTreeSnapshotState {
   expandedPaths: string[];
   selectedKey: string | null;
   onlyErrors: boolean;
+  scrollTop: number;
+}
+
+/** Persisted interactive color-coded diff tree state for a loaded diff across tab switches. */
+export interface DiffTreeSessionState {
+  dirCache: Record<string, DiffDirectoryView>;
+  expandedPaths: string[];
+  selectedKey: string | null;
   scrollTop: number;
 }
 
@@ -72,7 +81,9 @@ export class WorkspaceStore {
   selectedSnapshotId = $state<number | null>(null);
   selectedDiffId = $state<number | null>(null);
   explorerViewingSnapshotId = $state<number | null>(null);
+  diffViewingId = $state<number | null>(null);
   explorerTreeStates = $state<Record<number, ExplorerTreeSnapshotState>>({});
+  diffTreeStates = $state<Record<number, DiffTreeSessionState>>({});
   diffSelection = $state<DiffSelectionState>({
     left: null,
     rightMode: "snapshot",
@@ -140,6 +151,21 @@ export class WorkspaceStore {
       !status.loaded_diffs.some((item) => item.diff_id === this.selectedDiffId)
     ) {
       this.selectedDiffId = status.loaded_diffs[0]?.diff_id ?? null;
+    }
+
+    const activeDiffIds = new Set(status.loaded_diffs.map((item) => item.diff_id));
+    if (this.diffViewingId !== null && !activeDiffIds.has(this.diffViewingId)) {
+      this.diffViewingId = null;
+    }
+    const cachedDiffTreeIds = Object.keys(this.diffTreeStates).map(Number);
+    if (cachedDiffTreeIds.some((id) => !activeDiffIds.has(id))) {
+      const nextDiffStates: Record<number, DiffTreeSessionState> = {};
+      for (const id of cachedDiffTreeIds) {
+        if (activeDiffIds.has(id)) {
+          nextDiffStates[id] = this.diffTreeStates[id];
+        }
+      }
+      this.diffTreeStates = nextDiffStates;
     }
 
     this.#syncDiffSelectionSnapshots(status.loaded_snapshots);
@@ -215,6 +241,44 @@ export class WorkspaceStore {
 
   selectDiff(diffId: number | null): void {
     this.selectedDiffId = diffId;
+  }
+
+  /** Opens or closes the Diff file-tree modal for a specific loaded diff session. */
+  setDiffViewing(diffId: number | null): void {
+    this.diffViewingId = diffId;
+    if (diffId !== null) {
+      this.selectedDiffId = diffId;
+    }
+  }
+
+  /** Updates persisted interactive diff-tree state for a loaded diff session. */
+  updateDiffTreeState(diffId: number, patch: Partial<DiffTreeSessionState>): void {
+    const existing = this.diffTreeStates[diffId] ?? {
+      dirCache: {},
+      expandedPaths: [],
+      selectedKey: null,
+      scrollTop: 0,
+    };
+    this.diffTreeStates = {
+      ...this.diffTreeStates,
+      [diffId]: {
+        ...existing,
+        ...patch,
+      },
+    };
+  }
+
+  /** Removes persisted diff-tree state when a diff session is closed. */
+  clearDiffTreeState(diffId: number): void {
+    if (this.diffViewingId === diffId) {
+      this.diffViewingId = null;
+    }
+    if (!(diffId in this.diffTreeStates)) {
+      return;
+    }
+    const next = { ...this.diffTreeStates };
+    delete next[diffId];
+    this.diffTreeStates = next;
   }
 
   /** Sets the Left ("Before Update") snapshot selection in the Diff view. */

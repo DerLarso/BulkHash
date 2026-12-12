@@ -469,6 +469,7 @@ export const de: TranslationCatalog = {
   "diff.changesSummary": "+{added} · ~{modified} · -{removed}",
   "diff.closeDiff": "Vergleich schließen",
   "diff.closeErrorTitle": "Vergleich konnte nicht geschlossen werden",
+  "diff.viewAction": "Ansehen",
 
   // Diff Summary Badges
   "diff.summary.ariaLabel": "Diff-Zusammenfassung",
@@ -484,6 +485,25 @@ export const de: TranslationCatalog = {
   "diff.summary.noChanges": "Keine Änderungen",
   "diff.summary.warningsCount": "{count} Hinweis(e)",
   "diff.summary.truncated": "Gekürzt",
+
+  // Color-coded Diff File Tree
+  "diff.tree.title": "Dateibaum-Vergleich",
+  "diff.tree.subtitle": "{rows} sichtbare Einträge · {expanded} geöffnete Ordner",
+  "diff.tree.ariaLabel": "Farbcodierter Diff-Dateibaum",
+  "diff.tree.collapseAll": "Alle zuklappen",
+  "diff.tree.loadingRoot": "Diff-Dateibaum wird geladen…",
+  "diff.tree.loadingDir": "Ordner wird geladen…",
+  "diff.tree.emptyDir": "Leerer Ordner",
+  "diff.tree.emptyRoot": "Keine Einträge in diesem Vergleich.",
+  "diff.tree.retry": "Erneut versuchen",
+  "diff.tree.previewNotice":
+    "Der Diff-Dateibaum wird in der Desktop-Laufzeit (bun run tauri dev) geladen.",
+  "diff.tree.caseDiffBadge": "Groß-/Kleinschreibung",
+  "diff.tree.typeConflictBadge": "Typkonflikt",
+  "diff.tree.metadataOnlyBadge": "Metadaten",
+  "diff.tree.beforeLabel": "Vorher",
+  "diff.tree.afterLabel": "Nachher",
+  "diff.tree.dirSummary": "{files} Dateien · {dirs} Unterordner",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",

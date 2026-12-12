@@ -40,6 +40,7 @@ export {
   type DiffSelectionState,
   type DiffSnapshotSelection,
   type DiffTargetMode,
+  type DiffTreeSessionState,
   type SnapshotOpenHandler,
   type StagedScanTarget,
 } from "./workspace.svelte";

@@ -10,7 +10,7 @@
     | "binary"
     | "generic";
 
-  type IconTone = "default" | "warning" | "danger";
+  type IconTone = "default" | "success" | "warning" | "danger" | "info" | "muted";
 
   interface Props {
     kind: "folder" | "file";
@@ -305,11 +305,23 @@
   }
 
   /* Explicit status tones always win over category tinting */
+  .ft-icon.tone-success {
+    color: var(--tone-success);
+  }
+
   .ft-icon.tone-warning {
     color: var(--tone-warning);
   }
 
   .ft-icon.tone-danger {
     color: var(--tone-danger);
+  }
+
+  .ft-icon.tone-info {
+    color: var(--tone-info);
+  }
+
+  .ft-icon.tone-muted {
+    color: var(--text-muted);
   }
 </style>

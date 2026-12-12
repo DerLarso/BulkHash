@@ -72,7 +72,7 @@ Frontend - Scanner & Snapshot-Explorer:
 Frontend - Visueller Diff-Vergleich (Hauptfeature):
 	[#] Snapshot-Auswahlleiste: Gegenüberstellung von "Vor dem Update" (Links) und "Nach dem Update" (Rechts) ; Svelte 
 	[#] Diff-Zusammenfassungs-Badges: Farbige Zähler für +Neu, ~Geändert, -Gelöscht, ->Verschoben und =Gleich ; Svelte / CSS
-	[X] Farbcodierter Diff-Baum: Visuelle Markierung der Zeilen (Grün, Gelb, Rot, Blau, Grau) im Dateibaum ; Svelte / CSS
+	[#] Farbcodierter Diff-Baum: Visuelle Markierung der Zeilen (Grün, Gelb, Rot, Blau, Grau) im Dateibaum ; Svelte / CSS
 	[X] Ansichts-Umschalter: Wechsel zwischen kombinierter Baumansicht (Unified) und Split-Screen (Side-by-Side) ; Svelte / TypeScript
 	[X] Schnellfilter-Schalter: Ein-/Ausblenden von unveränderten Dateien mit einem Klick ; Svelte / TypeScript
 	[X] Status-Filter: Gezieltes Filtern nach nur neuen, nur gelöschten oder nur veränderten Dateien ; Svelte / TypeScript

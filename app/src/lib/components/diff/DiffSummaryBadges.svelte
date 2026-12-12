@@ -3,7 +3,7 @@
   import type { FileStatus, FileStatusCounts } from "../../types";
   import { Badge } from "../ui";
 
-  type SummaryVariant = "card" | "compact";
+  type SummaryVariant = "card" | "embedded" | "compact";
 
   interface Props {
     /** File status counts from `LoadedDiffSummary.file_counts` or `DiffStatistics.files`. */
@@ -130,7 +130,11 @@
     {/if}
   </div>
 {:else}
-  <section class="summary-card" aria-label={i18n.t("diff.summary.ariaLabel")}>
+  <section
+    class:summary-card={variant === "card"}
+    class:summary-embedded={variant === "embedded"}
+    aria-label={i18n.t("diff.summary.ariaLabel")}
+  >
     {#if hasHeader}
       <header class="summary-header">
         <div class="summary-heading">
@@ -265,20 +269,6 @@
         </div>
       {/if}
 
-      <!-- -> Moved (Blue) -->
-      <div
-        class="stat-badge tone-moved"
-        class:is-zero={movedValue === 0}
-        class:is-muted={!movedAvailable}
-        title={!movedAvailable ? i18n.t("diff.summary.movedUnavailable") : undefined}
-      >
-        <span class="stat-symbol" aria-hidden="true">→</span>
-        <span class="stat-content">
-          <span class="stat-count">{i18n.formatNumber(movedValue)}</span>
-          <span class="stat-label">{i18n.t("diff.summary.moved")}</span>
-        </span>
-      </div>
-
       <!-- = Unchanged (Gray) -->
       {#if isInteractive}
         <button
@@ -347,7 +337,7 @@
 {/if}
 
 <style>
-  /* ---- Card Variant ---- */
+  /* ---- Card & Embedded Variants ---- */
   .summary-card {
     background-color: var(--bg-surface);
     border: 1px solid var(--border-subtle);
@@ -357,6 +347,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+
+  .summary-embedded {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
 
   .summary-header {

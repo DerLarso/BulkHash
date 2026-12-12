@@ -464,6 +464,7 @@ export const en = {
   "diff.changesSummary": "+{added} · ~{modified} · -{removed}",
   "diff.closeDiff": "Close comparison",
   "diff.closeErrorTitle": "Could not close comparison",
+  "diff.viewAction": "View",
 
   // Diff Summary Badges
   "diff.summary.ariaLabel": "Diff summary",
@@ -479,6 +480,25 @@ export const en = {
   "diff.summary.noChanges": "No changes",
   "diff.summary.warningsCount": "{count} notice(s)",
   "diff.summary.truncated": "Truncated",
+
+  // Color-coded Diff File Tree
+  "diff.tree.title": "Diff File Tree",
+  "diff.tree.subtitle": "{rows} visible rows · {expanded} expanded folders",
+  "diff.tree.ariaLabel": "Color-coded diff file tree",
+  "diff.tree.collapseAll": "Collapse all",
+  "diff.tree.loadingRoot": "Loading diff file tree…",
+  "diff.tree.loadingDir": "Loading folder…",
+  "diff.tree.emptyDir": "Empty folder",
+  "diff.tree.emptyRoot": "No entries in this comparison.",
+  "diff.tree.retry": "Retry",
+  "diff.tree.previewNotice":
+    "The diff file tree is loaded when running inside the Tauri desktop app (bun run tauri dev).",
+  "diff.tree.caseDiffBadge": "Case differs",
+  "diff.tree.typeConflictBadge": "Type conflict",
+  "diff.tree.metadataOnlyBadge": "Metadata",
+  "diff.tree.beforeLabel": "Before",
+  "diff.tree.afterLabel": "After",
+  "diff.tree.dirSummary": "{files} files · {dirs} subfolders",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",
