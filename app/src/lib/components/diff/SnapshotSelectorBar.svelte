@@ -2383,7 +2383,7 @@
   /* ---- Frosted-Glass Unlock Modal ---- */
   .modal-backdrop {
     position: fixed;
-    inset: 0;
+    inset: var(--active-titlebar-height, 0px) 0 0 0;
     z-index: 60;
     display: flex;
     align-items: center;

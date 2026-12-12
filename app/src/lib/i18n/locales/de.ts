@@ -504,6 +504,11 @@ export const de: TranslationCatalog = {
   "diff.tree.beforeLabel": "Vorher",
   "diff.tree.afterLabel": "Nachher",
   "diff.tree.dirSummary": "{files} Dateien · {dirs} Unterordner",
+  "diff.tree.viewModeAria": "Darstellungsmodus des Diff-Baums",
+  "diff.tree.viewUnified": "Kombiniert",
+  "diff.tree.viewSideBySide": "Split-Screen",
+  "diff.tree.splitLeftHeader": "Vor dem Update",
+  "diff.tree.splitRightHeader": "Nach dem Update",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",

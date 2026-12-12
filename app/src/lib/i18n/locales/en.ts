@@ -499,6 +499,11 @@ export const en = {
   "diff.tree.beforeLabel": "Before",
   "diff.tree.afterLabel": "After",
   "diff.tree.dirSummary": "{files} files · {dirs} subfolders",
+  "diff.tree.viewModeAria": "Diff tree view mode",
+  "diff.tree.viewUnified": "Unified",
+  "diff.tree.viewSideBySide": "Side-by-Side",
+  "diff.tree.splitLeftHeader": "Before Update",
+  "diff.tree.splitRightHeader": "After Update",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",

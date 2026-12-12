@@ -50,6 +50,7 @@
 
 <style>
   .app-frame {
+    --active-titlebar-height: 0px;
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -59,9 +60,14 @@
     color: var(--text-primary);
   }
 
+  .app-frame.has-titlebar {
+    --active-titlebar-height: var(--titlebar-height);
+  }
+
   .shell-titlebar {
+    position: relative;
     flex-shrink: 0;
-    z-index: 40;
+    z-index: 120;
   }
 
   .app-shell {

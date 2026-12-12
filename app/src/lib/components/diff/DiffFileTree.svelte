@@ -1,6 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { formatDiffError, getDiffDirectory, isTauriRuntime } from "../../api";
+  import {
+    formatDiffError,
+    getDiffDirectory,
+    isTauriRuntime,
+    type DiffViewMode,
+  } from "../../api";
   import { getAppStores } from "../../stores";
   import {
     isErroredFileEntry,
@@ -20,6 +25,12 @@
     diffId: number;
     /** Optional root folder display name. */
     rootName?: string | null;
+    /** Optional display label for the left ("Before") side in Split-Screen mode. */
+    leftLabel?: string | null;
+    /** Optional display label for the right ("After") side in Split-Screen mode. */
+    rightLabel?: string | null;
+    /** Optional callback invoked whenever the user switches Unified / Side-by-Side. */
+    onViewModeChange?: (mode: DiffViewMode) => void;
     /** Optional callback invoked whenever a file row is selected. */
     onSelectFile?: (entry: DiffFileEntry) => void;
     /** Optional close callback when rendered inside a modal. */
@@ -67,9 +78,43 @@
         message: string;
       };
 
-  let { diffId, rootName = null, onSelectFile, onClose }: Props = $props();
+  let {
+    diffId,
+    rootName = null,
+    leftLabel = null,
+    rightLabel = null,
+    onViewModeChange,
+    onSelectFile,
+    onClose,
+  }: Props = $props();
 
-  const { i18n, workspace } = getAppStores();
+  const { i18n, settings, workspace } = getAppStores();
+
+  let viewMode = $state<DiffViewMode>(settings.settings?.diff_view_mode ?? "unified");
+  let lastSyncedViewMode: DiffViewMode | null = settings.settings?.diff_view_mode ?? null;
+
+  $effect(() => {
+    const remoteMode = settings.settings?.diff_view_mode;
+    if (remoteMode && remoteMode !== lastSyncedViewMode) {
+      lastSyncedViewMode = remoteMode;
+      viewMode = remoteMode;
+    }
+  });
+
+  $effect(() => {
+    onViewModeChange?.(viewMode);
+  });
+
+  function setViewMode(nextMode: DiffViewMode) {
+    if (viewMode === nextMode) {
+      return;
+    }
+    viewMode = nextMode;
+    lastSyncedViewMode = nextMode;
+    if (isTauriRuntime()) {
+      void settings.patch({ diff_view_mode: nextMode });
+    }
+  }
 
   const ROW_HEIGHT = 34;
   const OVERSCAN = 14;
@@ -511,6 +556,39 @@
         <span class="legend-item tone-unchanged"><span class="legend-dot"></span>{i18n.t("diff.summary.unchanged")}</span>
       </div>
 
+      <div class="view-switch" role="tablist" aria-label={i18n.t("diff.tree.viewModeAria")}>
+        <button
+          type="button"
+          role="tab"
+          class="view-switch-btn"
+          class:is-active={viewMode === "unified"}
+          aria-selected={viewMode === "unified"}
+          onclick={() => setViewMode("unified")}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <line x1="7" x2="17" y1="9" y2="9" />
+            <line x1="7" x2="17" y1="13" y2="13" />
+            <line x1="7" x2="13" y1="17" y2="17" />
+          </svg>
+          <span>{i18n.t("diff.tree.viewUnified")}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="view-switch-btn"
+          class:is-active={viewMode === "side_by_side"}
+          aria-selected={viewMode === "side_by_side"}
+          onclick={() => setViewMode("side_by_side")}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <line x1="12" x2="12" y1="4" y2="20" />
+          </svg>
+          <span>{i18n.t("diff.tree.viewSideBySide")}</span>
+        </button>
+      </div>
+
       {#if expandedPaths.size > 0}
         <Button variant="ghost" size="sm" onclick={collapseAll}>
           {i18n.t("diff.tree.collapseAll")}
@@ -548,12 +626,32 @@
   {:else if visibleRows.length === 0}
     <p class="tree-status-note">{i18n.t("diff.tree.emptyRoot")}</p>
   {:else}
+    {#if viewMode === "side_by_side"}
+      <div class="split-header">
+        <div class="split-col-head">
+          <span class="split-dot is-before" aria-hidden="true"></span>
+          <span class="split-col-role">{i18n.t("diff.tree.splitLeftHeader")}</span>
+          {#if leftLabel}
+            <span class="split-col-name" title={leftLabel}>{leftLabel}</span>
+          {/if}
+        </div>
+        <div class="split-col-head is-right">
+          <span class="split-dot is-after" aria-hidden="true"></span>
+          <span class="split-col-role">{i18n.t("diff.tree.splitRightHeader")}</span>
+          {#if rightLabel}
+            <span class="split-col-name" title={rightLabel}>{rightLabel}</span>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
       bind:this={viewportEl}
       bind:clientHeight={viewportHeight}
       class="tree-viewport"
+      class:is-split={viewMode === "side_by_side"}
       role="tree"
       tabindex="0"
       aria-label={i18n.t("diff.tree.ariaLabel")}
@@ -564,7 +662,229 @@
         <div class="tree-window" style:transform="translateY({offsetY}px)">
           {#each windowedRows as row (row.key)}
             {@const isSelected = selectedKey === row.key}
-            {#if row.kind === "dir"}
+            {#if viewMode === "side_by_side"}
+              {#if row.kind === "dir"}
+                {@const dirFiles = row.subdir.status_summary.files}
+                {@const showLeft = row.subdir.presence !== "only_right"}
+                {@const showRight = row.subdir.presence !== "only_left"}
+                {@const leftDirName = row.subdir.left_name ?? row.subdir.name}
+                <button
+                  type="button"
+                  role="treeitem"
+                  tabindex="-1"
+                  aria-expanded={row.expanded}
+                  aria-level={row.depth + 1}
+                  aria-selected={isSelected}
+                  class="tree-row is-split-row is-dir status-{row.tone}"
+                  class:is-selected={isSelected}
+                  style:height="{ROW_HEIGHT}px"
+                  onclick={() => {
+                    selectRow(row);
+                    toggleDirectory(row.subdir.relative_path);
+                  }}
+                >
+                  <span
+                    class="split-pane pane-left"
+                    class:is-empty={!showLeft}
+                    class:pane-removed={row.subdir.presence === "only_left"}
+                    class:pane-modified={row.tone === "modified" && showLeft}
+                    style:padding-left="{10 + row.depth * INDENT_PX}px"
+                  >
+                    {#if showLeft}
+                      <span class="chevron" class:is-open={row.expanded} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </span>
+                      <FileTypeIcon
+                        kind="folder"
+                        name={leftDirName}
+                        expanded={row.expanded}
+                        tone={toneToIconTone(row.tone)}
+                      />
+                      <span
+                        class="row-name"
+                        class:is-removed={row.tone === "removed"}
+                        title={row.subdir.relative_path}
+                      >
+                        {leftDirName}
+                      </span>
+                    {:else}
+                      <span class="split-empty-dash" aria-hidden="true">—</span>
+                    {/if}
+                  </span>
+
+                  <span
+                    class="split-pane pane-right"
+                    class:is-empty={!showRight}
+                    class:pane-added={row.subdir.presence === "only_right"}
+                    class:pane-modified={row.tone === "modified" && showRight}
+                    style:padding-left="{10 + row.depth * INDENT_PX}px"
+                  >
+                    {#if showRight}
+                      <span class="chevron" class:is-open={row.expanded} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </span>
+                      <FileTypeIcon
+                        kind="folder"
+                        name={row.subdir.name}
+                        expanded={row.expanded}
+                        tone={toneToIconTone(row.tone)}
+                      />
+                      <span class="row-name" title={row.subdir.relative_path}>
+                        {row.subdir.name}
+                      </span>
+                      <span class="row-meta">
+                        <span class="dir-deltas mono">
+                          {#if dirFiles.added > 0}
+                            <span class="delta-pill tone-added">+{i18n.formatNumber(dirFiles.added)}</span>
+                          {/if}
+                          {#if dirFiles.modified > 0}
+                            <span class="delta-pill tone-modified">~{i18n.formatNumber(dirFiles.modified)}</span>
+                          {/if}
+                          {#if dirFiles.removed > 0}
+                            <span class="delta-pill tone-removed">−{i18n.formatNumber(dirFiles.removed)}</span>
+                          {/if}
+                          {#if dirFiles.error > 0}
+                            <span class="delta-pill tone-error">!{i18n.formatNumber(dirFiles.error)}</span>
+                          {/if}
+                        </span>
+                      </span>
+                    {:else}
+                      <span class="split-empty-dash" aria-hidden="true">—</span>
+                    {/if}
+                  </span>
+                </button>
+              {:else if row.kind === "file"}
+                {@const showLeft = Boolean(row.file.left)}
+                {@const showRight = Boolean(row.file.right)}
+                {@const leftFileName = row.file.left_name ?? row.file.name}
+                <button
+                  type="button"
+                  role="treeitem"
+                  tabindex="-1"
+                  aria-level={row.depth + 1}
+                  aria-selected={isSelected}
+                  class="tree-row is-split-row is-file status-{row.tone}"
+                  class:is-selected={isSelected}
+                  style:height="{ROW_HEIGHT}px"
+                  onclick={() => selectRow(row)}
+                >
+                  <span
+                    class="split-pane pane-left"
+                    class:is-empty={!showLeft}
+                    class:pane-removed={row.file.presence === "only_left"}
+                    class:pane-modified={row.tone === "modified" && showLeft}
+                    style:padding-left="{10 + row.depth * INDENT_PX}px"
+                  >
+                    {#if row.file.left}
+                      <span class="chevron-spacer" aria-hidden="true"></span>
+                      <FileTypeIcon
+                        kind="file"
+                        name={leftFileName}
+                        tone={toneToIconTone(row.tone)}
+                      />
+                      <span
+                        class="row-name"
+                        class:is-removed={row.tone === "removed"}
+                        title={row.file.relative_path}
+                      >
+                        {leftFileName}
+                      </span>
+                      <span class="row-meta">
+                        {#if isErroredFileEntry(row.file.left)}
+                          <span class="error-preview" title={row.file.left.error}>
+                            {row.file.left.error}
+                          </span>
+                        {:else if isHashedFileEntry(row.file.left)}
+                          <span class="hash-preview mono" title={row.file.left.hash}>
+                            {formatShortHash(row.file.left.hash)}
+                          </span>
+                        {/if}
+                        {#if row.file.left.size != null}
+                          <span class="meta-size mono">
+                            {i18n.formatBytes(row.file.left.size)}
+                          </span>
+                        {/if}
+                      </span>
+                    {:else}
+                      <span class="split-empty-dash" aria-hidden="true">—</span>
+                    {/if}
+                  </span>
+
+                  <span
+                    class="split-pane pane-right"
+                    class:is-empty={!showRight}
+                    class:pane-added={row.file.presence === "only_right"}
+                    class:pane-modified={row.tone === "modified" && showRight}
+                    style:padding-left="{10 + row.depth * INDENT_PX}px"
+                  >
+                    {#if row.file.right}
+                      <span class="chevron-spacer" aria-hidden="true"></span>
+                      <FileTypeIcon
+                        kind="file"
+                        name={row.file.name}
+                        tone={toneToIconTone(row.tone)}
+                      />
+                      <span class="row-name" title={row.file.relative_path}>
+                        {row.file.name}
+                      </span>
+                      <span class="row-meta">
+                        {#if isErroredFileEntry(row.file.right)}
+                          <span class="error-preview" title={row.file.right.error}>
+                            {row.file.right.error}
+                          </span>
+                        {:else if isHashedFileEntry(row.file.right)}
+                          <span class="hash-preview mono" title={row.file.right.hash}>
+                            {formatShortHash(row.file.right.hash)}
+                          </span>
+                        {/if}
+                        {#if row.file.right.size != null}
+                          <span class="meta-size mono">
+                            {i18n.formatBytes(row.file.right.size)}
+                          </span>
+                        {/if}
+                      </span>
+                    {:else}
+                      <span class="split-empty-dash" aria-hidden="true">—</span>
+                    {/if}
+                  </span>
+                </button>
+              {:else if row.kind === "loading"}
+                <div
+                  class="tree-row is-placeholder"
+                  style:height="{ROW_HEIGHT}px"
+                  style:padding-left="{28 + row.depth * INDENT_PX}px"
+                >
+                  <span class="placeholder-text">{i18n.t("diff.tree.loadingDir")}</span>
+                </div>
+              {:else if row.kind === "empty"}
+                <div
+                  class="tree-row is-placeholder"
+                  style:height="{ROW_HEIGHT}px"
+                  style:padding-left="{28 + row.depth * INDENT_PX}px"
+                >
+                  <span class="placeholder-text">{i18n.t("diff.tree.emptyDir")}</span>
+                </div>
+              {:else if row.kind === "error"}
+                <div
+                  class="tree-row is-placeholder is-load-error"
+                  style:height="{ROW_HEIGHT}px"
+                  style:padding-left="{28 + row.depth * INDENT_PX}px"
+                >
+                  <span class="placeholder-text" title={row.message}>{row.message}</span>
+                  <button
+                    type="button"
+                    class="retry-link"
+                    onclick={() => void fetchDirectory(diffId, row.parentPath, loadEpoch)}
+                  >
+                    {i18n.t("diff.tree.retry")}
+                  </button>
+                </div>
+              {/if}
+            {:else if row.kind === "dir"}
               {@const dirFiles = row.subdir.status_summary.files}
               <button
                 type="button"
@@ -827,6 +1147,102 @@
     background-color: currentColor;
   }
 
+  /* ---- Unified / Side-by-Side Switcher ---- */
+  .view-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .view-switch-btn {
+    height: 26px;
+    padding: 0 9px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast),
+      box-shadow var(--transition-fast);
+  }
+
+  .view-switch-btn:hover:not(.is-active) {
+    color: var(--text-primary);
+  }
+
+  .view-switch-btn.is-active {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .view-switch-btn svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+  }
+
+  /* ---- Split-Screen Column Header ---- */
+  .split-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    border: 1px solid var(--border-subtle);
+    border-bottom: none;
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    background-color: var(--bg-subtle);
+  }
+
+  .split-col-head {
+    min-width: 0;
+    padding: 6px var(--space-3);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--text-xs);
+  }
+
+  .split-col-head.is-right {
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .split-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-full);
+    flex-shrink: 0;
+  }
+
+  .split-dot.is-before {
+    background-color: var(--tone-info);
+  }
+
+  .split-dot.is-after {
+    background-color: var(--accent);
+  }
+
+  .split-col-role {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .split-col-name {
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .tree-notice {
     display: flex;
     align-items: center;
@@ -872,6 +1288,68 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     background-color: var(--bg-canvas);
+  }
+
+  .tree-viewport.is-split {
+    border-radius: 0 0 var(--radius-md) var(--radius-md);
+  }
+
+  /* ---- Split-Screen Rows ---- */
+  .tree-row.is-split-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0;
+    padding: 0;
+    border-left: none;
+    background: transparent;
+  }
+
+  .tree-row.is-split-row:hover {
+    background-color: color-mix(in srgb, var(--bg-hover) 55%, transparent);
+  }
+
+  .tree-row.is-split-row.is-selected {
+    outline: 1px solid var(--accent-border);
+    outline-offset: -1px;
+  }
+
+  .split-pane {
+    height: 100%;
+    min-width: 0;
+    padding-right: var(--space-3);
+    border-left: 3px solid transparent;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .split-pane.pane-right {
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .split-pane.pane-added {
+    border-left: 3px solid var(--tone-success);
+    background-color: color-mix(in srgb, var(--tone-success-bg) 72%, transparent);
+  }
+
+  .split-pane.pane-removed {
+    border-left: 3px solid var(--tone-danger);
+    background-color: color-mix(in srgb, var(--tone-danger-bg) 72%, transparent);
+  }
+
+  .split-pane.pane-modified {
+    border-left: 3px solid var(--tone-warning);
+    background-color: color-mix(in srgb, var(--tone-warning-bg) 65%, transparent);
+  }
+
+  .split-pane.is-empty {
+    background-color: color-mix(in srgb, var(--bg-subtle) 45%, transparent);
+  }
+
+  .split-empty-dash {
+    font-size: var(--text-xs);
+    color: var(--border-strong);
+    user-select: none;
   }
 
   .tree-viewport:focus-visible {

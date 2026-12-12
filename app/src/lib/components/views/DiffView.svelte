@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { closeDiff, formatDiffError, getDiffStatistics, isTauriRuntime } from "../../api";
+  import {
+    closeDiff,
+    formatDiffError,
+    getDiffStatistics,
+    isTauriRuntime,
+    type DiffViewMode,
+  } from "../../api";
   import { getAppStores } from "../../stores";
   import type { DiffStatistics } from "../../types";
   import { getBaseName } from "../../utils/paths";
@@ -11,6 +17,7 @@
 
   let closingDiffId = $state<number | null>(null);
   let statsCache = $state<Record<number, DiffStatistics>>({});
+  let modalViewMode = $state<DiffViewMode>("unified");
   let statsRequestSeq = 0;
 
   const activeDiffId = $derived(
@@ -288,6 +295,7 @@
   <div class="modal-backdrop" onclick={handleTreeBackdropClick}>
     <div
       class="modal-container is-wide"
+      class:is-split={modalViewMode === "side_by_side"}
       role="dialog"
       aria-modal="true"
       aria-label={i18n.t("diff.tree.ariaLabel")}
@@ -295,6 +303,9 @@
       <DiffFileTree
         diffId={viewingDiffId}
         rootName={viewingDiff.right_root_name || viewingDiff.left_root_name}
+        leftLabel={formatSideLabel(viewingDiff.left_label, viewingDiff.left_root_name)}
+        rightLabel={formatSideLabel(viewingDiff.right_label, viewingDiff.right_root_name)}
+        onViewModeChange={(mode) => (modalViewMode = mode)}
         onClose={closeDiffTreeModal}
       />
     </div>
@@ -452,7 +463,7 @@
 
   .modal-backdrop {
     position: fixed;
-    inset: 0;
+    inset: var(--active-titlebar-height, 0px) 0 0 0;
     z-index: 60;
     display: flex;
     align-items: center;
@@ -467,7 +478,7 @@
   .modal-container {
     width: 100%;
     max-width: 680px;
-    max-height: calc(100vh - var(--space-10));
+    max-height: calc(100vh - var(--active-titlebar-height, 0px) - var(--space-10));
     overflow-y: auto;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
@@ -476,6 +487,11 @@
 
   .modal-container.is-wide {
     max-width: 960px;
+    transition: max-width var(--transition-base);
+  }
+
+  .modal-container.is-split {
+    max-width: min(1240px, calc(100vw - var(--space-8)));
   }
 
   @keyframes modal-fade-in {

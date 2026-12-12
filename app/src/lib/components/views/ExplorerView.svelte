@@ -477,7 +477,7 @@
 
   .modal-backdrop {
     position: fixed;
-    inset: 0;
+    inset: var(--active-titlebar-height, 0px) 0 0 0;
     z-index: 60;
     display: flex;
     align-items: center;
@@ -492,7 +492,7 @@
   .modal-container {
     width: 100%;
     max-width: 680px;
-    max-height: calc(100vh - var(--space-10));
+    max-height: calc(100vh - var(--active-titlebar-height, 0px) - var(--space-10));
     overflow-y: auto;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
