@@ -1505,6 +1505,24 @@ impl AppState {
             .ok_or(BulkHashError::DiffNotFound(diff_id))
     }
 
+    /// Retrieves both a shared reference to a loaded [`TreeDiff`] and its cached
+    /// [`LoadedDiffSummary`] under a single lock acquisition.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if no loaded diff matches `diff_id`.
+    pub fn get_diff_with_summary(
+        &self,
+        diff_id: u64,
+    ) -> Result<(Arc<TreeDiff>, LoadedDiffSummary), BulkHashError> {
+        let store = self.lock_diffs();
+        store
+            .entries
+            .get(&diff_id)
+            .map(|entry| (Arc::clone(&entry.diff), entry.summary()))
+            .ok_or(BulkHashError::DiffNotFound(diff_id))
+    }
+
     /// Replaces the stored [`TreeDiff`] for an existing `diff_id` unconditionally, bumping its
     /// `revision` and refreshing its cached [`LoadedDiffSummary`].
     ///

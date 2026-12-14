@@ -267,6 +267,9 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::diff::find_duplicates,
             commands::diff::check_integrity,
             commands::diff::check_live_integrity,
+            // Export & reporting
+            commands::export::export_diff_markdown,
+            commands::export::preview_diff_markdown,
         ])
 }
 

@@ -1,6 +1,7 @@
 pub mod dialog;
 pub mod diff;
 pub mod dto;
+pub mod export;
 pub mod file_association;
 pub mod notification;
 pub mod scan;
@@ -22,6 +23,9 @@ pub use diff::{
     list_loaded_diffs, precheck_diff, precheck_live_compare, query_diff_files, reclassify_diff,
 };
 pub use dto::*;
+pub use export::{
+    DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION, export_diff_markdown, preview_diff_markdown,
+};
 pub use file_association::{
     ClassifiedPathEntry, classify_paths, get_file_association_status, take_pending_open_files,
 };

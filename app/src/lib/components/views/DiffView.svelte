@@ -10,7 +10,13 @@
   import { getAppStores } from "../../stores";
   import type { DiffStatistics, FileStatus } from "../../types";
   import { getBaseName } from "../../utils/paths";
-  import { DiffFileTree, DiffSummaryBadges, SnapshotSelectorBar } from "../diff";
+  import {
+    DiffFileTree,
+    DiffMarkdownExportModal,
+    DiffSummaryBadges,
+    SnapshotSelectorBar,
+    type MarkdownExportFilterContext,
+  } from "../diff";
   import { Badge, Button, Card, EmptyState, SectionHeader } from "../ui";
 
   const { app, i18n, settings, shortcuts, workspace } = getAppStores();
@@ -19,6 +25,8 @@
   let statsCache = $state<Record<number, DiffStatistics>>({});
   let modalViewMode = $state<DiffViewMode>("unified");
   let modalInspectorOpen = $state(false);
+  let exportDiffId = $state<number | null>(null);
+  let exportFilterContext = $state<MarkdownExportFilterContext | null>(null);
   let statsRequestSeq = 0;
 
   const activeDiffId = $derived(
@@ -30,6 +38,12 @@
   const viewingDiff = $derived(
     viewingDiffId !== null
       ? (workspace.loadedDiffs.find((diff) => diff.diff_id === viewingDiffId) ?? null)
+      : null,
+  );
+
+  const exportingDiff = $derived(
+    exportDiffId !== null
+      ? (workspace.loadedDiffs.find((diff) => diff.diff_id === exportDiffId) ?? null)
       : null,
   );
 
@@ -115,6 +129,16 @@
     workspace.setDiffViewing(diffId);
   }
 
+  function openMarkdownExport(diffId: number, context: MarkdownExportFilterContext | null = null) {
+    exportFilterContext = context;
+    exportDiffId = diffId;
+  }
+
+  function closeMarkdownExport() {
+    exportDiffId = null;
+    exportFilterContext = null;
+  }
+
   function closeDiffTreeModal() {
     modalInspectorOpen = false;
     workspace.setDiffViewing(null);
@@ -133,6 +157,9 @@
     closingDiffId = diffId;
     try {
       await closeDiff(diffId);
+      if (exportDiffId === diffId) {
+        closeMarkdownExport();
+      }
       const nextCache = { ...statsCache };
       delete nextCache[diffId];
       statsCache = nextCache;
@@ -151,6 +178,9 @@
 
   onMount(() => {
     return shortcuts.bind("action.cancel", () => {
+      if (exportDiffId !== null) {
+        return false;
+      }
       if (workspace.diffViewingId !== null) {
         closeDiffTreeModal();
         return;
@@ -254,6 +284,31 @@
                 <Button
                   variant="secondary"
                   size="sm"
+                  title={i18n.t("diff.export.triggerTitle")}
+                  aria-label={`${i18n.t("diff.export.triggerLabel")} (${leftName} → ${rightName})`}
+                  onclick={() => openMarkdownExport(diff.diff_id)}
+                >
+                  <svg
+                    class="view-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                    <path d="M12 18v-6" />
+                    <path d="m9.5 15.5 2.5 2.5 2.5-2.5" />
+                  </svg>
+                  <span>{i18n.t("diff.export.triggerLabel")}</span>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
                   aria-label={`${i18n.t("diff.viewAction")} (${leftName} → ${rightName})`}
                   onclick={() => openDiffTree(diff.diff_id)}
                 >
@@ -330,10 +385,19 @@
         rightLabel={formatSideLabel(viewingDiff.right_label, viewingDiff.right_root_name)}
         onViewModeChange={(mode) => (modalViewMode = mode)}
         onInspectorOpenChange={(open) => (modalInspectorOpen = open)}
+        onExportMarkdown={(ctx) => openMarkdownExport(viewingDiffId, ctx)}
         onClose={closeDiffTreeModal}
       />
     </div>
   </div>
+{/if}
+
+{#if exportingDiff}
+  <DiffMarkdownExportModal
+    diff={exportingDiff}
+    filterContext={exportFilterContext}
+    onClose={closeMarkdownExport}
+  />
 {/if}
 
 <style>

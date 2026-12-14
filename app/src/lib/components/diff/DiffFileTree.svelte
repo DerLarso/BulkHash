@@ -44,6 +44,12 @@
     onInspectorOpenChange?: (open: boolean) => void;
     /** Optional callback invoked whenever a file row is selected. */
     onSelectFile?: (entry: DiffFileEntry) => void;
+    /** Optional callback to open the Markdown changelog export dialog with active filters. */
+    onExportMarkdown?: (context: {
+      statusFilter: FileStatus[];
+      query: string | null;
+      extension: string | null;
+    }) => void;
     /** Optional close callback when rendered inside a modal. */
     onClose?: () => void;
   }
@@ -110,6 +116,7 @@
     onViewModeChange,
     onInspectorOpenChange,
     onSelectFile,
+    onExportMarkdown,
     onClose,
   }: Props = $props();
 
@@ -1199,6 +1206,37 @@
         </Button>
       {/if}
 
+      {#if onExportMarkdown}
+        <Button
+          variant="secondary"
+          size="sm"
+          title={i18n.t("diff.export.triggerTitle")}
+          onclick={() =>
+            onExportMarkdown({
+              statusFilter: [...statusFilter],
+              query: parsedSearch.query,
+              extension: parsedSearch.extension,
+            })}
+        >
+          <svg
+            class="export-btn-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <path d="M12 18v-6" />
+            <path d="m9.5 15.5 2.5 2.5 2.5-2.5" />
+          </svg>
+          <span>{i18n.t("diff.export.triggerLabel")}</span>
+        </Button>
+      {/if}
+
       {#if onClose}
         <Button variant="ghost" size="sm" onclick={onClose}>
           {i18n.t("common.close")}
@@ -2117,6 +2155,12 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+
+  .export-btn-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
   }
 
   /* ---- Real-Time Search Bar ---- */

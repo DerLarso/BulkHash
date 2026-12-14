@@ -99,6 +99,9 @@ export class WorkspaceStore {
 
   #toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
   #snapshotOpenHandler: SnapshotOpenHandler | null = null;
+  #lastActiveScansJson = "[]";
+  #lastLoadedSnapshotsJson = "[]";
+  #lastLoadedDiffsJson = "[]";
 
   readonly hasActiveScans = $derived(
     this.activeScans.length > 0 ||
@@ -120,9 +123,23 @@ export class WorkspaceStore {
 
   /** Synchronizes session summaries from a fresh `get_app_status` response. */
   syncFromAppStatus(status: AppStatus): void {
-    this.activeScans = status.active_scans;
-    this.loadedSnapshots = status.loaded_snapshots;
-    this.loadedDiffs = status.loaded_diffs;
+    const nextActiveScansJson = JSON.stringify(status.active_scans);
+    if (nextActiveScansJson !== this.#lastActiveScansJson) {
+      this.#lastActiveScansJson = nextActiveScansJson;
+      this.activeScans = status.active_scans;
+    }
+
+    const nextSnapshotsJson = JSON.stringify(status.loaded_snapshots);
+    if (nextSnapshotsJson !== this.#lastLoadedSnapshotsJson) {
+      this.#lastLoadedSnapshotsJson = nextSnapshotsJson;
+      this.loadedSnapshots = status.loaded_snapshots;
+    }
+
+    const nextDiffsJson = JSON.stringify(status.loaded_diffs);
+    if (nextDiffsJson !== this.#lastLoadedDiffsJson) {
+      this.#lastLoadedDiffsJson = nextDiffsJson;
+      this.loadedDiffs = status.loaded_diffs;
+    }
 
     if (
       this.selectedSnapshotId !== null &&

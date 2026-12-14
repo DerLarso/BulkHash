@@ -14,6 +14,7 @@ use crate::core::{
         FolderStatus, FolderStatusFilter, FolderStatusSummary, IntegrityCheckOptions,
         IntegrityReport, LiveComparisonOptions, TreeSideInfo,
     },
+    export::{MarkdownExportLocale, MarkdownExportStats},
     hash_manager::HashAlgorithm,
     hidden_filter::HiddenFileFilter,
     ignore_list::IgnoreList,
@@ -1549,4 +1550,130 @@ pub struct RevealInFileManagerResponse {
     /// `true` when the exact target did not exist on disk and the nearest existing parent
     /// directory was opened instead.
     pub fallback_to_parent: bool,
+}
+
+/// Configuration options for rendering or saving a Markdown changelog from a loaded diff session.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MarkdownChangelogRequestOptions {
+    /// Optional custom top-level document heading (`# <title>`).
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional explicit output language (`en` or `de`); defaults to the active app locale.
+    #[serde(default)]
+    pub locale: Option<MarkdownExportLocale>,
+    /// Include added files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_added: bool,
+    /// Include modified files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_modified: bool,
+    /// Include removed files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_removed: bool,
+    /// Include errored files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_errors: bool,
+    /// Include unchanged files (default: `false`).
+    #[serde(default)]
+    pub include_unchanged: bool,
+    /// Include hash columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_hashes: bool,
+    /// Render full hashes instead of compact 12-character prefixes (default: `false`).
+    #[serde(default)]
+    pub full_hashes: bool,
+    /// Include file size and delta columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_sizes: bool,
+    /// Include UTC modification timestamp columns (default: `false`).
+    #[serde(default)]
+    pub include_timestamps: bool,
+    /// Include comparison warnings when present (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_warnings: bool,
+    /// Include storage impact summary table (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_storage_summary: bool,
+    /// Group file entries inside each status section by parent directory (default: `false`).
+    #[serde(default)]
+    pub group_by_folder: bool,
+    /// Optional case-insensitive search substring filter.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Optional case-insensitive file extension filter (with or without leading `.`).
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// Optional cap on rows per status section (primarily used for UI previews).
+    #[serde(default)]
+    pub max_entries_per_section: Option<usize>,
+}
+
+impl Default for MarkdownChangelogRequestOptions {
+    fn default() -> Self {
+        Self {
+            title: None,
+            locale: None,
+            include_added: true,
+            include_modified: true,
+            include_removed: true,
+            include_errors: true,
+            include_unchanged: false,
+            include_hashes: true,
+            full_hashes: false,
+            include_sizes: true,
+            include_timestamps: false,
+            include_warnings: true,
+            include_storage_summary: true,
+            group_by_folder: false,
+            query: None,
+            extension: None,
+            max_entries_per_section: None,
+        }
+    }
+}
+
+/// Request payload for `export_diff_markdown`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffMarkdownRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Destination `.md` file path on disk.
+    pub destination_path: String,
+    /// Optional formatting and filtering configuration.
+    #[serde(default)]
+    pub options: MarkdownChangelogRequestOptions,
+}
+
+/// Response payload returned by `export_diff_markdown`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffMarkdownResponse {
+    /// Diff session ID that was exported.
+    pub diff_id: u64,
+    /// Concrete filesystem path where the `.md` changelog was written.
+    pub saved_path: String,
+    /// Rendering and file-size summary for the exported Markdown document.
+    pub stats: MarkdownExportStats,
+}
+
+/// Request payload for `preview_diff_markdown`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffMarkdownRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Optional formatting and filtering configuration.
+    #[serde(default)]
+    pub options: MarkdownChangelogRequestOptions,
+}
+
+/// Response payload returned by `preview_diff_markdown`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffMarkdownResponse {
+    /// Diff session ID that was rendered.
+    pub diff_id: u64,
+    /// Rendered GitHub-Flavored Markdown preview text.
+    pub markdown: String,
+    /// Rendering summary for the preview document.
+    pub stats: MarkdownExportStats,
+    /// `true` when one or more entries were omitted due to `max_entries_per_section`.
+    pub preview_truncated: bool,
 }

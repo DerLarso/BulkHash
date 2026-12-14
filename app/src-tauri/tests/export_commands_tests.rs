@@ -1,0 +1,288 @@
+use bulk_hash_lib::{
+    AppSetupOptions, AppState,
+    app::{
+        build_app_with_options,
+        commands::dto::{ExportDiffMarkdownResponse, PreviewDiffMarkdownResponse},
+        handle_run_event,
+    },
+    core::{
+        diff::TreeComparer,
+        io::directory_node::{DirectoryNode, FileEntry},
+    },
+};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::Manager;
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "bulkhash_export_test_{prefix}_{}_{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        Self { path: dir }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn trusted_app_origin(config: &tauri::Config) -> tauri::Url {
+    if cfg!(dev)
+        && let Some(dev_url) = &config.build.dev_url
+    {
+        return dev_url.clone();
+    }
+    let origin = if cfg!(any(windows, target_os = "android")) {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
+    origin.parse().expect("valid tauri origin url")
+}
+
+fn ipc_request(url: tauri::Url, cmd: &str, payload: Value) -> tauri::webview::InvokeRequest {
+    tauri::webview::InvokeRequest {
+        cmd: cmd.into(),
+        callback: tauri::ipc::CallbackFn(0),
+        error: tauri::ipc::CallbackFn(1),
+        url,
+        body: tauri::ipc::InvokeBody::Json(payload),
+        headers: tauri::http::HeaderMap::default(),
+        invoke_key: tauri::test::INVOKE_KEY.to_string(),
+    }
+}
+
+fn invoke_ok<T: DeserializeOwned>(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    origin: &tauri::Url,
+    cmd: &str,
+    payload: Value,
+) -> T {
+    let response = tauri::test::get_ipc_response(webview, ipc_request(origin.clone(), cmd, payload))
+        .unwrap_or_else(|err| panic!("IPC command '{cmd}' unexpectedly failed: {err:?}"));
+    response
+        .deserialize()
+        .unwrap_or_else(|err| panic!("failed to deserialize '{cmd}' response: {err}"))
+}
+
+fn invoke_err_json(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    origin: &tauri::Url,
+    cmd: &str,
+    payload: Value,
+) -> Value {
+    tauri::test::get_ipc_response(webview, ipc_request(origin.clone(), cmd, payload))
+        .expect_err(&format!("IPC command '{cmd}' was expected to fail"))
+}
+
+fn run_mock_ipc<F>(state: AppState, test_body: F)
+where
+    F: FnOnce(
+            &tauri::AppHandle<tauri::test::MockRuntime>,
+            &tauri::WebviewWindow<tauri::test::MockRuntime>,
+            &tauri::Url,
+        ) + 'static,
+{
+    let webview_data_dir = TempDir::new("webview");
+    let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        window.create = false;
+    }
+
+    let app = build_app_with_options(
+        tauri::test::mock_builder(),
+        context,
+        state,
+        AppSetupOptions {
+            ensure_base_directories: false,
+        },
+    )
+    .expect("build mock BulkHash Tauri app");
+
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_cb = Arc::clone(&ran);
+    let data_dir_path = webview_data_dir.path().to_path_buf();
+    let mut test_body = Some(test_body);
+
+    let exit_code = app.run_return(move |app_handle, event| {
+        handle_run_event(app_handle, &event);
+        if matches!(event, tauri::RunEvent::Ready) {
+            ran_cb.store(true, Ordering::SeqCst);
+            let main_cfg = &app_handle.config().app.windows[0];
+            let main_window = tauri::WebviewWindowBuilder::from_config(app_handle, main_cfg)
+                .expect("build webview from tauri.conf.json")
+                .data_directory(data_dir_path.clone())
+                .build()
+                .expect("create main webview window");
+            let origin = trusted_app_origin(app_handle.config());
+
+            if let Some(body) = test_body.take() {
+                body(app_handle, &main_window, &origin);
+            }
+            let _ = main_window.close();
+        }
+    });
+
+    assert_eq!(exit_code, 0);
+    assert!(ran.load(Ordering::SeqCst), "mock Tauri Ready event must run");
+}
+
+fn insert_sample_diff(state: &AppState) -> u64 {
+    let mut left = DirectoryNode::new("app-v1".to_owned());
+    left.files.insert(
+        "core.dll".to_owned(),
+        FileEntry::from_hash("1111111111111111".to_owned(), Some(1000), None),
+    );
+    left.files.insert(
+        "old.txt".to_owned(),
+        FileEntry::from_hash("2222222222222222".to_owned(), Some(250), None),
+    );
+    left.files.insert(
+        "same.cfg".to_owned(),
+        FileEntry::from_hash("3333333333333333".to_owned(), Some(50), None),
+    );
+
+    let mut right = DirectoryNode::new("app-v2".to_owned());
+    right.files.insert(
+        "core.dll".to_owned(),
+        FileEntry::from_hash("4444444444444444".to_owned(), Some(1500), None),
+    );
+    right.files.insert(
+        "new_feature.wasm".to_owned(),
+        FileEntry::from_hash("5555555555555555".to_owned(), Some(2048), None),
+    );
+    right.files.insert(
+        "same.cfg".to_owned(),
+        FileEntry::from_hash("3333333333333333".to_owned(), Some(50), None),
+    );
+
+    let diff = TreeComparer::new().compare_trees(&left, &right);
+    let (diff_id, _) = state.insert_diff_with_summary(
+        Some("/snapshots/app-v1.hashed".to_owned()),
+        Some("/snapshots/app-v2.hashed".to_owned()),
+        false,
+        diff,
+    );
+    diff_id
+}
+
+#[test]
+fn preview_and_export_diff_markdown_ipc_end_to_end() {
+    let state = AppState::new();
+    let diff_id = insert_sample_diff(&state);
+    let out_dir = TempDir::new("output");
+    let dest_path = out_dir.path().join("update-changelog.md");
+    let dest_str = dest_path.to_string_lossy().into_owned();
+    let bad_ext_str = out_dir.path().join("wrong.txt").to_string_lossy().into_owned();
+
+    run_mock_ipc(state, move |app, webview, origin| {
+        // Preview in German with custom title
+        let preview: PreviewDiffMarkdownResponse = invoke_ok(
+            webview,
+            origin,
+            "preview_diff_markdown",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "options": {
+                        "title": "Release 2.0 Changelog",
+                        "locale": "de",
+                        "include_unchanged": false,
+                        "group_by_folder": false
+                    }
+                }
+            }),
+        );
+        assert_eq!(preview.diff_id, diff_id);
+        assert!(!preview.preview_truncated);
+        assert_eq!(preview.stats.added_written, 1);
+        assert_eq!(preview.stats.modified_written, 1);
+        assert_eq!(preview.stats.removed_written, 1);
+        assert_eq!(preview.stats.unchanged_written, 0);
+        assert!(preview.markdown.starts_with("# Release 2.0 Changelog\n"));
+        assert!(preview.markdown.contains("## Hinzugefügt (1)"));
+        assert!(preview.markdown.contains("`new_feature.wasm`"));
+
+        // Export full changelog to `.md` file on disk
+        let exported: ExportDiffMarkdownResponse = invoke_ok(
+            webview,
+            origin,
+            "export_diff_markdown",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": dest_str,
+                    "options": {
+                        "locale": "en",
+                        "include_unchanged": true,
+                        "full_hashes": true
+                    }
+                }
+            }),
+        );
+        assert_eq!(exported.diff_id, diff_id);
+        assert_eq!(exported.stats.total_entries_written, 4);
+        assert_eq!(exported.stats.unchanged_written, 1);
+
+        let on_disk = fs::read_to_string(&exported.saved_path).expect("read exported markdown");
+        assert_eq!(exported.stats.bytes_written, on_disk.len() as u64);
+        assert!(on_disk.contains("# Changelog: app-v1.hashed → app-v2.hashed"));
+        assert!(on_disk.contains("## Unchanged (1)"));
+        assert!(on_disk.contains("`1111111111111111` → `4444444444444444`"));
+
+        // Non-`.md` destination must fail with InvalidFileExtension
+        let ext_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_markdown",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": bad_ext_str
+                }
+            }),
+        );
+        assert_eq!(ext_err["kind"], "InvalidFileExtension");
+
+        // Unknown diff_id must fail with DiffNotFound
+        let missing_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_markdown",
+            json!({
+                "request": {
+                    "diff_id": 999_999,
+                    "destination_path": exported.saved_path
+                }
+            }),
+        );
+        assert_eq!(missing_err["kind"], "DiffNotFound");
+
+        // Ensure state stayed clean
+        assert_eq!(app.state::<AppState>().list_diffs().len(), 1);
+    });
+}
