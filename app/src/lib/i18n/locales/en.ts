@@ -529,6 +529,31 @@ export const en = {
   "diff.tree.searchExtBadgeHint": "Exact file extension filter ({ext})",
   "diff.tree.loadMoreResults": "Load more results ({loaded} / {total})",
   "diff.tree.loadingMoreResults": "Loading more results…",
+  "diff.tree.openInspector": "Details",
+
+  // Diff File Detail Inspector
+  "diff.inspector.ariaLabel": "File detail inspector",
+  "diff.inspector.close": "Close inspector",
+  "diff.inspector.copy": "Copy",
+  "diff.inspector.copied": "Copied",
+  "diff.inspector.copyPath": "Copy relative path",
+  "diff.inspector.hashesTitle": "Hash Comparison",
+  "diff.inspector.hashesEqual": "Match",
+  "diff.inspector.hashesDiffer": "Different",
+  "diff.inspector.oldLabel": "Old",
+  "diff.inspector.newLabel": "New",
+  "diff.inspector.notPresent": "Not present on this side",
+  "diff.inspector.sizeTitle": "File Size",
+  "diff.inspector.bytesExact": "{bytes} bytes",
+  "diff.inspector.timestampsTitle": "Timestamps",
+  "diff.inspector.unchangedValue": "Unchanged",
+  "diff.inspector.unavailable": "Unavailable",
+  "diff.inspector.contentChanged": "Content changed",
+  "diff.inspector.metadataOnly": "Metadata only",
+  "diff.inspector.silentChangeWarning":
+    "Notice: File content changed even though the modification timestamp stayed unchanged.",
+  "diff.inspector.deltaDays": "{days}d",
+  "diff.inspector.deltaDaysHours": "{days}d {hours}h",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",

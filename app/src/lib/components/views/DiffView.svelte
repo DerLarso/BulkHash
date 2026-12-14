@@ -18,6 +18,7 @@
   let closingDiffId = $state<number | null>(null);
   let statsCache = $state<Record<number, DiffStatistics>>({});
   let modalViewMode = $state<DiffViewMode>("unified");
+  let modalInspectorOpen = $state(false);
   let statsRequestSeq = 0;
 
   const activeDiffId = $derived(
@@ -115,6 +116,7 @@
   }
 
   function closeDiffTreeModal() {
+    modalInspectorOpen = false;
     workspace.setDiffViewing(null);
   }
 
@@ -312,6 +314,7 @@
     <div
       class="modal-container is-wide"
       class:is-split={modalViewMode === "side_by_side"}
+      class:is-inspected={modalInspectorOpen}
       role="dialog"
       aria-modal="true"
       aria-label={i18n.t("diff.tree.ariaLabel")}
@@ -322,6 +325,7 @@
         leftLabel={formatSideLabel(viewingDiff.left_label, viewingDiff.left_root_name)}
         rightLabel={formatSideLabel(viewingDiff.right_label, viewingDiff.right_root_name)}
         onViewModeChange={(mode) => (modalViewMode = mode)}
+        onInspectorOpenChange={(open) => (modalInspectorOpen = open)}
         onClose={closeDiffTreeModal}
       />
     </div>
@@ -506,8 +510,16 @@
     transition: max-width var(--transition-base);
   }
 
+  .modal-container.is-inspected {
+    max-width: min(1220px, calc(100vw - var(--space-8)));
+  }
+
   .modal-container.is-split {
     max-width: min(1240px, calc(100vw - var(--space-8)));
+  }
+
+  .modal-container.is-split.is-inspected {
+    max-width: min(1440px, calc(100vw - var(--space-8)));
   }
 
   @keyframes modal-fade-in {

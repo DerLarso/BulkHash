@@ -535,6 +535,31 @@ export const de: TranslationCatalog = {
   "diff.tree.searchExtBadgeHint": "Exakter Dateiendungs-Filter ({ext})",
   "diff.tree.loadMoreResults": "Weitere Treffer laden ({loaded} / {total})",
   "diff.tree.loadingMoreResults": "Weitere Treffer werden geladen…",
+  "diff.tree.openInspector": "Details",
+
+  // Diff File Detail Inspector
+  "diff.inspector.ariaLabel": "Datei-Detail-Inspektor",
+  "diff.inspector.close": "Inspektor schließen",
+  "diff.inspector.copy": "Kopieren",
+  "diff.inspector.copied": "Kopiert",
+  "diff.inspector.copyPath": "Relativen Pfad kopieren",
+  "diff.inspector.hashesTitle": "Hash-Vergleich",
+  "diff.inspector.hashesEqual": "Identisch",
+  "diff.inspector.hashesDiffer": "Unterschiedlich",
+  "diff.inspector.oldLabel": "Alt",
+  "diff.inspector.newLabel": "Neu",
+  "diff.inspector.notPresent": "Auf dieser Seite nicht vorhanden",
+  "diff.inspector.sizeTitle": "Dateigröße",
+  "diff.inspector.bytesExact": "{bytes} Bytes",
+  "diff.inspector.timestampsTitle": "Zeitstempel",
+  "diff.inspector.unchangedValue": "Unverändert",
+  "diff.inspector.unavailable": "Nicht verfügbar",
+  "diff.inspector.contentChanged": "Inhalt geändert",
+  "diff.inspector.metadataOnly": "Nur Metadaten",
+  "diff.inspector.silentChangeWarning":
+    "Hinweis: Dateiinhalt geändert, obwohl der Zeitstempel unverändert geblieben ist.",
+  "diff.inspector.deltaDays": "{days} T",
+  "diff.inspector.deltaDaysHours": "{days} T {hours} Std.",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",

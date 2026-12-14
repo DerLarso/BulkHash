@@ -21,6 +21,7 @@
   } from "../../types";
   import { FileTypeIcon } from "../explorer";
   import { Badge, Button, Card } from "../ui";
+  import DiffFileInspector from "./DiffFileInspector.svelte";
 
   interface Props {
     /** Active backend diff session ID. */
@@ -33,6 +34,8 @@
     rightLabel?: string | null;
     /** Optional callback invoked whenever the user switches Unified / Side-by-Side. */
     onViewModeChange?: (mode: DiffViewMode) => void;
+    /** Optional callback invoked whenever the file detail inspector sidebar opens or closes. */
+    onInspectorOpenChange?: (open: boolean) => void;
     /** Optional callback invoked whenever a file row is selected. */
     onSelectFile?: (entry: DiffFileEntry) => void;
     /** Optional close callback when rendered inside a modal. */
@@ -97,6 +100,7 @@
     leftLabel = null,
     rightLabel = null,
     onViewModeChange,
+    onInspectorOpenChange,
     onSelectFile,
     onClose,
   }: Props = $props();
@@ -256,6 +260,7 @@
   let loadingPaths = $state<Set<string>>(new Set());
   let errorPaths = $state<Record<string, string>>({});
   let selectedKey = $state<string | null>(null);
+  let inspectorDismissed = $state(false);
   let statusFilter = $state<FileStatus[]>([]);
 
   let searchInput = $state("");
@@ -535,6 +540,7 @@
       searchError = null;
 
       const saved = workspace.diffTreeStates[id];
+      inspectorDismissed = false;
       if (saved) {
         dirCache = saved.dirCache;
         expandedPaths = new Set(saved.expandedPaths);
@@ -647,6 +653,7 @@
     selectedKey = row.key;
     persistTreeState(diffId, { selectedKey: row.key });
     if (row.kind === "file") {
+      inspectorDismissed = false;
       onSelectFile?.(row.file);
     }
   }
@@ -818,6 +825,10 @@
         clearSearch();
         return true;
       }
+      if (inspectorOpen) {
+        inspectorDismissed = true;
+        return true;
+      }
       return false;
     });
     return () => {
@@ -974,6 +985,16 @@
   const selectedRow = $derived<TreeRow | null>(
     selectedKey ? (visibleRows.find((row) => row.key === selectedKey) ?? null) : null,
   );
+
+  const selectedFileEntry = $derived<DiffFileEntry | null>(
+    selectedRow?.kind === "file" ? selectedRow.file : null,
+  );
+
+  const inspectorOpen = $derived(Boolean(selectedFileEntry && !inspectorDismissed));
+
+  $effect(() => {
+    onInspectorOpenChange?.(inspectorOpen);
+  });
 
   const resolvedTitle = $derived(
     rootView?.name?.trim() || rootName?.trim() || i18n.t("diff.tree.title"),
@@ -1146,6 +1167,12 @@
           <span>{i18n.t("diff.tree.viewSideBySide")}</span>
         </button>
       </div>
+
+      {#if selectedFileEntry && inspectorDismissed}
+        <Button variant="secondary" size="sm" onclick={() => (inspectorDismissed = false)}>
+          {i18n.t("diff.tree.openInspector")}
+        </Button>
+      {/if}
 
       {#if expandedPaths.size > 0 && !isSearchActive}
         <Button variant="ghost" size="sm" onclick={collapseAll}>
@@ -1417,6 +1444,8 @@
         <p class="tree-status-note">{i18n.t("diff.tree.emptyRoot")}</p>
       {/if}
     {:else}
+    <div class="tree-workspace" class:has-inspector={inspectorOpen} class:is-split={viewMode === "side_by_side"}>
+      <div class="tree-main">
     {#if viewMode === "side_by_side"}
       <div class="split-header">
         <div class="split-col-head">
@@ -1909,8 +1938,22 @@
         </div>
       </div>
     </div>
+      </div>
 
-    {#if selectedRow && (selectedRow.kind === "file" || selectedRow.kind === "dir")}
+      {#if inspectorOpen && selectedFileEntry}
+        <div class="inspector-slot">
+          <DiffFileInspector
+            {diffId}
+            entry={selectedFileEntry}
+            {leftLabel}
+            {rightLabel}
+            onClose={() => (inspectorDismissed = true)}
+          />
+        </div>
+      {/if}
+    </div>
+
+    {#if selectedRow && (selectedRow.kind === "dir" || (selectedRow.kind === "file" && !inspectorOpen))}
       <div class="selection-bar status-{selectedRow.tone}">
         {#if selectedRow.kind === "file"}
           <div class="selection-head">
@@ -1930,6 +1973,9 @@
             >
               {toneLabel(selectedRow.tone)}
             </Badge>
+            <Button variant="ghost" size="sm" onclick={() => (inspectorDismissed = false)}>
+              {i18n.t("diff.tree.openInspector")}
+            </Button>
           </div>
           <div class="selection-details mono">
             {#if selectedRow.file.left}
@@ -2516,6 +2562,34 @@
     flex-shrink: 0;
   }
 
+  /* ---- Tree + File Detail Inspector Layout ---- */
+  .tree-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: stretch;
+  }
+
+  .tree-workspace.has-inspector {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+
+  .tree-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .inspector-slot {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .tree-workspace.is-split .inspector-slot :global(.inspector-panel) {
+    max-height: calc(min(56vh, 520px) + 33px);
+  }
+
   /* ---- Virtualized Tree Viewport ---- */
   .tree-viewport {
     position: relative;
@@ -2952,6 +3026,16 @@
   @media (prefers-reduced-motion: reduce) {
     .switch-thumb {
       transition: none;
+    }
+  }
+
+  @media (max-width: 920px) {
+    .tree-workspace.has-inspector {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .inspector-slot :global(.inspector-panel) {
+      max-height: 360px;
     }
   }
 
