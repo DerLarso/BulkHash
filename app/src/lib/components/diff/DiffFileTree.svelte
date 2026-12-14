@@ -69,6 +69,7 @@
         key: string;
         depth: number;
         parentPath: string;
+        filtered?: boolean;
       }
     | {
         kind: "error";
@@ -93,11 +94,29 @@
   let viewMode = $state<DiffViewMode>(settings.settings?.diff_view_mode ?? "unified");
   let lastSyncedViewMode: DiffViewMode | null = settings.settings?.diff_view_mode ?? null;
 
+  let hideUnchanged = $state<boolean>(settings.settings?.diff_hide_unchanged ?? false);
+  let lastSyncedHideUnchanged: boolean | null = settings.settings?.diff_hide_unchanged ?? null;
+
   $effect(() => {
     const remoteMode = settings.settings?.diff_view_mode;
     if (remoteMode && remoteMode !== lastSyncedViewMode) {
       lastSyncedViewMode = remoteMode;
       viewMode = remoteMode;
+    }
+  });
+
+  $effect(() => {
+    const remoteHideUnchanged = settings.settings?.diff_hide_unchanged;
+    if (
+      typeof remoteHideUnchanged === "boolean" &&
+      remoteHideUnchanged !== lastSyncedHideUnchanged
+    ) {
+      lastSyncedHideUnchanged = remoteHideUnchanged;
+      hideUnchanged = remoteHideUnchanged;
+      scrollTop = 0;
+      if (viewportEl) {
+        viewportEl.scrollTop = 0;
+      }
     }
   });
 
@@ -114,6 +133,26 @@
     if (isTauriRuntime()) {
       void settings.patch({ diff_view_mode: nextMode });
     }
+  }
+
+  function setHideUnchanged(nextValue: boolean) {
+    if (hideUnchanged === nextValue) {
+      return;
+    }
+    hideUnchanged = nextValue;
+    lastSyncedHideUnchanged = nextValue;
+    scrollTop = 0;
+    if (viewportEl) {
+      viewportEl.scrollTop = 0;
+    }
+    persistTreeState(diffId, { scrollTop: 0 });
+    if (isTauriRuntime()) {
+      void settings.patch({ diff_hide_unchanged: nextValue });
+    }
+  }
+
+  function toggleHideUnchanged() {
+    setHideUnchanged(!hideUnchanged);
   }
 
   const ROW_HEIGHT = 34;
@@ -345,6 +384,10 @@
   const rootView = $derived(dirCache[""] ?? null);
   const rootLoading = $derived(loadingPaths.has(""));
   const rootError = $derived(errorPaths[""] ?? null);
+  const hasRootEntries = $derived(
+    Boolean(rootView && (rootView.files.length > 0 || rootView.sub_directories.length > 0)),
+  );
+  const unchangedFileCount = $derived(rootView?.status_summary.files.unchanged ?? 0);
 
   const visibleRows = $derived.by<TreeRow[]>(() => {
     const root = dirCache[""];
@@ -356,6 +399,9 @@
 
     const appendChildren = (view: DiffDirectoryView, depth: number) => {
       for (const subdir of view.sub_directories) {
+        if (hideUnchanged && subdir.status === "unchanged") {
+          continue;
+        }
         const isExpanded = expandedPaths.has(subdir.relative_path);
         const isLoading = loadingPaths.has(subdir.relative_path);
 
@@ -377,11 +423,15 @@
             const beforeLen = rows.length;
             appendChildren(childView, depth + 1);
             if (rows.length === beforeLen) {
+              const filteredOut =
+                hideUnchanged &&
+                (childView.files.length > 0 || childView.sub_directories.length > 0);
               rows.push({
                 kind: "empty",
                 key: `empty:${subdir.relative_path}`,
                 depth: depth + 1,
                 parentPath: subdir.relative_path,
+                filtered: filteredOut,
               });
             }
           } else if (childError) {
@@ -404,6 +454,9 @@
       }
 
       for (const file of view.files) {
+        if (hideUnchanged && file.status === "unchanged") {
+          continue;
+        }
         rows.push({
           kind: "file",
           key: `file:${file.relative_path}`,
@@ -429,6 +482,17 @@
   );
   const offsetY = $derived(startIndex * ROW_HEIGHT);
   const windowedRows = $derived(visibleRows.slice(startIndex, endIndex));
+
+  // Keep virtual scrollTop within bounds whenever filtering shrinks the visible row list.
+  $effect(() => {
+    const maxScroll = Math.max(0, totalHeight - viewportHeight);
+    if (scrollTop > maxScroll) {
+      scrollTop = maxScroll;
+      if (viewportEl) {
+        viewportEl.scrollTop = maxScroll;
+      }
+    }
+  });
 
   const selectedRow = $derived<TreeRow | null>(
     selectedKey ? (visibleRows.find((row) => row.key === selectedKey) ?? null) : null,
@@ -549,13 +613,6 @@
 >
   {#snippet actions()}
     <div class="header-actions">
-      <div class="color-legend" aria-hidden="true">
-        <span class="legend-item tone-added"><span class="legend-dot"></span>{i18n.t("diff.summary.added")}</span>
-        <span class="legend-item tone-modified"><span class="legend-dot"></span>{i18n.t("diff.summary.modified")}</span>
-        <span class="legend-item tone-removed"><span class="legend-dot"></span>{i18n.t("diff.summary.removed")}</span>
-        <span class="legend-item tone-unchanged"><span class="legend-dot"></span>{i18n.t("diff.summary.unchanged")}</span>
-      </div>
-
       <div class="view-switch" role="tablist" aria-label={i18n.t("diff.tree.viewModeAria")}>
         <button
           type="button"
@@ -623,9 +680,58 @@
         {i18n.t("diff.tree.retry")}
       </Button>
     </div>
-  {:else if visibleRows.length === 0}
-    <p class="tree-status-note">{i18n.t("diff.tree.emptyRoot")}</p>
   {:else}
+    <div class="tree-toolbar">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={hideUnchanged}
+        class="quick-filter-toggle"
+        class:is-active={hideUnchanged}
+        title={hideUnchanged
+          ? i18n.t("diff.tree.showUnchangedHint")
+          : i18n.t("diff.tree.hideUnchangedHint")}
+        onclick={toggleHideUnchanged}
+      >
+        <span class="switch-track" aria-hidden="true">
+          <span class="switch-thumb"></span>
+        </span>
+        <span class="switch-label">{i18n.t("diff.tree.hideUnchanged")}</span>
+        {#if unchangedFileCount > 0}
+          <span class="switch-count mono">
+            {i18n.formatNumber(unchangedFileCount)}
+          </span>
+        {/if}
+      </button>
+
+      <div class="color-legend" aria-hidden="true">
+        <span class="legend-item tone-added"><span class="legend-dot"></span>{i18n.t("diff.summary.added")}</span>
+        <span class="legend-item tone-modified"><span class="legend-dot"></span>{i18n.t("diff.summary.modified")}</span>
+        <span class="legend-item tone-removed"><span class="legend-dot"></span>{i18n.t("diff.summary.removed")}</span>
+        <span class="legend-item tone-unchanged" class:is-hidden={hideUnchanged}>
+          <span class="legend-dot"></span>{i18n.t("diff.summary.unchanged")}
+        </span>
+      </div>
+    </div>
+
+    {#if visibleRows.length === 0}
+      {#if hideUnchanged && hasRootEntries}
+        <div class="tree-empty-filtered" role="status">
+          <p class="tree-empty-filtered-text">
+            {unchangedFileCount > 0
+              ? i18n.t("diff.tree.filteredEmptyRoot", {
+                  count: i18n.formatNumber(unchangedFileCount),
+                })
+              : i18n.t("diff.tree.filteredEmptyRootGeneric")}
+          </p>
+          <Button variant="secondary" size="sm" onclick={() => setHideUnchanged(false)}>
+            {i18n.t("diff.tree.showUnchangedAction")}
+          </Button>
+        </div>
+      {:else}
+        <p class="tree-status-note">{i18n.t("diff.tree.emptyRoot")}</p>
+      {/if}
+    {:else}
     {#if viewMode === "side_by_side"}
       <div class="split-header">
         <div class="split-col-head">
@@ -866,7 +972,7 @@
                   style:height="{ROW_HEIGHT}px"
                   style:padding-left="{28 + row.depth * INDENT_PX}px"
                 >
-                  <span class="placeholder-text">{i18n.t("diff.tree.emptyDir")}</span>
+                  <span class="placeholder-text">{row.filtered ? i18n.t("diff.tree.filteredEmptyDir") : i18n.t("diff.tree.emptyDir")}</span>
                 </div>
               {:else if row.kind === "error"}
                 <div
@@ -1020,7 +1126,7 @@
                 style:height="{ROW_HEIGHT}px"
                 style:padding-left="{28 + row.depth * INDENT_PX}px"
               >
-                <span class="placeholder-text">{i18n.t("diff.tree.emptyDir")}</span>
+                <span class="placeholder-text">{row.filtered ? i18n.t("diff.tree.filteredEmptyDir") : i18n.t("diff.tree.emptyDir")}</span>
               </div>
             {:else if row.kind === "error"}
               <div
@@ -1111,6 +1217,7 @@
         {/if}
       </div>
     {/if}
+    {/if}
   {/if}
 </Card>
 
@@ -1119,7 +1226,116 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  /* ---- Quick-Filter & Legend Toolbar ---- */
+  .tree-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    margin-bottom: var(--space-3);
+    padding: 6px var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-subtle);
+  }
+
+  .quick-filter-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 28px;
+    padding: 0 10px 0 6px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast),
+      color var(--transition-fast),
+      box-shadow var(--transition-fast);
+  }
+
+  .quick-filter-toggle:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .quick-filter-toggle:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: var(--focus-ring);
+  }
+
+  .quick-filter-toggle.is-active {
+    background-color: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+  }
+
+  .quick-filter-toggle.is-active:hover {
+    border-color: var(--accent);
+  }
+
+  .switch-track {
+    position: relative;
+    width: 28px;
+    height: 16px;
+    padding: 2px;
+    border-radius: var(--radius-full);
+    background-color: var(--border-strong);
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    transition: background-color var(--transition-fast);
+  }
+
+  .quick-filter-toggle.is-active .switch-track {
+    background-color: var(--accent);
+  }
+
+  .switch-thumb {
+    width: 12px;
+    height: 12px;
+    border-radius: var(--radius-full);
+    background-color: #ffffff;
+    box-shadow: var(--shadow-xs);
+    transform: translateX(0);
+    transition: transform var(--transition-fast);
+  }
+
+  .quick-filter-toggle.is-active .switch-thumb {
+    transform: translateX(12px);
+  }
+
+  .switch-label {
+    line-height: 1;
+  }
+
+  .switch-count {
+    padding: 1px 6px;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast);
+  }
+
+  .quick-filter-toggle.is-active .switch-count {
+    background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent-text);
   }
 
   .color-legend {
@@ -1135,9 +1351,15 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 6px;
+    padding: 2px 7px;
     border-radius: var(--radius-full);
-    background-color: var(--bg-subtle);
+    background-color: var(--bg-surface);
+    transition: opacity var(--transition-fast);
+  }
+
+  .legend-item.is-hidden {
+    opacity: 0.42;
+    text-decoration: line-through;
   }
 
   .legend-dot {
@@ -1266,6 +1488,24 @@
     text-align: center;
     font-size: var(--text-sm);
     color: var(--text-muted);
+  }
+
+  .tree-empty-filtered {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    padding: var(--space-6) var(--space-4);
+    border: 1px dashed var(--border-default);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-subtle);
+    text-align: center;
+  }
+
+  .tree-empty-filtered-text {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
   }
 
   .mini-spinner {
@@ -1671,6 +1911,12 @@
   @keyframes tree-spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .switch-thumb {
+      transition: none;
     }
   }
 

@@ -504,6 +504,13 @@ export const en = {
   "diff.tree.viewSideBySide": "Side-by-Side",
   "diff.tree.splitLeftHeader": "Before Update",
   "diff.tree.splitRightHeader": "After Update",
+  "diff.tree.hideUnchanged": "Hide unchanged",
+  "diff.tree.hideUnchangedHint": "Hide unchanged files and folders with one click",
+  "diff.tree.showUnchangedHint": "Show unchanged files and folders again",
+  "diff.tree.showUnchangedAction": "Show unchanged",
+  "diff.tree.filteredEmptyRoot": "No changes found — {count} unchanged files are hidden.",
+  "diff.tree.filteredEmptyRootGeneric": "All unchanged entries are currently hidden.",
+  "diff.tree.filteredEmptyDir": "Only unchanged entries (hidden)",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",

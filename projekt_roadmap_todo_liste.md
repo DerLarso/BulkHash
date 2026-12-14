@@ -74,7 +74,7 @@ Frontend - Visueller Diff-Vergleich (Hauptfeature):
 	[#] Diff-Zusammenfassungs-Badges: Farbige Zähler für +Neu, ~Geändert, -Gelöscht, ->Verschoben und =Gleich ; Svelte / CSS
 	[#] Farbcodierter Diff-Baum: Visuelle Markierung der Zeilen (Grün, Gelb, Rot, Blau, Grau) im Dateibaum ; Svelte / CSS
 	[#] Ansichts-Umschalter: Wechsel zwischen kombinierter Baumansicht (Unified) und Split-Screen (Side-by-Side) ; Svelte / TypeScript
-	[X] Schnellfilter-Schalter: Ein-/Ausblenden von unveränderten Dateien mit einem Klick ; Svelte / TypeScript
+	[#] Schnellfilter-Schalter: Ein-/Ausblenden von unveränderten Dateien mit einem Klick ; Svelte / TypeScript
 	[X] Status-Filter: Gezieltes Filtern nach nur neuen, nur gelöschten oder nur veränderten Dateien ; Svelte / TypeScript
 	[X] Echtzeit-Suchleiste: Durchsuchen des Dateibaums nach Namen, Pfaden oder Dateiendungen (z. B. .dll) ; Svelte / TypeScript
 	[X] Datei-Detail-Inspektor: Seitenleiste mit altem vs. neuem Hash, Größenunterschied und Zeitstempel ; Svelte 

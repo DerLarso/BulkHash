@@ -509,6 +509,14 @@ export const de: TranslationCatalog = {
   "diff.tree.viewSideBySide": "Split-Screen",
   "diff.tree.splitLeftHeader": "Vor dem Update",
   "diff.tree.splitRightHeader": "Nach dem Update",
+  "diff.tree.hideUnchanged": "Unveränderte ausblenden",
+  "diff.tree.hideUnchangedHint": "Unveränderte Dateien und Ordner mit einem Klick ausblenden",
+  "diff.tree.showUnchangedHint": "Unveränderte Dateien und Ordner wieder einblenden",
+  "diff.tree.showUnchangedAction": "Unveränderte einblenden",
+  "diff.tree.filteredEmptyRoot":
+    "Keine Änderungen gefunden – {count} unveränderte Dateien sind ausgeblendet.",
+  "diff.tree.filteredEmptyRootGeneric": "Alle unveränderten Einträge sind aktuell ausgeblendet.",
+  "diff.tree.filteredEmptyDir": "Nur unveränderte Einträge (ausgeblendet)",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",
