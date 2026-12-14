@@ -8,12 +8,12 @@
     type DiffViewMode,
   } from "../../api";
   import { getAppStores } from "../../stores";
-  import type { DiffStatistics } from "../../types";
+  import type { DiffStatistics, FileStatus } from "../../types";
   import { getBaseName } from "../../utils/paths";
   import { DiffFileTree, DiffSummaryBadges, SnapshotSelectorBar } from "../diff";
   import { Badge, Button, Card, EmptyState, SectionHeader } from "../ui";
 
-  const { app, i18n, shortcuts, workspace } = getAppStores();
+  const { app, i18n, settings, shortcuts, workspace } = getAppStores();
 
   let closingDiffId = $state<number | null>(null);
   let statsCache = $state<Record<number, DiffStatistics>>({});
@@ -100,6 +100,17 @@
   }
 
   function openDiffTree(diffId: number) {
+    workspace.setDiffViewing(diffId);
+  }
+
+  function openDiffTreeWithStatus(diffId: number, status: FileStatus) {
+    workspace.updateDiffTreeState(diffId, {
+      statusFilter: [status],
+      scrollTop: 0,
+    });
+    if (status === "unchanged" && settings.settings?.diff_hide_unchanged && isTauriRuntime()) {
+      void settings.patch({ diff_hide_unchanged: false });
+    }
     workspace.setDiffViewing(diffId);
   }
 
@@ -276,7 +287,12 @@
               </div>
             </div>
 
-            <DiffSummaryBadges variant="embedded" {counts} />
+            <DiffSummaryBadges
+              variant="embedded"
+              {counts}
+              activeStatuses={workspace.diffTreeStates[diff.diff_id]?.statusFilter ?? []}
+              onToggleStatus={(status) => openDiffTreeWithStatus(diff.diff_id, status)}
+            />
           </li>
         {/each}
       </ul>

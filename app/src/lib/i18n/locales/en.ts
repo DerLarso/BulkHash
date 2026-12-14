@@ -511,6 +511,11 @@ export const en = {
   "diff.tree.filteredEmptyRoot": "No changes found — {count} unchanged files are hidden.",
   "diff.tree.filteredEmptyRootGeneric": "All unchanged entries are currently hidden.",
   "diff.tree.filteredEmptyDir": "Only unchanged entries (hidden)",
+  "diff.tree.statusFilterAria": "Filter file tree by status",
+  "diff.tree.filterStatusHint": "Filter by “{status}” status",
+  "diff.tree.clearStatusFilter": "Reset filter",
+  "diff.tree.statusFilteredEmptyRoot": "No entries match the active status filter.",
+  "diff.tree.statusFilteredEmptyDir": "No matching entries (filtered)",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",

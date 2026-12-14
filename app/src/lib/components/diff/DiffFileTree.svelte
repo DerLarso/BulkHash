@@ -69,7 +69,7 @@
         key: string;
         depth: number;
         parentPath: string;
-        filtered?: boolean;
+        filtered?: "status" | "unchanged";
       }
     | {
         kind: "error";
@@ -135,17 +135,30 @@
     }
   }
 
+  const STATUS_FILTER_ORDER: readonly FileStatus[] = [
+    "added",
+    "modified",
+    "removed",
+    "error",
+    "unchanged",
+  ];
+
   function setHideUnchanged(nextValue: boolean) {
     if (hideUnchanged === nextValue) {
       return;
     }
     hideUnchanged = nextValue;
     lastSyncedHideUnchanged = nextValue;
+    let nextStatusFilter = statusFilter;
+    if (nextValue && statusFilter.includes("unchanged")) {
+      nextStatusFilter = statusFilter.filter((status) => status !== "unchanged");
+      statusFilter = nextStatusFilter;
+    }
     scrollTop = 0;
     if (viewportEl) {
       viewportEl.scrollTop = 0;
     }
-    persistTreeState(diffId, { scrollTop: 0 });
+    persistTreeState(diffId, { statusFilter: nextStatusFilter, scrollTop: 0 });
     if (isTauriRuntime()) {
       void settings.patch({ diff_hide_unchanged: nextValue });
     }
@@ -153,6 +166,65 @@
 
   function toggleHideUnchanged() {
     setHideUnchanged(!hideUnchanged);
+  }
+
+  function toggleStatusFilter(status: FileStatus) {
+    const exists = statusFilter.includes(status);
+    const nextSet = new Set(statusFilter);
+    if (exists) {
+      nextSet.delete(status);
+    } else {
+      nextSet.add(status);
+    }
+    const next = STATUS_FILTER_ORDER.filter((item) => nextSet.has(item));
+    statusFilter = next;
+    scrollTop = 0;
+    if (viewportEl) {
+      viewportEl.scrollTop = 0;
+    }
+    if (!exists && status === "unchanged" && hideUnchanged) {
+      hideUnchanged = false;
+      lastSyncedHideUnchanged = false;
+      if (isTauriRuntime()) {
+        void settings.patch({ diff_hide_unchanged: false });
+      }
+    }
+    persistTreeState(diffId, { statusFilter: next, scrollTop: 0 });
+  }
+
+  function clearStatusFilter() {
+    if (statusFilter.length === 0) {
+      return;
+    }
+    statusFilter = [];
+    scrollTop = 0;
+    if (viewportEl) {
+      viewportEl.scrollTop = 0;
+    }
+    persistTreeState(diffId, { statusFilter: [], scrollTop: 0 });
+  }
+
+  function matchesFolderStatusFilter(
+    subdir: DiffSubdirectoryRow,
+    activeSet: ReadonlySet<FileStatus>,
+  ): boolean {
+    const fileCounts = subdir.status_summary.files;
+    const dirCounts = subdir.status_summary.directories;
+    for (const status of activeSet) {
+      if (fileCounts[status] > 0) {
+        return true;
+      }
+      if (status === "added" && (subdir.status === "added" || dirCounts.added > 0)) {
+        return true;
+      }
+      if (status === "removed" && (subdir.status === "removed" || dirCounts.removed > 0)) {
+        return true;
+      }
+      if (status === "unchanged" && subdir.status === "unchanged") {
+        return true;
+      }
+    }
+    return false;
   }
 
   const ROW_HEIGHT = 34;
@@ -164,6 +236,7 @@
   let loadingPaths = $state<Set<string>>(new Set());
   let errorPaths = $state<Record<string, string>>({});
   let selectedKey = $state<string | null>(null);
+  let statusFilter = $state<FileStatus[]>([]);
 
   let viewportEl = $state<HTMLDivElement | null>(null);
   let scrollTop = $state(0);
@@ -179,6 +252,7 @@
       dirCache: Record<string, DiffDirectoryView>;
       expandedPaths: string[];
       selectedKey: string | null;
+      statusFilter: FileStatus[];
       scrollTop: number;
     }>,
   ) {
@@ -202,12 +276,14 @@
         dirCache = saved.dirCache;
         expandedPaths = new Set(saved.expandedPaths);
         selectedKey = saved.selectedKey;
+        statusFilter = saved.statusFilter ? [...saved.statusFilter] : [];
         scrollTop = saved.scrollTop;
         pendingScrollRestore = saved.scrollTop;
       } else {
         dirCache = {};
         expandedPaths = new Set();
         selectedKey = null;
+        statusFilter = [];
         scrollTop = 0;
         pendingScrollRestore = 0;
       }
@@ -387,7 +463,18 @@
   const hasRootEntries = $derived(
     Boolean(rootView && (rootView.files.length > 0 || rootView.sub_directories.length > 0)),
   );
-  const unchangedFileCount = $derived(rootView?.status_summary.files.unchanged ?? 0);
+  const rootFileCounts = $derived(
+    rootView?.status_summary.files ?? {
+      unchanged: 0,
+      modified: 0,
+      added: 0,
+      removed: 0,
+      error: 0,
+    },
+  );
+  const unchangedFileCount = $derived(rootFileCounts.unchanged);
+  const statusFilterSet = $derived(new Set<FileStatus>(statusFilter));
+  const hasStatusFilter = $derived(statusFilter.length > 0);
 
   const visibleRows = $derived.by<TreeRow[]>(() => {
     const root = dirCache[""];
@@ -395,11 +482,17 @@
       return [];
     }
 
+    const activeStatuses = statusFilterSet;
+    const filterByStatus = activeStatuses.size > 0;
     const rows: TreeRow[] = [];
 
     const appendChildren = (view: DiffDirectoryView, depth: number) => {
       for (const subdir of view.sub_directories) {
-        if (hideUnchanged && subdir.status === "unchanged") {
+        if (filterByStatus) {
+          if (!matchesFolderStatusFilter(subdir, activeStatuses)) {
+            continue;
+          }
+        } else if (hideUnchanged && subdir.status === "unchanged") {
           continue;
         }
         const isExpanded = expandedPaths.has(subdir.relative_path);
@@ -423,15 +516,21 @@
             const beforeLen = rows.length;
             appendChildren(childView, depth + 1);
             if (rows.length === beforeLen) {
-              const filteredOut =
-                hideUnchanged &&
-                (childView.files.length > 0 || childView.sub_directories.length > 0);
+              const hasHiddenChildren =
+                childView.files.length > 0 || childView.sub_directories.length > 0;
+              const filtered: "status" | "unchanged" | undefined = hasHiddenChildren
+                ? filterByStatus
+                  ? "status"
+                  : hideUnchanged
+                    ? "unchanged"
+                    : undefined
+                : undefined;
               rows.push({
                 kind: "empty",
                 key: `empty:${subdir.relative_path}`,
                 depth: depth + 1,
                 parentPath: subdir.relative_path,
-                filtered: filteredOut,
+                filtered,
               });
             }
           } else if (childError) {
@@ -454,7 +553,11 @@
       }
 
       for (const file of view.files) {
-        if (hideUnchanged && file.status === "unchanged") {
+        if (filterByStatus) {
+          if (!activeStatuses.has(file.status)) {
+            continue;
+          }
+        } else if (hideUnchanged && file.status === "unchanged") {
           continue;
         }
         rows.push({
@@ -682,6 +785,95 @@
     </div>
   {:else}
     <div class="tree-toolbar">
+      <div
+        class="status-filters"
+        class:has-active={hasStatusFilter}
+        role="group"
+        aria-label={i18n.t("diff.tree.statusFilterAria")}
+      >
+        <button
+          type="button"
+          class="status-chip tone-added"
+          class:is-active={statusFilterSet.has("added")}
+          class:is-zero={rootFileCounts.added === 0}
+          aria-pressed={statusFilterSet.has("added")}
+          title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.added") })}
+          onclick={() => toggleStatusFilter("added")}
+        >
+          <span class="chip-symbol mono" aria-hidden="true">+</span>
+          <span>{i18n.t("diff.summary.added")}</span>
+          <span class="chip-count mono">{i18n.formatNumber(rootFileCounts.added)}</span>
+        </button>
+
+        <button
+          type="button"
+          class="status-chip tone-modified"
+          class:is-active={statusFilterSet.has("modified")}
+          class:is-zero={rootFileCounts.modified === 0}
+          aria-pressed={statusFilterSet.has("modified")}
+          title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.modified") })}
+          onclick={() => toggleStatusFilter("modified")}
+        >
+          <span class="chip-symbol mono" aria-hidden="true">~</span>
+          <span>{i18n.t("diff.summary.modified")}</span>
+          <span class="chip-count mono">{i18n.formatNumber(rootFileCounts.modified)}</span>
+        </button>
+
+        <button
+          type="button"
+          class="status-chip tone-removed"
+          class:is-active={statusFilterSet.has("removed")}
+          class:is-zero={rootFileCounts.removed === 0}
+          aria-pressed={statusFilterSet.has("removed")}
+          title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.removed") })}
+          onclick={() => toggleStatusFilter("removed")}
+        >
+          <span class="chip-symbol mono" aria-hidden="true">−</span>
+          <span>{i18n.t("diff.summary.removed")}</span>
+          <span class="chip-count mono">{i18n.formatNumber(rootFileCounts.removed)}</span>
+        </button>
+
+        {#if rootFileCounts.error > 0 || statusFilterSet.has("error")}
+          <button
+            type="button"
+            class="status-chip tone-error"
+            class:is-active={statusFilterSet.has("error")}
+            class:is-zero={rootFileCounts.error === 0}
+            aria-pressed={statusFilterSet.has("error")}
+            title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.error") })}
+            onclick={() => toggleStatusFilter("error")}
+          >
+            <span class="chip-symbol mono" aria-hidden="true">!</span>
+            <span>{i18n.t("diff.summary.error")}</span>
+            <span class="chip-count mono">{i18n.formatNumber(rootFileCounts.error)}</span>
+          </button>
+        {/if}
+
+        {#if statusFilterSet.has("unchanged")}
+          <button
+            type="button"
+            class="status-chip tone-unchanged is-active"
+            aria-pressed="true"
+            title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.unchanged") })}
+            onclick={() => toggleStatusFilter("unchanged")}
+          >
+            <span class="chip-symbol mono" aria-hidden="true">=</span>
+            <span>{i18n.t("diff.summary.unchanged")}</span>
+            <span class="chip-count mono">{i18n.formatNumber(rootFileCounts.unchanged)}</span>
+          </button>
+        {/if}
+
+        {#if hasStatusFilter}
+          <button
+            type="button"
+            class="status-reset-btn"
+            onclick={clearStatusFilter}
+          >
+            {i18n.t("diff.tree.clearStatusFilter")}
+          </button>
+        {/if}
+      </div>
+
       <button
         type="button"
         role="switch"
@@ -703,19 +895,19 @@
           </span>
         {/if}
       </button>
-
-      <div class="color-legend" aria-hidden="true">
-        <span class="legend-item tone-added"><span class="legend-dot"></span>{i18n.t("diff.summary.added")}</span>
-        <span class="legend-item tone-modified"><span class="legend-dot"></span>{i18n.t("diff.summary.modified")}</span>
-        <span class="legend-item tone-removed"><span class="legend-dot"></span>{i18n.t("diff.summary.removed")}</span>
-        <span class="legend-item tone-unchanged" class:is-hidden={hideUnchanged}>
-          <span class="legend-dot"></span>{i18n.t("diff.summary.unchanged")}
-        </span>
-      </div>
     </div>
 
     {#if visibleRows.length === 0}
-      {#if hideUnchanged && hasRootEntries}
+      {#if hasStatusFilter && hasRootEntries}
+        <div class="tree-empty-filtered" role="status">
+          <p class="tree-empty-filtered-text">
+            {i18n.t("diff.tree.statusFilteredEmptyRoot")}
+          </p>
+          <Button variant="secondary" size="sm" onclick={clearStatusFilter}>
+            {i18n.t("diff.tree.clearStatusFilter")}
+          </Button>
+        </div>
+      {:else if hideUnchanged && hasRootEntries}
         <div class="tree-empty-filtered" role="status">
           <p class="tree-empty-filtered-text">
             {unchangedFileCount > 0
@@ -972,7 +1164,7 @@
                   style:height="{ROW_HEIGHT}px"
                   style:padding-left="{28 + row.depth * INDENT_PX}px"
                 >
-                  <span class="placeholder-text">{row.filtered ? i18n.t("diff.tree.filteredEmptyDir") : i18n.t("diff.tree.emptyDir")}</span>
+                  <span class="placeholder-text">{row.filtered === "status" ? i18n.t("diff.tree.statusFilteredEmptyDir") : row.filtered === "unchanged" ? i18n.t("diff.tree.filteredEmptyDir") : i18n.t("diff.tree.emptyDir")}</span>
                 </div>
               {:else if row.kind === "error"}
                 <div
@@ -1126,7 +1318,7 @@
                 style:height="{ROW_HEIGHT}px"
                 style:padding-left="{28 + row.depth * INDENT_PX}px"
               >
-                <span class="placeholder-text">{row.filtered ? i18n.t("diff.tree.filteredEmptyDir") : i18n.t("diff.tree.emptyDir")}</span>
+                <span class="placeholder-text">{row.filtered === "status" ? i18n.t("diff.tree.statusFilteredEmptyDir") : row.filtered === "unchanged" ? i18n.t("diff.tree.filteredEmptyDir") : i18n.t("diff.tree.emptyDir")}</span>
               </div>
             {:else if row.kind === "error"}
               <div
@@ -1338,35 +1530,130 @@
     color: var(--accent-text);
   }
 
-  .color-legend {
+  /* ---- Status Filter Chips ---- */
+  .status-filters {
     display: inline-flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-2);
-    font-size: 0.7rem;
-    font-weight: 500;
+    gap: 6px;
   }
 
-  .legend-item {
+  .status-chip {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
+    gap: 5px;
+    height: 28px;
+    padding: 0 8px;
     border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
     background-color: var(--bg-surface);
-    transition: opacity var(--transition-fast);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--transition-fast),
+      border-color var(--transition-fast),
+      opacity var(--transition-fast),
+      box-shadow var(--transition-fast);
   }
 
-  .legend-item.is-hidden {
+  .status-chip.tone-added {
+    border-color: var(--tone-success-border);
+    background-color: color-mix(in srgb, var(--tone-success-bg) 65%, var(--bg-surface));
+  }
+
+  .status-chip.tone-modified {
+    border-color: var(--tone-warning-border);
+    background-color: color-mix(in srgb, var(--tone-warning-bg) 65%, var(--bg-surface));
+  }
+
+  .status-chip.tone-removed,
+  .status-chip.tone-error {
+    border-color: var(--tone-danger-border);
+    background-color: color-mix(in srgb, var(--tone-danger-bg) 65%, var(--bg-surface));
+  }
+
+  .status-chip.tone-unchanged {
+    border-color: var(--tone-neutral-border);
+    background-color: var(--tone-neutral-bg);
+  }
+
+  .status-chip.is-zero:not(.is-active) {
+    opacity: 0.56;
+  }
+
+  .status-filters.has-active .status-chip:not(.is-active) {
     opacity: 0.42;
-    text-decoration: line-through;
   }
 
-  .legend-dot {
-    width: 6px;
-    height: 6px;
+  .status-chip:hover {
+    opacity: 1;
+    filter: brightness(0.98);
+  }
+
+  .status-chip:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .status-chip.is-active {
+    opacity: 1;
+    font-weight: 600;
+    border-color: currentColor;
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+
+  .status-chip.tone-added.is-active {
+    background-color: var(--tone-success-bg);
+  }
+
+  .status-chip.tone-modified.is-active {
+    background-color: var(--tone-warning-bg);
+  }
+
+  .status-chip.tone-removed.is-active,
+  .status-chip.tone-error.is-active {
+    background-color: var(--tone-danger-bg);
+  }
+
+  .chip-symbol {
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .chip-count {
+    padding: 1px 5px;
     border-radius: var(--radius-full);
-    background-color: currentColor;
+    background-color: color-mix(in srgb, currentColor 13%, transparent);
+    font-size: 0.69rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status-reset-btn {
+    height: 26px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast);
+  }
+
+  .status-reset-btn:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .status-reset-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
 
   /* ---- Unified / Side-by-Side Switcher ---- */
@@ -1921,10 +2208,6 @@
   }
 
   @media (max-width: 720px) {
-    .color-legend {
-      display: none;
-    }
-
     .hash-preview {
       display: none;
     }

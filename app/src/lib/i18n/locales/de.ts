@@ -517,6 +517,11 @@ export const de: TranslationCatalog = {
     "Keine Änderungen gefunden – {count} unveränderte Dateien sind ausgeblendet.",
   "diff.tree.filteredEmptyRootGeneric": "Alle unveränderten Einträge sind aktuell ausgeblendet.",
   "diff.tree.filteredEmptyDir": "Nur unveränderte Einträge (ausgeblendet)",
+  "diff.tree.statusFilterAria": "Dateibaum nach Status filtern",
+  "diff.tree.filterStatusHint": "Nach Status „{status}“ filtern",
+  "diff.tree.clearStatusFilter": "Filter zurücksetzen",
+  "diff.tree.statusFilteredEmptyRoot": "Keine Einträge entsprechen dem aktiven Status-Filter.",
+  "diff.tree.statusFilteredEmptyDir": "Keine passenden Einträge (gefiltert)",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",

@@ -3,6 +3,7 @@ import {
   type ActiveScanSummary,
   type AppStatus,
   type DiffDirectoryView,
+  type FileStatus,
   type LoadedDiffSummary,
   type LoadedSnapshotSummary,
   type ScanProgressEvent,
@@ -26,6 +27,7 @@ export interface DiffTreeSessionState {
   dirCache: Record<string, DiffDirectoryView>;
   expandedPaths: string[];
   selectedKey: string | null;
+  statusFilter: FileStatus[];
   scrollTop: number;
 }
 
@@ -257,6 +259,7 @@ export class WorkspaceStore {
       dirCache: {},
       expandedPaths: [],
       selectedKey: null,
+      statusFilter: [],
       scrollTop: 0,
     };
     this.diffTreeStates = {
