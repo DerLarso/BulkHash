@@ -2,7 +2,10 @@ use bulk_hash_lib::{
     AppSetupOptions, AppState,
     app::{
         build_app_with_options,
-        commands::dto::{ExportDiffMarkdownResponse, PreviewDiffMarkdownResponse},
+        commands::dto::{
+            ExportDiffHtmlResponse, ExportDiffMarkdownResponse, PreviewDiffHtmlResponse,
+            PreviewDiffMarkdownResponse,
+        },
         handle_run_event,
     },
     core::{
@@ -283,6 +286,174 @@ fn preview_and_export_diff_markdown_ipc_end_to_end() {
         assert_eq!(missing_err["kind"], "DiffNotFound");
 
         // Ensure state stayed clean
+        assert_eq!(app.state::<AppState>().list_diffs().len(), 1);
+    });
+}
+
+#[test]
+fn preview_and_export_diff_html_unencrypted_and_encrypted_ipc_end_to_end() {
+    let state = AppState::new();
+    let diff_id = insert_sample_diff(&state);
+    let out_dir = TempDir::new("html_output");
+    let plain_dest = out_dir.path().join("diff-report.html");
+    let plain_str = plain_dest.to_string_lossy().into_owned();
+    let enc_dest = out_dir.path().join("diff-report-encrypted.html");
+    let enc_str = enc_dest.to_string_lossy().into_owned();
+    let bad_ext_str = out_dir.path().join("wrong.md").to_string_lossy().into_owned();
+
+    run_mock_ipc(state, move |app, webview, origin| {
+        // 1. Live preview (unencrypted, German, dark theme)
+        let preview: PreviewDiffHtmlResponse = invoke_ok(
+            webview,
+            origin,
+            "preview_diff_html",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "options": {
+                        "title": "Release 2.0 HTML Report",
+                        "locale": "de",
+                        "theme": "dark",
+                        "include_unchanged": false
+                    }
+                }
+            }),
+        );
+        assert_eq!(preview.diff_id, diff_id);
+        assert!(!preview.preview_truncated);
+        assert!(!preview.stats.encrypted);
+        assert_eq!(preview.stats.added_written, 1);
+        assert_eq!(preview.stats.modified_written, 1);
+        assert_eq!(preview.stats.removed_written, 1);
+        assert_eq!(preview.stats.total_entries_written, 3);
+        assert!(preview.html.contains("data-theme=\"dark\""));
+        assert!(preview.html.contains("Release 2.0 HTML Report"));
+        assert!(preview.html.contains("new_feature.wasm"));
+
+        // 2. Export unencrypted standalone `.html` file
+        let plain_exported: ExportDiffHtmlResponse = invoke_ok(
+            webview,
+            origin,
+            "export_diff_html",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": plain_str,
+                    "options": {
+                        "locale": "en",
+                        "theme": "light",
+                        "include_unchanged": true,
+                        "full_hashes": true
+                    }
+                }
+            }),
+        );
+        assert_eq!(plain_exported.diff_id, diff_id);
+        assert!(!plain_exported.stats.encrypted);
+        assert_eq!(plain_exported.stats.total_entries_written, 4);
+        assert_eq!(plain_exported.stats.unchanged_written, 1);
+        let plain_disk = fs::read_to_string(&plain_exported.saved_path).expect("read plain html");
+        assert_eq!(plain_exported.stats.bytes_written, plain_disk.len() as u64);
+        assert!(plain_disk.contains("data-theme=\"light\""));
+        assert!(plain_disk.contains("same.cfg"));
+
+        // 3. Export password-encrypted standalone `.html` file (AES-256-GCM + PBKDF2-HMAC-SHA256)
+        let enc_exported: ExportDiffHtmlResponse = invoke_ok(
+            webview,
+            origin,
+            "export_diff_html",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": enc_str,
+                    "options": {
+                        "title": "Confidential-Audit-Title",
+                        "locale": "de",
+                        "theme": "system",
+                        "password": "UltraSecret!Password42",
+                        "password_hint": "Audit Vault"
+                    }
+                }
+            }),
+        );
+        assert_eq!(enc_exported.diff_id, diff_id);
+        assert!(enc_exported.stats.encrypted);
+        assert_eq!(enc_exported.stats.total_entries_written, 3);
+
+        let enc_disk = fs::read_to_string(&enc_exported.saved_path).expect("read encrypted html");
+        assert_eq!(enc_exported.stats.bytes_written, enc_disk.len() as u64);
+        // Zero cleartext leakage in encrypted HTML file
+        assert!(!enc_disk.contains("Confidential-Audit-Title"));
+        assert!(!enc_disk.contains("new_feature.wasm"));
+        assert!(!enc_disk.contains("core.dll"));
+        assert!(!enc_disk.contains("1111111111111111"));
+        assert!(enc_disk.contains("Audit Vault"));
+        assert!(enc_disk.contains("bh-report-encrypted"));
+
+        // Verify Rust decryption roundtrip of the on-disk envelope
+        let marker = "<script id=\"bh-report-encrypted\" type=\"application/json\">";
+        let start = enc_disk.find(marker).expect("envelope marker") + marker.len();
+        let end = enc_disk[start..].find("</script>").expect("envelope closing tag");
+        let envelope: bulk_hash_lib::core::export::HtmlEncryptedEnvelope =
+            serde_json::from_str(&enc_disk[start..start + end]).expect("parse envelope json");
+        assert_eq!(
+            envelope.iter,
+            bulk_hash_lib::core::export::HTML_REPORT_DEFAULT_PBKDF2_ITERATIONS
+        );
+        let decrypted = bulk_hash_lib::core::export::decrypt_html_payload(
+            &envelope,
+            "UltraSecret!Password42",
+        )
+        .expect("decrypt on-disk HTML report");
+        let decrypted_text = String::from_utf8(decrypted).expect("utf8 decrypted report");
+        assert!(decrypted_text.contains("Confidential-Audit-Title"));
+        assert!(decrypted_text.contains("new_feature.wasm"));
+
+        // 4. Empty password string must be rejected with EmptyPassword
+        let empty_pw_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_html",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": enc_exported.saved_path,
+                    "options": {
+                        "password": ""
+                    }
+                }
+            }),
+        );
+        assert_eq!(empty_pw_err["kind"], "EmptyPassword");
+
+        // 5. Non-`.html` destination must fail with InvalidFileExtension
+        let ext_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_html",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": bad_ext_str
+                }
+            }),
+        );
+        assert_eq!(ext_err["kind"], "InvalidFileExtension");
+
+        // 6. Unknown diff_id must fail with DiffNotFound
+        let missing_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_html",
+            json!({
+                "request": {
+                    "diff_id": 999_999,
+                    "destination_path": plain_exported.saved_path
+                }
+            }),
+        );
+        assert_eq!(missing_err["kind"], "DiffNotFound");
+
         assert_eq!(app.state::<AppState>().list_diffs().len(), 1);
     });
 }

@@ -50,6 +50,12 @@
       query: string | null;
       extension: string | null;
     }) => void;
+    /** Optional callback to open the standalone HTML report export dialog with active filters. */
+    onExportHtml?: (context: {
+      statusFilter: FileStatus[];
+      query: string | null;
+      extension: string | null;
+    }) => void;
     /** Optional close callback when rendered inside a modal. */
     onClose?: () => void;
   }
@@ -117,6 +123,7 @@
     onInspectorOpenChange,
     onSelectFile,
     onExportMarkdown,
+    onExportHtml,
     onClose,
   }: Props = $props();
 
@@ -1234,6 +1241,36 @@
             <path d="m9.5 15.5 2.5 2.5 2.5-2.5" />
           </svg>
           <span>{i18n.t("diff.export.triggerLabel")}</span>
+        </Button>
+      {/if}
+
+      {#if onExportHtml}
+        <Button
+          variant="secondary"
+          size="sm"
+          title={i18n.t("diff.htmlExport.triggerTitle")}
+          onclick={() =>
+            onExportHtml({
+              statusFilter: [...statusFilter],
+              query: parsedSearch.query,
+              extension: parsedSearch.extension,
+            })}
+        >
+          <svg
+            class="export-btn-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="10" />
+            <line x1="2" x2="22" y1="12" y2="12" />
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+          </svg>
+          <span>{i18n.t("diff.htmlExport.triggerLabel")}</span>
         </Button>
       {/if}
 

@@ -24,7 +24,8 @@ pub use diff::{
 };
 pub use dto::*;
 pub use export::{
-    DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION, export_diff_markdown, preview_diff_markdown,
+    DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION, export_diff_html, export_diff_markdown,
+    preview_diff_html, preview_diff_markdown,
 };
 pub use file_association::{
     ClassifiedPathEntry, classify_paths, get_file_association_status, take_pending_open_files,

@@ -1,8 +1,9 @@
 use crate::app::{
     commands::{
         dto::{
-            ExportDiffMarkdownRequest, ExportDiffMarkdownResponse,
-            MarkdownChangelogRequestOptions, PreviewDiffMarkdownRequest,
+            ExportDiffHtmlRequest, ExportDiffHtmlResponse, ExportDiffMarkdownRequest,
+            ExportDiffMarkdownResponse, HtmlReportRequestOptions, MarkdownChangelogRequestOptions,
+            PreviewDiffHtmlRequest, PreviewDiffHtmlResponse, PreviewDiffMarkdownRequest,
             PreviewDiffMarkdownResponse,
         },
         run_blocking,
@@ -12,8 +13,10 @@ use crate::app::{
 };
 use crate::core::{
     export::{
-        MarkdownChangelogOptions, MarkdownExportLocale, export_markdown_changelog_to_file,
-        render_markdown_changelog, validate_markdown_destination_path,
+        HtmlReportOptions, MarkdownChangelogOptions, MarkdownExportLocale,
+        export_html_report_to_file, export_markdown_changelog_to_file, render_html_report,
+        render_markdown_changelog, validate_html_destination_path,
+        validate_markdown_destination_path,
     },
     io::bulk_hash_error::BulkHashError,
 };
@@ -155,6 +158,144 @@ pub async fn preview_diff_markdown(
     Ok(PreviewDiffMarkdownResponse {
         diff_id,
         markdown,
+        stats: preview_stats,
+        preview_truncated,
+    })
+}
+
+fn build_html_options(
+    request_opts: &HtmlReportRequestOptions,
+    summary: &LoadedDiffSummary,
+    default_locale: AppLocale,
+    fallback_max_entries: Option<usize>,
+) -> Result<HtmlReportOptions, BulkHashError> {
+    let title = validate_optional_text(request_opts.title.as_deref(), "options.title")?;
+    let query = validate_optional_text(request_opts.query.as_deref(), "options.query")?;
+    let extension = validate_optional_text(request_opts.extension.as_deref(), "options.extension")?;
+    let password_hint =
+        validate_optional_text(request_opts.password_hint.as_deref(), "options.password_hint")?;
+
+    let password = match request_opts.password.as_deref() {
+        None => None,
+        Some("") => return Err(BulkHashError::EmptyPassword),
+        Some(pw) => {
+            if pw.contains('\0') {
+                return Err(BulkHashError::InvalidArgument(String::from(
+                    "'options.password' must not contain NUL bytes",
+                )));
+            }
+            Some(pw.to_owned())
+        }
+    };
+
+    Ok(HtmlReportOptions {
+        title,
+        left_label: summary.left_label.clone(),
+        right_label: summary.right_label.clone(),
+        is_live_comparison: summary.is_live_comparison,
+        locale: request_opts
+            .locale
+            .unwrap_or_else(|| locale_from_app(default_locale)),
+        theme: request_opts.theme,
+        include_added: request_opts.include_added,
+        include_modified: request_opts.include_modified,
+        include_removed: request_opts.include_removed,
+        include_errors: request_opts.include_errors,
+        include_unchanged: request_opts.include_unchanged,
+        include_hashes: request_opts.include_hashes,
+        full_hashes: request_opts.full_hashes,
+        include_sizes: request_opts.include_sizes,
+        include_timestamps: request_opts.include_timestamps,
+        include_warnings: request_opts.include_warnings,
+        include_storage_summary: request_opts.include_storage_summary,
+        group_by_folder: request_opts.group_by_folder,
+        query,
+        extension,
+        max_entries_per_section: request_opts.max_entries_per_section.or(fallback_max_entries),
+        password,
+        password_hint,
+        kdf_iterations: None,
+        generated_at_utc: None,
+    })
+}
+
+/// Exports a loaded [`crate::core::diff::TreeDiff`] session as a self-contained, shareable HTML
+/// report (`.html`) file on disk, optionally password-encrypted with AES-256-GCM +
+/// PBKDF2-HMAC-SHA256.
+///
+/// # Errors
+///
+/// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown,
+/// [`BulkHashError::EmptyPassword`] if an empty password string was provided,
+/// [`BulkHashError::InvalidArgument`] or [`BulkHashError::InvalidFileExtension`] for invalid
+/// destinations, or filesystem I/O errors if writing fails.
+#[tauri::command]
+pub async fn export_diff_html(
+    state: tauri::State<'_, AppState>,
+    request: ExportDiffHtmlRequest,
+) -> Result<ExportDiffHtmlResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
+
+    let ExportDiffHtmlRequest {
+        diff_id,
+        destination_path,
+        options,
+    } = request;
+
+    let validated_dest = validate_html_destination_path(&destination_path)?;
+    let (diff, summary) = state.get_diff_with_summary(diff_id)?;
+    let default_locale = state.settings().locale;
+    let html_options = build_html_options(&options, &summary, default_locale, None)?;
+
+    let saved_path = validated_dest.to_string_lossy().into_owned();
+    let export_stats = run_blocking(move || {
+        export_html_report_to_file(&diff, &html_options, &validated_dest)
+    })
+    .await?;
+
+    Ok(ExportDiffHtmlResponse {
+        diff_id,
+        saved_path,
+        stats: export_stats,
+    })
+}
+
+/// Renders an in-memory standalone HTML report preview for a loaded diff session without writing
+/// to disk.
+///
+/// When `options.max_entries_per_section` is omitted, defaults to
+/// [`DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION`] so large diffs render rapidly inside the export
+/// dialog preview iframe.
+///
+/// # Errors
+///
+/// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown,
+/// [`BulkHashError::EmptyPassword`] if an empty password string was provided, or
+/// [`BulkHashError::InvalidArgument`] if text options contain NUL bytes.
+#[tauri::command]
+pub async fn preview_diff_html(
+    state: tauri::State<'_, AppState>,
+    request: PreviewDiffHtmlRequest,
+) -> Result<PreviewDiffHtmlResponse, BulkHashError> {
+    let PreviewDiffHtmlRequest { diff_id, options } = request;
+    let (diff, summary) = state.get_diff_with_summary(diff_id)?;
+    let default_locale = state.settings().locale;
+    let html_options = build_html_options(
+        &options,
+        &summary,
+        default_locale,
+        Some(DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION),
+    )?;
+
+    let (html, preview_stats) =
+        run_blocking(move || render_html_report(&diff, &html_options)).await?;
+    let preview_truncated = preview_stats.truncated_entries > 0;
+
+    Ok(PreviewDiffHtmlResponse {
+        diff_id,
+        html,
         stats: preview_stats,
         preview_truncated,
     })

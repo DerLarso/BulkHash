@@ -1,5 +1,6 @@
 export { default as DiffFileInspector } from "./DiffFileInspector.svelte";
 export { default as DiffFileTree } from "./DiffFileTree.svelte";
+export { default as DiffHtmlExportModal } from "./DiffHtmlExportModal.svelte";
 export {
   default as DiffMarkdownExportModal,
   type MarkdownExportFilterContext,

@@ -14,7 +14,7 @@ use crate::core::{
         FolderStatus, FolderStatusFilter, FolderStatusSummary, IntegrityCheckOptions,
         IntegrityReport, LiveComparisonOptions, TreeSideInfo,
     },
-    export::{MarkdownExportLocale, MarkdownExportStats},
+    export::{HtmlExportStats, HtmlReportTheme, MarkdownExportLocale, MarkdownExportStats},
     hash_manager::HashAlgorithm,
     hidden_filter::HiddenFileFilter,
     ignore_list::IgnoreList,
@@ -1674,6 +1674,172 @@ pub struct PreviewDiffMarkdownResponse {
     pub markdown: String,
     /// Rendering summary for the preview document.
     pub stats: MarkdownExportStats,
+    /// `true` when one or more entries were omitted due to `max_entries_per_section`.
+    pub preview_truncated: bool,
+}
+
+/// Configuration options for rendering or saving a standalone HTML report from a loaded diff
+/// session, with optional client-side AES-256-GCM password encryption.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HtmlReportRequestOptions {
+    /// Optional custom document title.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional explicit output language (`en` or `de`); defaults to the active app locale.
+    #[serde(default)]
+    pub locale: Option<MarkdownExportLocale>,
+    /// Initial color theme (`system`, `light`, or `dark`).
+    #[serde(default)]
+    pub theme: HtmlReportTheme,
+    /// Include added files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_added: bool,
+    /// Include modified files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_modified: bool,
+    /// Include removed files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_removed: bool,
+    /// Include errored files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_errors: bool,
+    /// Include unchanged files (default: `false`).
+    #[serde(default)]
+    pub include_unchanged: bool,
+    /// Include hash columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_hashes: bool,
+    /// Default to showing full hashes instead of compact 12-character prefixes (default: `false`).
+    #[serde(default)]
+    pub full_hashes: bool,
+    /// Include file size and delta columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_sizes: bool,
+    /// Include UTC modification timestamp columns (default: `false`).
+    #[serde(default)]
+    pub include_timestamps: bool,
+    /// Include comparison warnings when present (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_warnings: bool,
+    /// Include storage impact summary card (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_storage_summary: bool,
+    /// Default file view mode to grouped by parent directory (default: `false`).
+    #[serde(default)]
+    pub group_by_folder: bool,
+    /// Optional case-insensitive search substring filter.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Optional case-insensitive file extension filter (with or without leading `.`).
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// Optional cap on rows per status section (primarily used for UI previews).
+    #[serde(default)]
+    pub max_entries_per_section: Option<usize>,
+    /// Optional password for AES-256-GCM + PBKDF2-HMAC-SHA256 encryption of the report payload.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Optional unencrypted public hint shown on the password unlock screen.
+    #[serde(default)]
+    pub password_hint: Option<String>,
+}
+
+impl fmt::Debug for HtmlReportRequestOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HtmlReportRequestOptions")
+            .field("title", &self.title)
+            .field("locale", &self.locale)
+            .field("theme", &self.theme)
+            .field("include_added", &self.include_added)
+            .field("include_modified", &self.include_modified)
+            .field("include_removed", &self.include_removed)
+            .field("include_errors", &self.include_errors)
+            .field("include_unchanged", &self.include_unchanged)
+            .field("include_hashes", &self.include_hashes)
+            .field("full_hashes", &self.full_hashes)
+            .field("include_sizes", &self.include_sizes)
+            .field("include_timestamps", &self.include_timestamps)
+            .field("include_warnings", &self.include_warnings)
+            .field("include_storage_summary", &self.include_storage_summary)
+            .field("group_by_folder", &self.group_by_folder)
+            .field("query", &self.query)
+            .field("extension", &self.extension)
+            .field("max_entries_per_section", &self.max_entries_per_section)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("password_hint", &self.password_hint)
+            .finish()
+    }
+}
+
+impl Default for HtmlReportRequestOptions {
+    fn default() -> Self {
+        Self {
+            title: None,
+            locale: None,
+            theme: HtmlReportTheme::System,
+            include_added: true,
+            include_modified: true,
+            include_removed: true,
+            include_errors: true,
+            include_unchanged: false,
+            include_hashes: true,
+            full_hashes: false,
+            include_sizes: true,
+            include_timestamps: false,
+            include_warnings: true,
+            include_storage_summary: true,
+            group_by_folder: false,
+            query: None,
+            extension: None,
+            max_entries_per_section: None,
+            password: None,
+            password_hint: None,
+        }
+    }
+}
+
+/// Request payload for `export_diff_html`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffHtmlRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Destination `.html` file path on disk.
+    pub destination_path: String,
+    /// Optional formatting, filtering, theme, and password encryption options.
+    #[serde(default)]
+    pub options: HtmlReportRequestOptions,
+}
+
+/// Response payload returned by `export_diff_html`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffHtmlResponse {
+    /// Diff session ID that was exported.
+    pub diff_id: u64,
+    /// Concrete filesystem path where the `.html` report was written.
+    pub saved_path: String,
+    /// Rendering, encryption, and file-size summary for the exported HTML report.
+    pub stats: HtmlExportStats,
+}
+
+/// Request payload for `preview_diff_html`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffHtmlRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Optional formatting, filtering, theme, and password encryption options.
+    #[serde(default)]
+    pub options: HtmlReportRequestOptions,
+}
+
+/// Response payload returned by `preview_diff_html`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffHtmlResponse {
+    /// Diff session ID that was rendered.
+    pub diff_id: u64,
+    /// Rendered standalone HTML document preview.
+    pub html: String,
+    /// Rendering summary for the preview document.
+    pub stats: HtmlExportStats,
     /// `true` when one or more entries were omitted due to `max_entries_per_section`.
     pub preview_truncated: bool,
 }

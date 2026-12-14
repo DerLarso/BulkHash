@@ -270,6 +270,8 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             // Export & reporting
             commands::export::export_diff_markdown,
             commands::export::preview_diff_markdown,
+            commands::export::export_diff_html,
+            commands::export::preview_diff_html,
         ])
 }
 
