@@ -14,7 +14,10 @@ use crate::core::{
         FolderStatus, FolderStatusFilter, FolderStatusSummary, IntegrityCheckOptions,
         IntegrityReport, LiveComparisonOptions, TreeSideInfo,
     },
-    export::{HtmlExportStats, HtmlReportTheme, MarkdownExportLocale, MarkdownExportStats},
+    export::{
+        CsvDelimiter, CsvExportStats, HtmlExportStats, HtmlReportTheme, JsonExportStats,
+        MarkdownExportLocale, MarkdownExportStats,
+    },
     hash_manager::HashAlgorithm,
     hidden_filter::HiddenFileFilter,
     ignore_list::IgnoreList,
@@ -1841,5 +1844,242 @@ pub struct PreviewDiffHtmlResponse {
     /// Rendering summary for the preview document.
     pub stats: HtmlExportStats,
     /// `true` when one or more entries were omitted due to `max_entries_per_section`.
+    pub preview_truncated: bool,
+}
+
+/// Configuration options for rendering or saving a `CSV` table from a loaded diff session.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CsvExportRequestOptions {
+    /// Column delimiter (`comma`, `semicolon`, or `tab`).
+    #[serde(default)]
+    pub delimiter: CsvDelimiter,
+    /// Prepend a `UTF-8` byte-order mark (`BOM`) for `Excel` compatibility (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_bom: bool,
+    /// Include the header row (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_header: bool,
+    /// Prefix text cells starting with formula trigger characters to guard against `CSV` formula
+    /// injection in `Excel` (default: `true`).
+    #[serde(default = "default_true")]
+    pub sanitize_formulas: bool,
+    /// Include added files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_added: bool,
+    /// Include modified files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_modified: bool,
+    /// Include removed files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_removed: bool,
+    /// Include errored files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_errors: bool,
+    /// Include unchanged files (default: `false`).
+    #[serde(default)]
+    pub include_unchanged: bool,
+    /// Include hash columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_hashes: bool,
+    /// Include byte size and delta columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_sizes: bool,
+    /// Include `UTC` modification timestamp columns (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_timestamps: bool,
+    /// Optional case-insensitive path/filename substring filter.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Optional case-insensitive file extension filter (with or without leading `.`).
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// Optional maximum row cap (primarily used for UI previews).
+    #[serde(default)]
+    pub max_entries: Option<usize>,
+}
+
+impl Default for CsvExportRequestOptions {
+    fn default() -> Self {
+        Self {
+            delimiter: CsvDelimiter::Comma,
+            include_bom: true,
+            include_header: true,
+            sanitize_formulas: true,
+            include_added: true,
+            include_modified: true,
+            include_removed: true,
+            include_errors: true,
+            include_unchanged: false,
+            include_hashes: true,
+            include_sizes: true,
+            include_timestamps: true,
+            query: None,
+            extension: None,
+            max_entries: None,
+        }
+    }
+}
+
+/// Request payload for `export_diff_csv`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffCsvRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Destination `.csv` file path on disk.
+    pub destination_path: String,
+    /// Optional formatting and filtering options.
+    #[serde(default)]
+    pub options: CsvExportRequestOptions,
+}
+
+/// Response payload returned by `export_diff_csv`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffCsvResponse {
+    /// Diff session ID that was exported.
+    pub diff_id: u64,
+    /// Concrete filesystem path where the `.csv` table was written.
+    pub saved_path: String,
+    /// Row count and byte-size summary for the exported `CSV` file.
+    pub stats: CsvExportStats,
+}
+
+/// Request payload for `preview_diff_csv`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffCsvRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Optional formatting and filtering options.
+    #[serde(default)]
+    pub options: CsvExportRequestOptions,
+}
+
+/// Response payload returned by `preview_diff_csv`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffCsvResponse {
+    /// Diff session ID that was rendered.
+    pub diff_id: u64,
+    /// Rendered `CSV` preview text.
+    pub csv: String,
+    /// Rendering summary for the preview document.
+    pub stats: CsvExportStats,
+    /// `true` when one or more rows were omitted due to `max_entries`.
+    pub preview_truncated: bool,
+}
+
+/// Configuration options for rendering or saving a `JSON` dataset from a loaded diff session.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct JsonExportRequestOptions {
+    /// Pretty-print indented `JSON` (`true`, default) or emit compact single-line `JSON` (`false`).
+    #[serde(default = "default_true")]
+    pub pretty: bool,
+    /// Include the `metadata` object (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_metadata: bool,
+    /// Include the `summary` object (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_summary: bool,
+    /// Include comparison warnings (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_warnings: bool,
+    /// Include added files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_added: bool,
+    /// Include modified files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_modified: bool,
+    /// Include removed files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_removed: bool,
+    /// Include errored files (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_errors: bool,
+    /// Include unchanged files (default: `false`).
+    #[serde(default)]
+    pub include_unchanged: bool,
+    /// Include file hashes (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_hashes: bool,
+    /// Include file sizes and deltas (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_sizes: bool,
+    /// Include `UTC` modification timestamps (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_timestamps: bool,
+    /// Optional case-insensitive path/filename substring filter.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// Optional case-insensitive file extension filter (with or without leading `.`).
+    #[serde(default)]
+    pub extension: Option<String>,
+    /// Optional maximum entry cap (primarily used for UI previews).
+    #[serde(default)]
+    pub max_entries: Option<usize>,
+}
+
+impl Default for JsonExportRequestOptions {
+    fn default() -> Self {
+        Self {
+            pretty: true,
+            include_metadata: true,
+            include_summary: true,
+            include_warnings: true,
+            include_added: true,
+            include_modified: true,
+            include_removed: true,
+            include_errors: true,
+            include_unchanged: false,
+            include_hashes: true,
+            include_sizes: true,
+            include_timestamps: true,
+            query: None,
+            extension: None,
+            max_entries: None,
+        }
+    }
+}
+
+/// Request payload for `export_diff_json`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffJsonRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Destination `.json` file path on disk.
+    pub destination_path: String,
+    /// Optional formatting and filtering options.
+    #[serde(default)]
+    pub options: JsonExportRequestOptions,
+}
+
+/// Response payload returned by `export_diff_json`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiffJsonResponse {
+    /// Diff session ID that was exported.
+    pub diff_id: u64,
+    /// Concrete filesystem path where the `.json` dataset was written.
+    pub saved_path: String,
+    /// Entry count and byte-size summary for the exported `JSON` file.
+    pub stats: JsonExportStats,
+}
+
+/// Request payload for `preview_diff_json`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffJsonRequest {
+    /// Active backend diff session ID.
+    pub diff_id: u64,
+    /// Optional formatting and filtering options.
+    #[serde(default)]
+    pub options: JsonExportRequestOptions,
+}
+
+/// Response payload returned by `preview_diff_json`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PreviewDiffJsonResponse {
+    /// Diff session ID that was rendered.
+    pub diff_id: u64,
+    /// Rendered `JSON` preview text.
+    pub json: String,
+    /// Rendering summary for the preview document.
+    pub stats: JsonExportStats,
+    /// `true` when one or more entries were omitted due to `max_entries`.
     pub preview_truncated: bool,
 }

@@ -3,8 +3,9 @@ use bulk_hash_lib::{
     app::{
         build_app_with_options,
         commands::dto::{
-            ExportDiffHtmlResponse, ExportDiffMarkdownResponse, PreviewDiffHtmlResponse,
-            PreviewDiffMarkdownResponse,
+            ExportDiffCsvResponse, ExportDiffHtmlResponse, ExportDiffJsonResponse,
+            ExportDiffMarkdownResponse, PreviewDiffCsvResponse, PreviewDiffHtmlResponse,
+            PreviewDiffJsonResponse, PreviewDiffMarkdownResponse,
         },
         handle_run_event,
     },
@@ -449,6 +450,164 @@ fn preview_and_export_diff_html_unencrypted_and_encrypted_ipc_end_to_end() {
                 "request": {
                     "diff_id": 999_999,
                     "destination_path": plain_exported.saved_path
+                }
+            }),
+        );
+        assert_eq!(missing_err["kind"], "DiffNotFound");
+
+        assert_eq!(app.state::<AppState>().list_diffs().len(), 1);
+    });
+}
+
+#[test]
+fn preview_and_export_diff_csv_and_json_ipc_end_to_end() {
+    let state = AppState::new();
+    let diff_id = insert_sample_diff(&state);
+
+    let out_dir = TempDir::new("csv_json_out");
+    let csv_dest = out_dir.path().join("diff-export.csv");
+    let json_dest = out_dir.path().join("diff-export.json");
+    let bad_csv_dest = out_dir.path().join("wrong.txt");
+    let bad_json_dest = out_dir.path().join("wrong.csv");
+
+    let csv_dest_str = csv_dest.to_string_lossy().into_owned();
+    let json_dest_str = json_dest.to_string_lossy().into_owned();
+    let bad_csv_str = bad_csv_dest.to_string_lossy().into_owned();
+    let bad_json_str = bad_json_dest.to_string_lossy().into_owned();
+
+    run_mock_ipc(state, move |app, webview, origin| {
+        // 1. Preview CSV with semicolon delimiter and row cap
+        let csv_preview: PreviewDiffCsvResponse = invoke_ok(
+            webview,
+            origin,
+            "preview_diff_csv",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "options": {
+                        "delimiter": "semicolon",
+                        "include_bom": false,
+                        "max_entries": 2
+                    }
+                }
+            }),
+        );
+        assert_eq!(csv_preview.diff_id, diff_id);
+        assert_eq!(csv_preview.stats.total_entries_written, 2);
+        assert_eq!(csv_preview.stats.truncated_entries, 1);
+        assert!(csv_preview.preview_truncated);
+        assert!(csv_preview.csv.starts_with("status;change_detail;presence;"));
+
+        // 2. Export full CSV to disk
+        let csv_exported: ExportDiffCsvResponse = invoke_ok(
+            webview,
+            origin,
+            "export_diff_csv",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": csv_dest_str,
+                    "options": {
+                        "delimiter": "comma",
+                        "include_bom": true,
+                        "include_unchanged": true
+                    }
+                }
+            }),
+        );
+        assert_eq!(csv_exported.stats.total_entries_written, 4);
+        assert_eq!(csv_exported.stats.unchanged_written, 1);
+        let csv_disk = fs::read_to_string(&csv_exported.saved_path).expect("read exported csv");
+        assert!(csv_disk.starts_with('\u{FEFF}'));
+        assert_eq!(csv_disk.len() as u64, csv_exported.stats.bytes_written);
+        assert!(csv_disk.contains("core.dll"));
+        assert!(csv_disk.contains("new_feature.wasm"));
+
+        // 3. Preview compact JSON with entry cap
+        let json_preview: PreviewDiffJsonResponse = invoke_ok(
+            webview,
+            origin,
+            "preview_diff_json",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "options": {
+                        "pretty": false,
+                        "max_entries": 1
+                    }
+                }
+            }),
+        );
+        assert_eq!(json_preview.stats.total_entries_written, 1);
+        assert_eq!(json_preview.stats.truncated_entries, 2);
+        assert!(json_preview.preview_truncated);
+        let preview_parsed: Value =
+            serde_json::from_str(&json_preview.json).expect("valid preview json");
+        assert_eq!(preview_parsed["schema_version"], 1);
+        assert_eq!(preview_parsed["entries"].as_array().map(Vec::len), Some(1));
+
+        // 4. Export full pretty JSON to disk
+        let json_exported: ExportDiffJsonResponse = invoke_ok(
+            webview,
+            origin,
+            "export_diff_json",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": json_dest_str,
+                    "options": {
+                        "pretty": true,
+                        "include_metadata": true,
+                        "include_summary": true,
+                        "include_warnings": true
+                    }
+                }
+            }),
+        );
+        assert_eq!(json_exported.stats.total_entries_written, 3);
+        let json_disk = fs::read_to_string(&json_exported.saved_path).expect("read exported json");
+        assert_eq!(json_disk.len() as u64, json_exported.stats.bytes_written);
+        let disk_parsed: Value = serde_json::from_str(&json_disk).expect("valid disk json");
+        assert_eq!(disk_parsed["metadata"]["left"]["label"], "/snapshots/app-v1.hashed");
+        assert_eq!(disk_parsed["metadata"]["right"]["label"], "/snapshots/app-v2.hashed");
+        assert_eq!(disk_parsed["summary"]["files"]["total_changes"], 3);
+        assert_eq!(disk_parsed["entries"].as_array().map(Vec::len), Some(3));
+
+        // 5. Validation errors
+        let csv_ext_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_csv",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": bad_csv_str
+                }
+            }),
+        );
+        assert_eq!(csv_ext_err["kind"], "InvalidFileExtension");
+
+        let json_ext_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_json",
+            json!({
+                "request": {
+                    "diff_id": diff_id,
+                    "destination_path": bad_json_str
+                }
+            }),
+        );
+        assert_eq!(json_ext_err["kind"], "InvalidFileExtension");
+
+        let missing_err = invoke_err_json(
+            webview,
+            origin,
+            "export_diff_json",
+            json!({
+                "request": {
+                    "diff_id": 999_999,
+                    "destination_path": json_exported.saved_path
                 }
             }),
         );

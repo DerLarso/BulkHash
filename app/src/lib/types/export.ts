@@ -1,3 +1,6 @@
+/** Supported diff export formats offered by the unified Export flow. */
+export type DiffExportFormat = "markdown" | "html" | "csv" | "json";
+
 /** Language used for headings, labels, and tables inside exported Markdown changelogs. */
 export type MarkdownExportLocale = "en" | "de";
 
@@ -166,5 +169,157 @@ export interface PreviewDiffHtmlResponse {
   diff_id: number;
   html: string;
   stats: HtmlExportStats;
+  preview_truncated: boolean;
+}
+
+/** Field delimiter supported by CSV diff exports. */
+export type CsvDelimiter = "comma" | "semicolon" | "tab";
+
+/** Formatting, Excel compatibility, and filtering options for CSV exports. */
+export interface CsvExportOptions {
+  /** Column separator (`"comma"` | `"semicolon"` | `"tab"`). */
+  delimiter?: CsvDelimiter;
+  /** Prepend a UTF-8 BOM for Microsoft Excel compatibility (default: `true`). */
+  include_bom?: boolean;
+  /** Emit column header row (default: `true`). */
+  include_header?: boolean;
+  /** Neutralize spreadsheet formula triggers in text cells (default: `true`). */
+  sanitize_formulas?: boolean;
+  /** Include added files (default: `true`). */
+  include_added?: boolean;
+  /** Include modified files (default: `true`). */
+  include_modified?: boolean;
+  /** Include removed files (default: `true`). */
+  include_removed?: boolean;
+  /** Include errored files (default: `true`). */
+  include_errors?: boolean;
+  /** Include unchanged files (default: `false`). */
+  include_unchanged?: boolean;
+  /** Include hash columns (default: `true`). */
+  include_hashes?: boolean;
+  /** Include file size & delta columns (default: `true`). */
+  include_sizes?: boolean;
+  /** Include UTC modification timestamp columns (default: `true`). */
+  include_timestamps?: boolean;
+  /** Optional case-insensitive path/filename substring filter. */
+  query?: string | null;
+  /** Optional case-insensitive extension filter (with or without leading dot). */
+  extension?: string | null;
+  /** Optional total row cap (used by preview). */
+  max_entries?: number | null;
+}
+
+/** Summary counts returned after rendering or writing a CSV diff export. */
+export interface CsvExportStats {
+  total_entries_written: number;
+  added_written: number;
+  modified_written: number;
+  removed_written: number;
+  error_written: number;
+  unchanged_written: number;
+  truncated_entries: number;
+  bytes_written: number;
+}
+
+/** Request payload for `export_diff_csv`. */
+export interface ExportDiffCsvRequest {
+  diff_id: number;
+  destination_path: string;
+  options?: CsvExportOptions;
+}
+
+/** Response payload returned by `export_diff_csv`. */
+export interface ExportDiffCsvResponse {
+  diff_id: number;
+  saved_path: string;
+  stats: CsvExportStats;
+}
+
+/** Request payload for `preview_diff_csv`. */
+export interface PreviewDiffCsvRequest {
+  diff_id: number;
+  options?: CsvExportOptions;
+}
+
+/** Response payload returned by `preview_diff_csv`. */
+export interface PreviewDiffCsvResponse {
+  diff_id: number;
+  csv: string;
+  stats: CsvExportStats;
+  preview_truncated: boolean;
+}
+
+/** Formatting and filtering options for structured JSON diff exports. */
+export interface JsonExportOptions {
+  /** Pretty-print indented JSON (`true`, default) or emit compact single-line JSON (`false`). */
+  pretty?: boolean;
+  /** Include top-level `metadata` object (default: `true`). */
+  include_metadata?: boolean;
+  /** Include top-level `summary` counts and storage impact object (default: `true`). */
+  include_summary?: boolean;
+  /** Include comparison `warnings` array (default: `true`). */
+  include_warnings?: boolean;
+  /** Include added files (default: `true`). */
+  include_added?: boolean;
+  /** Include modified files (default: `true`). */
+  include_modified?: boolean;
+  /** Include removed files (default: `true`). */
+  include_removed?: boolean;
+  /** Include errored files (default: `true`). */
+  include_errors?: boolean;
+  /** Include unchanged files (default: `false`). */
+  include_unchanged?: boolean;
+  /** Include file hashes (default: `true`). */
+  include_hashes?: boolean;
+  /** Include file sizes & deltas (default: `true`). */
+  include_sizes?: boolean;
+  /** Include UTC modification timestamps (default: `true`). */
+  include_timestamps?: boolean;
+  /** Optional case-insensitive path/filename substring filter. */
+  query?: string | null;
+  /** Optional case-insensitive extension filter (with or without leading dot). */
+  extension?: string | null;
+  /** Optional total entry cap (used by preview). */
+  max_entries?: number | null;
+}
+
+/** Summary counts returned after rendering or writing a JSON diff export. */
+export interface JsonExportStats {
+  total_entries_written: number;
+  added_written: number;
+  modified_written: number;
+  removed_written: number;
+  error_written: number;
+  unchanged_written: number;
+  truncated_entries: number;
+  warnings_written: number;
+  bytes_written: number;
+}
+
+/** Request payload for `export_diff_json`. */
+export interface ExportDiffJsonRequest {
+  diff_id: number;
+  destination_path: string;
+  options?: JsonExportOptions;
+}
+
+/** Response payload returned by `export_diff_json`. */
+export interface ExportDiffJsonResponse {
+  diff_id: number;
+  saved_path: string;
+  stats: JsonExportStats;
+}
+
+/** Request payload for `preview_diff_json`. */
+export interface PreviewDiffJsonRequest {
+  diff_id: number;
+  options?: JsonExportOptions;
+}
+
+/** Response payload returned by `preview_diff_json`. */
+export interface PreviewDiffJsonResponse {
+  diff_id: number;
+  json: string;
+  stats: JsonExportStats;
   preview_truncated: boolean;
 }

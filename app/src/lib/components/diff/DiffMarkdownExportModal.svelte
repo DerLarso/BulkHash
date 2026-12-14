@@ -31,11 +31,13 @@
     diff: LoadedDiffSummary;
     /** Optional active filter/search context passed from `DiffFileTree`. */
     filterContext?: MarkdownExportFilterContext | null;
+    /** Optional callback to return to the unified export format chooser. */
+    onChangeFormat?: () => void;
     /** Close callback for the modal. */
     onClose: () => void;
   }
 
-  let { diff, filterContext = null, onClose }: Props = $props();
+  let { diff, filterContext = null, onChangeFormat, onClose }: Props = $props();
 
   const { i18n, settings, shortcuts, workspace } = getAppStores();
 
@@ -303,9 +305,16 @@
       subtitle={`${leftName} → ${rightName}`}
     >
       {#snippet actions()}
-        <Button variant="ghost" size="sm" disabled={exporting} onclick={onClose}>
-          {i18n.t("common.close")}
-        </Button>
+        <div class="header-actions">
+          {#if onChangeFormat}
+            <Button variant="ghost" size="sm" disabled={exporting} onclick={onChangeFormat}>
+              ← {i18n.t("diff.export.changeFormat")}
+            </Button>
+          {/if}
+          <Button variant="ghost" size="sm" disabled={exporting} onclick={onClose}>
+            {i18n.t("common.close")}
+          </Button>
+        </div>
       {/snippet}
 
       <div class="export-layout">
@@ -584,6 +593,12 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
     animation: export-scale-in 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 
   .export-layout {

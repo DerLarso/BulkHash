@@ -8,11 +8,14 @@
     type DiffViewMode,
   } from "../../api";
   import { getAppStores } from "../../stores";
-  import type { DiffStatistics, FileStatus } from "../../types";
+  import type { DiffExportFormat, DiffStatistics, FileStatus } from "../../types";
   import { getBaseName } from "../../utils/paths";
   import {
+    DiffCsvExportModal,
+    DiffExportChooserModal,
     DiffFileTree,
     DiffHtmlExportModal,
+    DiffJsonExportModal,
     DiffMarkdownExportModal,
     DiffSummaryBadges,
     SnapshotSelectorBar,
@@ -22,14 +25,15 @@
 
   const { app, i18n, settings, shortcuts, workspace } = getAppStores();
 
+  type ExportModalStep = "choose" | DiffExportFormat;
+
   let closingDiffId = $state<number | null>(null);
   let statsCache = $state<Record<number, DiffStatistics>>({});
   let modalViewMode = $state<DiffViewMode>("unified");
   let modalInspectorOpen = $state(false);
   let exportDiffId = $state<number | null>(null);
+  let exportStep = $state<ExportModalStep>("choose");
   let exportFilterContext = $state<MarkdownExportFilterContext | null>(null);
-  let htmlExportDiffId = $state<number | null>(null);
-  let htmlExportFilterContext = $state<MarkdownExportFilterContext | null>(null);
   let statsRequestSeq = 0;
 
   const activeDiffId = $derived(
@@ -47,12 +51,6 @@
   const exportingDiff = $derived(
     exportDiffId !== null
       ? (workspace.loadedDiffs.find((diff) => diff.diff_id === exportDiffId) ?? null)
-      : null,
-  );
-
-  const htmlExportingDiff = $derived(
-    htmlExportDiffId !== null
-      ? (workspace.loadedDiffs.find((diff) => diff.diff_id === htmlExportDiffId) ?? null)
       : null,
   );
 
@@ -138,28 +136,16 @@
     workspace.setDiffViewing(diffId);
   }
 
-  function openMarkdownExport(diffId: number, context: MarkdownExportFilterContext | null = null) {
-    htmlExportDiffId = null;
-    htmlExportFilterContext = null;
+  function openExportFlow(diffId: number, context: MarkdownExportFilterContext | null = null) {
     exportFilterContext = context;
+    exportStep = "choose";
     exportDiffId = diffId;
   }
 
-  function closeMarkdownExport() {
+  function closeExportFlow() {
     exportDiffId = null;
+    exportStep = "choose";
     exportFilterContext = null;
-  }
-
-  function openHtmlExport(diffId: number, context: MarkdownExportFilterContext | null = null) {
-    exportDiffId = null;
-    exportFilterContext = null;
-    htmlExportFilterContext = context;
-    htmlExportDiffId = diffId;
-  }
-
-  function closeHtmlExport() {
-    htmlExportDiffId = null;
-    htmlExportFilterContext = null;
   }
 
   function closeDiffTreeModal() {
@@ -181,10 +167,7 @@
     try {
       await closeDiff(diffId);
       if (exportDiffId === diffId) {
-        closeMarkdownExport();
-      }
-      if (htmlExportDiffId === diffId) {
-        closeHtmlExport();
+        closeExportFlow();
       }
       const nextCache = { ...statsCache };
       delete nextCache[diffId];
@@ -204,7 +187,7 @@
 
   onMount(() => {
     return shortcuts.bind("action.cancel", () => {
-      if (exportDiffId !== null || htmlExportDiffId !== null) {
+      if (exportDiffId !== null) {
         return false;
       }
       if (workspace.diffViewingId !== null) {
@@ -310,9 +293,9 @@
                 <Button
                   variant="secondary"
                   size="sm"
-                  title={i18n.t("diff.export.triggerTitle")}
-                  aria-label={`${i18n.t("diff.export.triggerLabel")} (${leftName} → ${rightName})`}
-                  onclick={() => openMarkdownExport(diff.diff_id)}
+                  title={i18n.t("diff.exportChooser.triggerTitle")}
+                  aria-label={`${i18n.t("diff.exportChooser.triggerLabel")} (${leftName} → ${rightName})`}
+                  onclick={() => openExportFlow(diff.diff_id)}
                 >
                   <svg
                     class="view-icon"
@@ -324,36 +307,11 @@
                     stroke-linejoin="round"
                     aria-hidden="true"
                   >
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                    <path d="M12 18v-6" />
-                    <path d="m9.5 15.5 2.5 2.5 2.5-2.5" />
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" x2="12" y1="15" y2="3" />
                   </svg>
-                  <span>{i18n.t("diff.export.triggerLabel")}</span>
-                </Button>
-
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  title={i18n.t("diff.htmlExport.triggerTitle")}
-                  aria-label={`${i18n.t("diff.htmlExport.triggerLabel")} (${leftName} → ${rightName})`}
-                  onclick={() => openHtmlExport(diff.diff_id)}
-                >
-                  <svg
-                    class="view-icon"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.9"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="2" x2="22" y1="12" y2="12" />
-                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                  </svg>
-                  <span>{i18n.t("diff.htmlExport.triggerLabel")}</span>
+                  <span>{i18n.t("diff.exportChooser.triggerLabel")}</span>
                 </Button>
 
                 <Button
@@ -435,8 +393,7 @@
         rightLabel={formatSideLabel(viewingDiff.right_label, viewingDiff.right_root_name)}
         onViewModeChange={(mode) => (modalViewMode = mode)}
         onInspectorOpenChange={(open) => (modalInspectorOpen = open)}
-        onExportMarkdown={(ctx) => openMarkdownExport(viewingDiffId, ctx)}
-        onExportHtml={(ctx) => openHtmlExport(viewingDiffId, ctx)}
+        onExport={(ctx) => openExportFlow(viewingDiffId, ctx)}
         onClose={closeDiffTreeModal}
       />
     </div>
@@ -444,19 +401,42 @@
 {/if}
 
 {#if exportingDiff}
-  <DiffMarkdownExportModal
-    diff={exportingDiff}
-    filterContext={exportFilterContext}
-    onClose={closeMarkdownExport}
-  />
-{/if}
-
-{#if htmlExportingDiff}
-  <DiffHtmlExportModal
-    diff={htmlExportingDiff}
-    filterContext={htmlExportFilterContext}
-    onClose={closeHtmlExport}
-  />
+  {#if exportStep === "choose"}
+    <DiffExportChooserModal
+      diff={exportingDiff}
+      filterContext={exportFilterContext}
+      onSelectFormat={(format) => (exportStep = format)}
+      onClose={closeExportFlow}
+    />
+  {:else if exportStep === "markdown"}
+    <DiffMarkdownExportModal
+      diff={exportingDiff}
+      filterContext={exportFilterContext}
+      onChangeFormat={() => (exportStep = "choose")}
+      onClose={closeExportFlow}
+    />
+  {:else if exportStep === "html"}
+    <DiffHtmlExportModal
+      diff={exportingDiff}
+      filterContext={exportFilterContext}
+      onChangeFormat={() => (exportStep = "choose")}
+      onClose={closeExportFlow}
+    />
+  {:else if exportStep === "csv"}
+    <DiffCsvExportModal
+      diff={exportingDiff}
+      filterContext={exportFilterContext}
+      onChangeFormat={() => (exportStep = "choose")}
+      onClose={closeExportFlow}
+    />
+  {:else if exportStep === "json"}
+    <DiffJsonExportModal
+      diff={exportingDiff}
+      filterContext={exportFilterContext}
+      onChangeFormat={() => (exportStep = "choose")}
+      onClose={closeExportFlow}
+    />
+  {/if}
 {/if}
 
 <style>

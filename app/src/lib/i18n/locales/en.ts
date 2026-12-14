@@ -678,6 +678,70 @@ export const en = {
   "diff.export.savedBannerTitle": "Exported to",
   "diff.export.errorTitle": "Markdown export failed",
   "diff.export.noStatusSelectedHint": "Note: With no category selected, only the summary and metadata will be exported.",
+  "diff.export.changeFormat": "Change format",
+
+  // Unified Diff Export Chooser
+  "diff.exportChooser.triggerLabel": "Export",
+  "diff.exportChooser.triggerTitle": "Export diff results (Markdown, HTML, CSV, or JSON)",
+  "diff.exportChooser.modalTitle": "Choose export format",
+  "diff.exportChooser.modalAria": "Choose diff export format",
+  "diff.exportChooser.lead":
+    "Pick your target output format. You can customize columns, filters, and inspect a live preview in the next step.",
+  "diff.exportChooser.activeFilterBadge": "Active tree filter will carry over: {filter}",
+  "diff.exportChooser.markdownTitle": "Markdown Changelog",
+  "diff.exportChooser.markdownExt": ".md",
+  "diff.exportChooser.markdownBadge": "GFM",
+  "diff.exportChooser.markdownDesc":
+    "Formatted release changelog with summary tables and storage impact for GitHub, GitLab, and docs.",
+  "diff.exportChooser.htmlTitle": "HTML Report",
+  "diff.exportChooser.htmlExt": ".html",
+  "diff.exportChooser.htmlBadge": "AES-256-GCM",
+  "diff.exportChooser.htmlDesc":
+    "Self-contained interactive offline webpage with live search, filters, and optional password encryption.",
+  "diff.exportChooser.csvTitle": "CSV Spreadsheet",
+  "diff.exportChooser.csvExt": ".csv",
+  "diff.exportChooser.csvBadge": "Excel / Calc",
+  "diff.exportChooser.csvDesc":
+    "Tabular data export with configurable delimiter, UTF-8 BOM, and spreadsheet formula protection.",
+  "diff.exportChooser.jsonTitle": "JSON Raw Data",
+  "diff.exportChooser.jsonExt": ".json",
+  "diff.exportChooser.jsonBadge": "Schema v1",
+  "diff.exportChooser.jsonDesc":
+    "Structured machine-readable diff dataset with metadata, statistics, and hashes for scripts & CI pipelines.",
+
+  // Diff CSV Export
+  "diff.csvExport.modalTitle": "Export CSV Spreadsheet",
+  "diff.csvExport.modalAria": "CSV export configuration",
+  "diff.csvExport.delimiterLabel": "Column delimiter",
+  "diff.csvExport.delimiterComma": "Comma (,)",
+  "diff.csvExport.delimiterSemicolon": "Semicolon (;) · EU Excel",
+  "diff.csvExport.delimiterTab": "Tab (\\t)",
+  "diff.csvExport.optBom": "Prepend UTF-8 BOM (for Excel Unicode support)",
+  "diff.csvExport.optHeader": "Include header row",
+  "diff.csvExport.optSanitizeFormulas": "Spreadsheet formula protection (prevent CSV injection)",
+  "diff.csvExport.noStatusSelectedHint": "Note: With no category selected, only the header row will be exported.",
+  "diff.csvExport.saveAction": "Save as .csv…",
+  "diff.csvExport.saving": "Exporting CSV…",
+  "diff.csvExport.saveDialogTitle": "Save CSV Spreadsheet",
+  "diff.csvExport.successTitle": "CSV export saved",
+  "diff.csvExport.successMessage": "Exported {entries} rows ({size}) to {path}.",
+  "diff.csvExport.errorTitle": "CSV export failed",
+
+  // Diff JSON Export
+  "diff.jsonExport.modalTitle": "Export JSON Data",
+  "diff.jsonExport.modalAria": "JSON export configuration",
+  "diff.jsonExport.formatLabel": "JSON formatting",
+  "diff.jsonExport.formatPretty": "Pretty-printed",
+  "diff.jsonExport.formatCompact": "Compact (minified)",
+  "diff.jsonExport.optMetadata": "Metadata & active filter context",
+  "diff.jsonExport.optSummary": "Summary & storage statistics",
+  "diff.jsonExport.noStatusSelectedHint": "Note: With no category selected, the entries array will be empty.",
+  "diff.jsonExport.saveAction": "Save as .json…",
+  "diff.jsonExport.saving": "Exporting JSON…",
+  "diff.jsonExport.saveDialogTitle": "Save JSON Data",
+  "diff.jsonExport.successTitle": "JSON export saved",
+  "diff.jsonExport.successMessage": "Exported {entries} entries ({size}) to {path}.",
+  "diff.jsonExport.errorTitle": "JSON export failed",
 
   // Diff HTML Report Export
   "diff.htmlExport.triggerLabel": "HTML Report",

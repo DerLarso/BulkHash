@@ -1,10 +1,13 @@
 use crate::app::{
     commands::{
         dto::{
-            ExportDiffHtmlRequest, ExportDiffHtmlResponse, ExportDiffMarkdownRequest,
-            ExportDiffMarkdownResponse, HtmlReportRequestOptions, MarkdownChangelogRequestOptions,
-            PreviewDiffHtmlRequest, PreviewDiffHtmlResponse, PreviewDiffMarkdownRequest,
-            PreviewDiffMarkdownResponse,
+            CsvExportRequestOptions, ExportDiffCsvRequest, ExportDiffCsvResponse,
+            ExportDiffHtmlRequest, ExportDiffHtmlResponse, ExportDiffJsonRequest,
+            ExportDiffJsonResponse, ExportDiffMarkdownRequest, ExportDiffMarkdownResponse,
+            HtmlReportRequestOptions, JsonExportRequestOptions, MarkdownChangelogRequestOptions,
+            PreviewDiffCsvRequest, PreviewDiffCsvResponse, PreviewDiffHtmlRequest,
+            PreviewDiffHtmlResponse, PreviewDiffJsonRequest, PreviewDiffJsonResponse,
+            PreviewDiffMarkdownRequest, PreviewDiffMarkdownResponse,
         },
         run_blocking,
     },
@@ -13,10 +16,12 @@ use crate::app::{
 };
 use crate::core::{
     export::{
-        HtmlReportOptions, MarkdownChangelogOptions, MarkdownExportLocale,
-        export_html_report_to_file, export_markdown_changelog_to_file, render_html_report,
-        render_markdown_changelog, validate_html_destination_path,
-        validate_markdown_destination_path,
+        CsvExportOptions, HtmlReportOptions, JsonExportOptions, MarkdownChangelogOptions,
+        MarkdownExportLocale, export_diff_csv_to_file, export_diff_json_to_file,
+        export_html_report_to_file, export_markdown_changelog_to_file, render_diff_csv,
+        render_diff_json, render_html_report, render_markdown_changelog,
+        validate_csv_destination_path, validate_html_destination_path,
+        validate_json_destination_path, validate_markdown_destination_path,
     },
     io::bulk_hash_error::BulkHashError,
 };
@@ -24,6 +29,10 @@ use crate::core::{
 /// Default per-section entry cap applied by [`preview_diff_markdown`] when the caller omits
 /// `max_entries_per_section`, keeping previews fast even for 100,000+ file diffs.
 pub const DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION: usize = 50;
+
+/// Default total row/entry cap applied by [`preview_diff_csv`] and [`preview_diff_json`] when the
+/// caller omits `max_entries`.
+pub const DEFAULT_PREVIEW_MAX_DATA_ENTRIES: usize = 100;
 
 const fn locale_from_app(locale: AppLocale) -> MarkdownExportLocale {
     match locale {
@@ -296,6 +305,176 @@ pub async fn preview_diff_html(
     Ok(PreviewDiffHtmlResponse {
         diff_id,
         html,
+        stats: preview_stats,
+        preview_truncated,
+    })
+}
+
+fn build_csv_options(
+    request_opts: &CsvExportRequestOptions,
+    fallback_max_entries: Option<usize>,
+) -> Result<CsvExportOptions, BulkHashError> {
+    let query = validate_optional_text(request_opts.query.as_deref(), "options.query")?;
+    let extension = validate_optional_text(request_opts.extension.as_deref(), "options.extension")?;
+
+    Ok(CsvExportOptions {
+        delimiter: request_opts.delimiter,
+        include_bom: request_opts.include_bom,
+        include_header: request_opts.include_header,
+        sanitize_formulas: request_opts.sanitize_formulas,
+        include_added: request_opts.include_added,
+        include_modified: request_opts.include_modified,
+        include_removed: request_opts.include_removed,
+        include_errors: request_opts.include_errors,
+        include_unchanged: request_opts.include_unchanged,
+        include_hashes: request_opts.include_hashes,
+        include_sizes: request_opts.include_sizes,
+        include_timestamps: request_opts.include_timestamps,
+        query,
+        extension,
+        max_entries: request_opts.max_entries.or(fallback_max_entries),
+    })
+}
+
+/// Exports a loaded [`crate::core::diff::TreeDiff`] session as an `RFC 4180`-compliant `CSV`
+/// table (`.csv`) on disk using an atomic write-and-rename strategy.
+#[tauri::command]
+pub async fn export_diff_csv(
+    state: tauri::State<'_, AppState>,
+    request: ExportDiffCsvRequest,
+) -> Result<ExportDiffCsvResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
+
+    let ExportDiffCsvRequest {
+        diff_id,
+        destination_path,
+        options,
+    } = request;
+
+    let validated_dest = validate_csv_destination_path(&destination_path)?;
+    let (diff, _summary) = state.get_diff_with_summary(diff_id)?;
+    let csv_options = build_csv_options(&options, None)?;
+
+    let saved_path = validated_dest.to_string_lossy().into_owned();
+    let export_stats = run_blocking(move || {
+        export_diff_csv_to_file(&diff, &csv_options, &validated_dest)
+    })
+    .await?;
+
+    Ok(ExportDiffCsvResponse {
+        diff_id,
+        saved_path,
+        stats: export_stats,
+    })
+}
+
+/// Renders an in-memory `CSV` preview for a loaded diff session without writing to disk.
+#[tauri::command]
+pub async fn preview_diff_csv(
+    state: tauri::State<'_, AppState>,
+    request: PreviewDiffCsvRequest,
+) -> Result<PreviewDiffCsvResponse, BulkHashError> {
+    let PreviewDiffCsvRequest { diff_id, options } = request;
+    let (diff, _summary) = state.get_diff_with_summary(diff_id)?;
+    let csv_options = build_csv_options(&options, Some(DEFAULT_PREVIEW_MAX_DATA_ENTRIES))?;
+
+    let (csv, preview_stats) =
+        run_blocking(move || render_diff_csv(&diff, &csv_options)).await?;
+    let preview_truncated = preview_stats.truncated_entries > 0;
+
+    Ok(PreviewDiffCsvResponse {
+        diff_id,
+        csv,
+        stats: preview_stats,
+        preview_truncated,
+    })
+}
+
+fn build_json_options(
+    request_opts: &JsonExportRequestOptions,
+    summary: &LoadedDiffSummary,
+    fallback_max_entries: Option<usize>,
+) -> Result<JsonExportOptions, BulkHashError> {
+    let query = validate_optional_text(request_opts.query.as_deref(), "options.query")?;
+    let extension = validate_optional_text(request_opts.extension.as_deref(), "options.extension")?;
+
+    Ok(JsonExportOptions {
+        left_label: summary.left_label.clone(),
+        right_label: summary.right_label.clone(),
+        is_live_comparison: summary.is_live_comparison,
+        pretty: request_opts.pretty,
+        include_metadata: request_opts.include_metadata,
+        include_summary: request_opts.include_summary,
+        include_warnings: request_opts.include_warnings,
+        include_added: request_opts.include_added,
+        include_modified: request_opts.include_modified,
+        include_removed: request_opts.include_removed,
+        include_errors: request_opts.include_errors,
+        include_unchanged: request_opts.include_unchanged,
+        include_hashes: request_opts.include_hashes,
+        include_sizes: request_opts.include_sizes,
+        include_timestamps: request_opts.include_timestamps,
+        query,
+        extension,
+        max_entries: request_opts.max_entries.or(fallback_max_entries),
+        generated_at_utc: None,
+    })
+}
+
+/// Exports a loaded [`crate::core::diff::TreeDiff`] session as a structured `JSON` dataset
+/// (`.json`) on disk using an atomic write-and-rename strategy.
+#[tauri::command]
+pub async fn export_diff_json(
+    state: tauri::State<'_, AppState>,
+    request: ExportDiffJsonRequest,
+) -> Result<ExportDiffJsonResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
+
+    let ExportDiffJsonRequest {
+        diff_id,
+        destination_path,
+        options,
+    } = request;
+
+    let validated_dest = validate_json_destination_path(&destination_path)?;
+    let (diff, summary) = state.get_diff_with_summary(diff_id)?;
+    let json_options = build_json_options(&options, &summary, None)?;
+
+    let saved_path = validated_dest.to_string_lossy().into_owned();
+    let export_stats = run_blocking(move || {
+        export_diff_json_to_file(&diff, &json_options, &validated_dest)
+    })
+    .await?;
+
+    Ok(ExportDiffJsonResponse {
+        diff_id,
+        saved_path,
+        stats: export_stats,
+    })
+}
+
+/// Renders an in-memory `JSON` preview for a loaded diff session without writing to disk.
+#[tauri::command]
+pub async fn preview_diff_json(
+    state: tauri::State<'_, AppState>,
+    request: PreviewDiffJsonRequest,
+) -> Result<PreviewDiffJsonResponse, BulkHashError> {
+    let PreviewDiffJsonRequest { diff_id, options } = request;
+    let (diff, summary) = state.get_diff_with_summary(diff_id)?;
+    let json_options =
+        build_json_options(&options, &summary, Some(DEFAULT_PREVIEW_MAX_DATA_ENTRIES))?;
+
+    let (json, preview_stats) =
+        run_blocking(move || render_diff_json(&diff, &json_options)).await?;
+    let preview_truncated = preview_stats.truncated_entries > 0;
+
+    Ok(PreviewDiffJsonResponse {
+        diff_id,
+        json,
         stats: preview_stats,
         preview_truncated,
     })

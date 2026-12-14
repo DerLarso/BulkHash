@@ -84,7 +84,7 @@ Frontend - Visueller Diff-Vergleich (Hauptfeature):
 Export & Reporting:
 	[#] Markdown-Changelog-Export: Speichert die gefundenen Update-Änderungen als formatierte .md-Datei ; Rust / TypeScript
 	[#] HTML-Report-Generator: Exportiert den Diff-Vergleich als eigenständige, teilbare Webseite ; Rust 
-	[X] CSV- / JSON-Datenexport: Exportiert Tabellen und Rohdaten für Excel oder externe Skripte ; Rust
+	[#] CSV- / JSON-Datenexport: Exportiert Tabellen und Rohdaten für Excel oder externe Skripte ; Rust
 	[X] One-Click-Clipboard: Kopieren von Hashes, Dateinamen oder relativen Pfaden per Klick in die Zwischenablage ; TypeScript
 
 App-Ökosystem, Support & Extras:

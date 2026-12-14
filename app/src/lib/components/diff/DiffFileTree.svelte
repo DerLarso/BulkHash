@@ -44,14 +44,8 @@
     onInspectorOpenChange?: (open: boolean) => void;
     /** Optional callback invoked whenever a file row is selected. */
     onSelectFile?: (entry: DiffFileEntry) => void;
-    /** Optional callback to open the Markdown changelog export dialog with active filters. */
-    onExportMarkdown?: (context: {
-      statusFilter: FileStatus[];
-      query: string | null;
-      extension: string | null;
-    }) => void;
-    /** Optional callback to open the standalone HTML report export dialog with active filters. */
-    onExportHtml?: (context: {
+    /** Optional callback to open the unified export dialog with active tree filters. */
+    onExport?: (context: {
       statusFilter: FileStatus[];
       query: string | null;
       extension: string | null;
@@ -122,8 +116,7 @@
     onViewModeChange,
     onInspectorOpenChange,
     onSelectFile,
-    onExportMarkdown,
-    onExportHtml,
+    onExport,
     onClose,
   }: Props = $props();
 
@@ -1213,13 +1206,13 @@
         </Button>
       {/if}
 
-      {#if onExportMarkdown}
+      {#if onExport}
         <Button
           variant="secondary"
           size="sm"
-          title={i18n.t("diff.export.triggerTitle")}
+          title={i18n.t("diff.exportChooser.triggerTitle")}
           onclick={() =>
-            onExportMarkdown({
+            onExport({
               statusFilter: [...statusFilter],
               query: parsedSearch.query,
               extension: parsedSearch.extension,
@@ -1235,42 +1228,11 @@
             stroke-linejoin="round"
             aria-hidden="true"
           >
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <polyline points="14 2 14 8 20 8" />
-            <path d="M12 18v-6" />
-            <path d="m9.5 15.5 2.5 2.5 2.5-2.5" />
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" x2="12" y1="15" y2="3" />
           </svg>
-          <span>{i18n.t("diff.export.triggerLabel")}</span>
-        </Button>
-      {/if}
-
-      {#if onExportHtml}
-        <Button
-          variant="secondary"
-          size="sm"
-          title={i18n.t("diff.htmlExport.triggerTitle")}
-          onclick={() =>
-            onExportHtml({
-              statusFilter: [...statusFilter],
-              query: parsedSearch.query,
-              extension: parsedSearch.extension,
-            })}
-        >
-          <svg
-            class="export-btn-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="10" />
-            <line x1="2" x2="22" y1="12" y2="12" />
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-          </svg>
-          <span>{i18n.t("diff.htmlExport.triggerLabel")}</span>
+          <span>{i18n.t("diff.exportChooser.triggerLabel")}</span>
         </Button>
       {/if}
 

@@ -272,6 +272,10 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::export::preview_diff_markdown,
             commands::export::export_diff_html,
             commands::export::preview_diff_html,
+            commands::export::export_diff_csv,
+            commands::export::preview_diff_csv,
+            commands::export::export_diff_json,
+            commands::export::preview_diff_json,
         ])
 }
 

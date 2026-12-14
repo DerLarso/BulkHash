@@ -684,6 +684,70 @@ export const de: TranslationCatalog = {
   "diff.export.savedBannerTitle": "Exportiert nach",
   "diff.export.errorTitle": "Markdown-Export fehlgeschlagen",
   "diff.export.noStatusSelectedHint": "Hinweis: Ohne ausgewählte Kategorie werden nur Übersicht und Metadaten exportiert.",
+  "diff.export.changeFormat": "Format wechseln",
+
+  // Unified Diff Export Chooser
+  "diff.exportChooser.triggerLabel": "Exportieren",
+  "diff.exportChooser.triggerTitle": "Diff-Ergebnisse exportieren (Markdown, HTML, CSV oder JSON)",
+  "diff.exportChooser.modalTitle": "Exportformat auswählen",
+  "diff.exportChooser.modalAria": "Exportformat für Diff-Vergleich auswählen",
+  "diff.exportChooser.lead":
+    "Wähle das gewünschte Ausgabeformat. Im nächsten Schritt kannst du Optionen anpassen und eine Live-Vorschau prüfen.",
+  "diff.exportChooser.activeFilterBadge": "Aktiver Filter wird übernommen: {filter}",
+  "diff.exportChooser.markdownTitle": "Markdown-Changelog",
+  "diff.exportChooser.markdownExt": ".md",
+  "diff.exportChooser.markdownBadge": "GFM",
+  "diff.exportChooser.markdownDesc":
+    "Formatiertes Änderungsprotokoll mit Tabellen und Speicher-Übersicht für GitHub, GitLab & Dokumentation.",
+  "diff.exportChooser.htmlTitle": "HTML-Report",
+  "diff.exportChooser.htmlExt": ".html",
+  "diff.exportChooser.htmlBadge": "AES-256-GCM",
+  "diff.exportChooser.htmlDesc":
+    "Eigenständige, interaktive Offline-Webseite mit Suche, Filtern und optionaler Passwort-Verschlüsselung.",
+  "diff.exportChooser.csvTitle": "CSV-Tabelle",
+  "diff.exportChooser.csvExt": ".csv",
+  "diff.exportChooser.csvBadge": "Excel / Calc",
+  "diff.exportChooser.csvDesc":
+    "Tabellarischer Datenexport mit konfigurierbarem Trennzeichen, UTF-8-BOM und Excel-Formelschutz.",
+  "diff.exportChooser.jsonTitle": "JSON-Rohdaten",
+  "diff.exportChooser.jsonExt": ".json",
+  "diff.exportChooser.jsonBadge": "Schema v1",
+  "diff.exportChooser.jsonDesc":
+    "Vollständig strukturierte Diff-Rohdaten inkl. Metadaten, Statistik und Hashes für Skripte & CI-Pipelines.",
+
+  // Diff CSV Export
+  "diff.csvExport.modalTitle": "CSV-Tabelle exportieren",
+  "diff.csvExport.modalAria": "CSV-Export-Konfiguration",
+  "diff.csvExport.delimiterLabel": "Trennzeichen",
+  "diff.csvExport.delimiterComma": "Komma (,)",
+  "diff.csvExport.delimiterSemicolon": "Semikolon (;) · Excel DE",
+  "diff.csvExport.delimiterTab": "Tabulator (\\t)",
+  "diff.csvExport.optBom": "UTF-8 BOM voranstellen (für Excel-Umlaute)",
+  "diff.csvExport.optHeader": "Spaltenüberschriften (Header-Zeile)",
+  "diff.csvExport.optSanitizeFormulas": "Excel-Formelschutz (CSV-Injection verhindern)",
+  "diff.csvExport.noStatusSelectedHint": "Hinweis: Ohne ausgewählte Kategorie wird nur die Kopfzeile exportiert.",
+  "diff.csvExport.saveAction": "Als .csv speichern…",
+  "diff.csvExport.saving": "Exportiere CSV…",
+  "diff.csvExport.saveDialogTitle": "CSV-Tabelle speichern",
+  "diff.csvExport.successTitle": "CSV-Export gespeichert",
+  "diff.csvExport.successMessage": "{entries} Zeilen ({size}) nach {path} exportiert.",
+  "diff.csvExport.errorTitle": "CSV-Export fehlgeschlagen",
+
+  // Diff JSON Export
+  "diff.jsonExport.modalTitle": "JSON-Daten exportieren",
+  "diff.jsonExport.modalAria": "JSON-Export-Konfiguration",
+  "diff.jsonExport.formatLabel": "JSON-Formatierung",
+  "diff.jsonExport.formatPretty": "Formatiert (Pretty)",
+  "diff.jsonExport.formatCompact": "Kompakt (Minified)",
+  "diff.jsonExport.optMetadata": "Metadaten & Filter-Kontext",
+  "diff.jsonExport.optSummary": "Zusammenfassung & Speicher-Statistik",
+  "diff.jsonExport.noStatusSelectedHint": "Hinweis: Ohne ausgewählte Kategorie bleibt das entries-Array leer.",
+  "diff.jsonExport.saveAction": "Als .json speichern…",
+  "diff.jsonExport.saving": "Exportiere JSON…",
+  "diff.jsonExport.saveDialogTitle": "JSON-Daten speichern",
+  "diff.jsonExport.successTitle": "JSON-Export gespeichert",
+  "diff.jsonExport.successMessage": "{entries} Einträge ({size}) nach {path} exportiert.",
+  "diff.jsonExport.errorTitle": "JSON-Export fehlgeschlagen",
 
   // Diff HTML Report Export
   "diff.htmlExport.triggerLabel": "HTML-Report",
