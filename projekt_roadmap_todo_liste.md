@@ -85,7 +85,7 @@ Export & Reporting:
 	[#] Markdown-Changelog-Export: Speichert die gefundenen Update-Änderungen als formatierte .md-Datei ; Rust / TypeScript
 	[#] HTML-Report-Generator: Exportiert den Diff-Vergleich als eigenständige, teilbare Webseite ; Rust 
 	[#] CSV- / JSON-Datenexport: Exportiert Tabellen und Rohdaten für Excel oder externe Skripte ; Rust
-	[X] One-Click-Clipboard: Kopieren von Hashes, Dateinamen oder relativen Pfaden per Klick in die Zwischenablage ; TypeScript
+	[#] One-Click-Clipboard: Kopieren von Hashes, Dateinamen oder relativen Pfaden per Klick in die Zwischenablage ; TypeScript
 
 App-Ökosystem, Support & Extras:
 	[X] "Buy Me a Coffee"-Integration: Unterstützer-Button mit Link/QR-Code im Footer und Über-Menü ; Svelte 

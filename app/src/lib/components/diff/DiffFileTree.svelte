@@ -20,9 +20,9 @@
     type FileStatus,
     type FolderStatus,
   } from "../../types";
-  import { isAbsoluteDiskPath } from "../../utils/paths";
+  import { isAbsoluteDiskPath, joinFullPath } from "../../utils/paths";
   import { FileTypeIcon } from "../explorer";
-  import { Badge, Button, Card, RevealInExplorerButton } from "../ui";
+  import { Badge, Button, Card, CopyButton, RevealInExplorerButton } from "../ui";
   import DiffFileInspector from "./DiffFileInspector.svelte";
 
   interface Props {
@@ -1627,16 +1627,28 @@
                             <span class="delta-pill tone-error">!{i18n.formatNumber(dirFiles.error)}</span>
                           {/if}
                         </span>
-                        {#if normalizedRightRoot}
-                          <span class="row-reveal">
+                        <span class="row-reveal">
+                          <CopyButton
+                            value={row.subdir.name}
+                            kind="folderName"
+                            variant="icon"
+                            size="xs"
+                          />
+                          <CopyButton
+                            value={joinFullPath(normalizedRightRoot, row.subdir.relative_path)}
+                            kind="path"
+                            variant="icon"
+                            size="xs"
+                          />
+                          {#if normalizedRightRoot}
                             <RevealInExplorerButton
                               path={normalizedRightRoot}
                               relativePath={row.subdir.relative_path}
                               variant="icon"
                               size="xs"
                             />
-                          </span>
-                        {/if}
+                          {/if}
+                        </span>
                       </span>
                     {:else}
                       <span class="split-empty-dash" aria-hidden="true">—</span>
@@ -1694,8 +1706,13 @@
                             {row.file.left.error}
                           </span>
                         {:else if isHashedFileEntry(row.file.left)}
-                          <span class="hash-preview mono" title={row.file.left.hash}>
-                            {formatShortHash(row.file.left.hash)}
+                          <span class="hash-preview">
+                            <CopyButton
+                              value={row.file.left.hash}
+                              kind="hash"
+                              variant="pill"
+                              label={formatShortHash(row.file.left.hash)}
+                            />
                           </span>
                         {/if}
                         {#if row.file.left.size != null}
@@ -1703,16 +1720,28 @@
                             {i18n.formatBytes(row.file.left.size)}
                           </span>
                         {/if}
-                        {#if normalizedLeftRoot}
-                          <span class="row-reveal">
+                        <span class="row-reveal">
+                          <CopyButton
+                            value={leftFileName}
+                            kind="name"
+                            variant="icon"
+                            size="xs"
+                          />
+                          <CopyButton
+                            value={joinFullPath(normalizedLeftRoot, row.file.relative_path)}
+                            kind="path"
+                            variant="icon"
+                            size="xs"
+                          />
+                          {#if normalizedLeftRoot}
                             <RevealInExplorerButton
                               path={normalizedLeftRoot}
                               relativePath={row.file.relative_path}
                               variant="icon"
                               size="xs"
                             />
-                          </span>
-                        {/if}
+                          {/if}
+                        </span>
                       </span>
                     {:else}
                       <span class="split-empty-dash" aria-hidden="true">—</span>
@@ -1751,8 +1780,13 @@
                             {row.file.right.error}
                           </span>
                         {:else if isHashedFileEntry(row.file.right)}
-                          <span class="hash-preview mono" title={row.file.right.hash}>
-                            {formatShortHash(row.file.right.hash)}
+                          <span class="hash-preview">
+                            <CopyButton
+                              value={row.file.right.hash}
+                              kind="hash"
+                              variant="pill"
+                              label={formatShortHash(row.file.right.hash)}
+                            />
                           </span>
                         {/if}
                         {#if row.file.right.size != null}
@@ -1760,16 +1794,28 @@
                             {i18n.formatBytes(row.file.right.size)}
                           </span>
                         {/if}
-                        {#if normalizedRightRoot}
-                          <span class="row-reveal">
+                        <span class="row-reveal">
+                          <CopyButton
+                            value={row.file.name}
+                            kind="name"
+                            variant="icon"
+                            size="xs"
+                          />
+                          <CopyButton
+                            value={joinFullPath(normalizedRightRoot, row.file.relative_path)}
+                            kind="path"
+                            variant="icon"
+                            size="xs"
+                          />
+                          {#if normalizedRightRoot}
                             <RevealInExplorerButton
                               path={normalizedRightRoot}
                               relativePath={row.file.relative_path}
                               variant="icon"
                               size="xs"
                             />
-                          </span>
-                        {/if}
+                          {/if}
+                        </span>
                       </span>
                     {:else}
                       <span class="split-empty-dash" aria-hidden="true">—</span>
@@ -1895,16 +1941,28 @@
                     {/if}
                   </span>
 
-                  {#if dirRevealRoot}
-                    <span class="row-reveal">
+                  <span class="row-reveal">
+                    <CopyButton
+                      value={row.subdir.name}
+                      kind="folderName"
+                      variant="icon"
+                      size="xs"
+                    />
+                    <CopyButton
+                      value={joinFullPath(dirRevealRoot, row.subdir.relative_path)}
+                      kind="path"
+                      variant="icon"
+                      size="xs"
+                    />
+                    {#if dirRevealRoot}
                       <RevealInExplorerButton
                         path={dirRevealRoot}
                         relativePath={row.subdir.relative_path}
                         variant="icon"
                         size="xs"
                       />
-                    </span>
-                  {/if}
+                    {/if}
+                  </span>
                 </span>
               </div>
             {:else if row.kind === "file"}
@@ -1967,8 +2025,13 @@
                       {previewEntry.error}
                     </span>
                   {:else if previewEntry && isHashedFileEntry(previewEntry)}
-                    <span class="hash-preview mono" title={previewEntry.hash}>
-                      {formatShortHash(previewEntry.hash)}
+                    <span class="hash-preview">
+                      <CopyButton
+                        value={previewEntry.hash}
+                        kind="hash"
+                        variant="pill"
+                        label={formatShortHash(previewEntry.hash)}
+                      />
                     </span>
                   {/if}
 
@@ -1976,16 +2039,28 @@
                     <span class="meta-size mono">{sizeText}</span>
                   {/if}
 
-                  {#if fileRevealRoot}
-                    <span class="row-reveal">
+                  <span class="row-reveal">
+                    <CopyButton
+                      value={row.file.name}
+                      kind="name"
+                      variant="icon"
+                      size="xs"
+                    />
+                    <CopyButton
+                      value={joinFullPath(fileRevealRoot, row.file.relative_path)}
+                      kind="path"
+                      variant="icon"
+                      size="xs"
+                    />
+                    {#if fileRevealRoot}
                       <RevealInExplorerButton
                         path={fileRevealRoot}
                         relativePath={row.file.relative_path}
                         variant="icon"
                         size="xs"
                       />
-                    </span>
-                  {/if}
+                    {/if}
+                  </span>
                 </span>
               </div>
             {:else if row.kind === "loading"}
@@ -2072,6 +2147,15 @@
             <code class="selection-path selectable" title={selectedRow.file.relative_path}>
               {selectedRow.file.relative_path}
             </code>
+            <CopyButton value={selectedRow.file.name} kind="name" variant="chip" />
+            <CopyButton
+              value={joinFullPath(
+                resolveRowRevealRoot(selectedRow.file.presence),
+                selectedRow.file.relative_path,
+              )}
+              kind="path"
+              variant="chip"
+            />
             <Badge
               tone={selectedRow.tone === "added"
                 ? "success"
@@ -2094,9 +2178,12 @@
               <span class="side-detail">
                 <strong>{i18n.t("diff.tree.beforeLabel")}:</strong>
                 {#if isHashedFileEntry(selectedRow.file.left)}
-                  <span title={selectedRow.file.left.hash}>
-                    {formatShortHash(selectedRow.file.left.hash)}
-                  </span>
+                  <CopyButton
+                    value={selectedRow.file.left.hash}
+                    kind="hash"
+                    variant="pill"
+                    label={formatShortHash(selectedRow.file.left.hash)}
+                  />
                 {:else}
                   <span class="err-text">{selectedRow.file.left.error}</span>
                 {/if}
@@ -2109,9 +2196,12 @@
               <span class="side-detail">
                 <strong>{i18n.t("diff.tree.afterLabel")}:</strong>
                 {#if isHashedFileEntry(selectedRow.file.right)}
-                  <span title={selectedRow.file.right.hash}>
-                    {formatShortHash(selectedRow.file.right.hash)}
-                  </span>
+                  <CopyButton
+                    value={selectedRow.file.right.hash}
+                    kind="hash"
+                    variant="pill"
+                    label={formatShortHash(selectedRow.file.right.hash)}
+                  />
                 {:else}
                   <span class="err-text">{selectedRow.file.right.error}</span>
                 {/if}
@@ -2133,6 +2223,12 @@
                 dirs: i18n.formatNumber(selectedRow.subdir.direct_subdir_count),
               })}
             </span>
+            <CopyButton value={selectedRow.subdir.name} kind="folderName" variant="chip" />
+            <CopyButton
+              value={joinFullPath(dirSelectionRevealRoot, selectedRow.subdir.relative_path)}
+              kind="path"
+              variant="chip"
+            />
             {#if dirSelectionRevealRoot}
               <RevealInExplorerButton
                 path={dirSelectionRevealRoot}
@@ -2830,6 +2926,7 @@
   .row-reveal {
     display: inline-flex;
     align-items: center;
+    gap: 2px;
     opacity: 0;
     transition: opacity var(--transition-fast);
   }

@@ -573,6 +573,26 @@ export const de: TranslationCatalog = {
   "reveal.desktopOnlyMessage":
     "Das Öffnen im OS-Dateimanager ist nur in der Tauri-Desktop-App verfügbar.",
 
+  // One-click clipboard copy
+  "clipboard.copy": "Kopieren",
+  "clipboard.copied": "Kopiert",
+  "clipboard.shortHash": "Hash",
+  "clipboard.shortName": "Name",
+  "clipboard.shortPath": "Pfad",
+  "clipboard.tooltipHash": "Hash in Zwischenablage kopieren",
+  "clipboard.tooltipName": "Dateinamen in Zwischenablage kopieren",
+  "clipboard.tooltipFolderName": "Ordnernamen in Zwischenablage kopieren",
+  "clipboard.tooltipPath": "Vollständigen Pfad in Zwischenablage kopieren",
+  "clipboard.tooltipText": "In Zwischenablage kopieren",
+  "clipboard.tooltipWithValue": "{label}: {value}",
+  "clipboard.copiedHashTitle": "Hash kopiert",
+  "clipboard.copiedNameTitle": "Dateiname kopiert",
+  "clipboard.copiedFolderNameTitle": "Ordnername kopiert",
+  "clipboard.copiedPathTitle": "Pfad kopiert",
+  "clipboard.copiedTitle": "In Zwischenablage kopiert",
+  "clipboard.errorTitle": "Kopieren fehlgeschlagen",
+  "clipboard.errorMessage": "Der Zugriff auf die Zwischenablage ist derzeit nicht verfügbar.",
+
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",
   "diff.selector.beforeBadge": "Vor dem Update",

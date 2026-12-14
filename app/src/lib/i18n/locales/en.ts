@@ -567,6 +567,26 @@ export const en = {
   "reveal.desktopOnlyMessage":
     "Opening locations in the OS file manager is only available in the Tauri desktop app.",
 
+  // One-click clipboard copy
+  "clipboard.copy": "Copy",
+  "clipboard.copied": "Copied",
+  "clipboard.shortHash": "Hash",
+  "clipboard.shortName": "Name",
+  "clipboard.shortPath": "Path",
+  "clipboard.tooltipHash": "Copy hash to clipboard",
+  "clipboard.tooltipName": "Copy file name to clipboard",
+  "clipboard.tooltipFolderName": "Copy folder name to clipboard",
+  "clipboard.tooltipPath": "Copy full path to clipboard",
+  "clipboard.tooltipText": "Copy to clipboard",
+  "clipboard.tooltipWithValue": "{label}: {value}",
+  "clipboard.copiedHashTitle": "Hash copied",
+  "clipboard.copiedNameTitle": "File name copied",
+  "clipboard.copiedFolderNameTitle": "Folder name copied",
+  "clipboard.copiedPathTitle": "Path copied",
+  "clipboard.copiedTitle": "Copied to clipboard",
+  "clipboard.errorTitle": "Copy failed",
+  "clipboard.errorMessage": "Clipboard access is currently unavailable.",
+
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",
   "diff.selector.beforeBadge": "Before Update",

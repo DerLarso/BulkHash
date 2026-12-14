@@ -54,6 +54,38 @@ export function isAbsoluteDiskPath(rawPath: string | null | undefined): boolean 
   return trimmed.startsWith("/") || trimmed.startsWith("\\\\") || /^[a-zA-Z]:[\\/]/.test(trimmed);
 }
 
+/**
+ * Joins an optional root directory path with a `/`-separated relative path,
+ * matching the root's native separator (`\` on Windows, `/` on POSIX).
+ *
+ * Falls back to `relativePath` when `rootPath` is absent or empty.
+ */
+export function joinFullPath(
+  rootPath: string | null | undefined,
+  relativePath: string | null | undefined,
+): string {
+  const rel = (relativePath ?? "").trim().replace(/^[\\/]+/, "");
+  const root = (rootPath ?? "").trim();
+  if (!root) {
+    return rel;
+  }
+  if (!rel) {
+    return root;
+  }
+
+  const useBackslash =
+    root.startsWith("\\\\") || /^[a-zA-Z]:\\/.test(root) || (root.includes("\\") && !root.includes("/"));
+  const sep = useBackslash ? "\\" : "/";
+  const normalizedRel = useBackslash ? rel.replace(/\//g, "\\") : rel.replace(/\\/g, "/");
+
+  if (root === "/" || /^[a-zA-Z]:[\\/]$/.test(root)) {
+    return `${root.slice(0, -1)}${sep}${normalizedRel}`;
+  }
+
+  const trimmedRoot = root.replace(/[\\/]+$/, "");
+  return `${trimmedRoot}${sep}${normalizedRel}`;
+}
+
 /** Formats a `HashAlgorithm` identifier using backend descriptors or a canonical fallback label. */
 export function formatAlgorithmName(
   algorithm: HashAlgorithm | null | undefined,

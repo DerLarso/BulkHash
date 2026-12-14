@@ -4,8 +4,8 @@
   import { durationToMs, type MetaData } from "../../types";
   import { formatAlgorithmName } from "../../utils/paths";
   import Badge from "./Badge.svelte";
-  import Button from "./Button.svelte";
   import Card from "./Card.svelte";
+  import CopyButton from "./CopyButton.svelte";
   import RevealInExplorerButton from "./RevealInExplorerButton.svelte";
 
   interface Props {
@@ -51,17 +51,6 @@
   }: Props = $props();
 
   const { app, i18n } = getAppStores();
-
-  let copied = $state(false);
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
-
-  $effect(() => {
-    return () => {
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-    };
-  });
 
   const resolvedTitle = $derived(title?.trim() || rootName);
   const algorithmLabel = $derived(
@@ -111,25 +100,6 @@
     ),
   );
   const ignorePatternCount = $derived(meta.ignore_list?.patterns.length ?? 0);
-
-  async function handleCopyChecksum() {
-    if (!treeHash || typeof navigator === "undefined" || !navigator.clipboard) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(treeHash);
-      copied = true;
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-      copyTimer = setTimeout(() => {
-        copied = false;
-        copyTimer = null;
-      }, 2_000);
-    } catch {
-      // Clipboard unavailable.
-    }
-  }
 </script>
 
 <Card title={resolvedTitle} subtitle={resolvedSubtitle} {actions}>
@@ -232,9 +202,12 @@
         </span>
         <code class="checksum-value selectable" title={treeHash}>{treeHash}</code>
       </div>
-      <Button variant="secondary" size="sm" onclick={() => void handleCopyChecksum()}>
-        {copied ? i18n.t("scanner.result.copied") : i18n.t("scanner.result.copyHash")}
-      </Button>
+      <CopyButton
+        value={treeHash}
+        kind="hash"
+        variant="button"
+        label={i18n.t("scanner.result.copyHash")}
+      />
     </div>
 
     <!-- Compact Metadata Badges -->
@@ -290,6 +263,7 @@
       <div class="archive-row">
         <span class="archive-label">{i18n.t("snapshotMeta.archivePathLabel")}</span>
         <code class="archive-path selectable" title={archivePath}>{archivePath}</code>
+        <CopyButton value={archivePath} kind="path" variant="chip" />
         <RevealInExplorerButton path={archivePath} variant="chip" />
       </div>
     {/if}

@@ -9,9 +9,9 @@
     type FileEntry,
     type FileStatus,
   } from "../../types";
-  import { isAbsoluteDiskPath } from "../../utils/paths";
+  import { isAbsoluteDiskPath, joinFullPath } from "../../utils/paths";
   import { FileTypeIcon } from "../explorer";
-  import { Badge, RevealInExplorerButton } from "../ui";
+  import { Badge, CopyButton, RevealInExplorerButton } from "../ui";
 
   interface Props {
     /** Active backend diff session ID. */
@@ -46,17 +46,7 @@
   let loading = $state(false);
   let loadError = $state<string | null>(null);
 
-  let copiedField = $state<"path" | "leftHash" | "rightHash" | null>(null);
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let requestSeq = 0;
-
-  $effect(() => {
-    return () => {
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-    };
-  });
 
   // Fetch rich backend detail whenever the selected file or diff session changes.
   $effect(() => {
@@ -271,25 +261,6 @@
       timeStyle: "medium",
     });
   }
-
-  async function copyValue(field: "path" | "leftHash" | "rightHash", value: string) {
-    if (!value || typeof navigator === "undefined" || !navigator.clipboard) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(value);
-      copiedField = field;
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-      copyTimer = setTimeout(() => {
-        copiedField = null;
-        copyTimer = null;
-      }, 1_600);
-    } catch {
-      // Clipboard unavailable.
-    }
-  }
 </script>
 
 <aside class="inspector-panel status-{activeEntry.status}" aria-label={i18n.t("diff.inspector.ariaLabel")}>
@@ -302,6 +273,7 @@
           tone={statusIconTone(activeEntry.status)}
         />
         <h3 class="file-name" title={activeEntry.name}>{activeEntry.name}</h3>
+        <CopyButton value={activeEntry.name} kind="name" variant="icon" size="xs" />
       </div>
 
       {#if onClose}
@@ -331,16 +303,11 @@
           variant="chip"
         />
       {/if}
-      <button
-        type="button"
-        class="copy-chip"
-        class:is-copied={copiedField === "path"}
-        title={i18n.t("diff.inspector.copyPath")}
-        aria-label={i18n.t("diff.inspector.copyPath")}
-        onclick={() => void copyValue("path", activeEntry.relative_path)}
-      >
-        {copiedField === "path" ? i18n.t("diff.inspector.copied") : i18n.t("diff.inspector.copy")}
-      </button>
+      <CopyButton
+        value={joinFullPath(primaryRevealRoot, activeEntry.relative_path)}
+        kind="path"
+        variant="chip"
+      />
     </div>
 
     <div class="status-tags">
@@ -417,16 +384,12 @@
                   />
                 {/if}
                 {#if isHashedFileEntry(leftEntry)}
-                  <button
-                    type="button"
-                    class="copy-chip"
-                    class:is-copied={copiedField === "leftHash"}
-                    onclick={() => void copyValue("leftHash", leftEntry.hash)}
-                  >
-                    {copiedField === "leftHash"
-                      ? i18n.t("diff.inspector.copied")
-                      : i18n.t("diff.inspector.copy")}
-                  </button>
+                  <CopyButton
+                    value={leftEntry.hash}
+                    kind="hash"
+                    variant="chip"
+                    label={i18n.t("diff.inspector.copy")}
+                  />
                 {/if}
               </span>
             {/if}
@@ -462,16 +425,12 @@
                   />
                 {/if}
                 {#if isHashedFileEntry(rightEntry)}
-                  <button
-                    type="button"
-                    class="copy-chip"
-                    class:is-copied={copiedField === "rightHash"}
-                    onclick={() => void copyValue("rightHash", rightEntry.hash)}
-                  >
-                    {copiedField === "rightHash"
-                      ? i18n.t("diff.inspector.copied")
-                      : i18n.t("diff.inspector.copy")}
-                  </button>
+                  <CopyButton
+                    value={rightEntry.hash}
+                    kind="hash"
+                    variant="chip"
+                    label={i18n.t("diff.inspector.copy")}
+                  />
                 {/if}
               </span>
             {/if}
@@ -874,33 +833,6 @@
     color: var(--tone-danger);
     font-size: var(--text-xs);
     word-break: break-word;
-  }
-
-  .copy-chip {
-    padding: 2px 7px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-default);
-    background-color: var(--bg-surface);
-    color: var(--text-secondary);
-    font-size: 0.68rem;
-    font-weight: 500;
-    flex-shrink: 0;
-    cursor: pointer;
-    transition:
-      background-color var(--transition-fast),
-      border-color var(--transition-fast),
-      color var(--transition-fast);
-  }
-
-  .copy-chip:hover {
-    background-color: var(--bg-hover);
-    color: var(--text-primary);
-  }
-
-  .copy-chip.is-copied {
-    background-color: var(--tone-success-bg);
-    border-color: var(--tone-success-border);
-    color: var(--tone-success);
   }
 
   .delta-pill {

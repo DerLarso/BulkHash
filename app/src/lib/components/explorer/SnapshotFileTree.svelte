@@ -10,8 +10,8 @@
     type SnapshotFileRow,
     type SnapshotSubdirectoryRow,
   } from "../../types";
-  import { formatAlgorithmName, isAbsoluteDiskPath } from "../../utils/paths";
-  import { Badge, Button, Card, RevealInExplorerButton } from "../ui";
+  import { formatAlgorithmName, isAbsoluteDiskPath, joinFullPath } from "../../utils/paths";
+  import { Badge, Button, Card, CopyButton, RevealInExplorerButton } from "../ui";
   import FileTypeIcon from "./FileTypeIcon.svelte";
 
   interface Props {
@@ -80,9 +80,6 @@
   let scrollTop = $state(0);
   let viewportHeight = $state(440);
 
-  let copiedHash = $state(false);
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
-
   let loadEpoch = 0;
   let loadedSnapshotId: number | null = null;
   let pendingScrollRestore: number | null = null;
@@ -100,14 +97,6 @@
     workspace.updateExplorerTreeState(targetId, patch);
   }
 
-  $effect(() => {
-    return () => {
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-    };
-  });
-
   // Hydrate persisted tree state (or fetch root once) whenever the active snapshot ID actually changes.
   $effect(() => {
     const id = snapshotId;
@@ -119,7 +108,6 @@
       loadEpoch += 1;
       loadingPaths = new Set();
       errorPaths = {};
-      copiedHash = false;
 
       const saved = workspace.explorerTreeStates[id];
       if (saved) {
@@ -493,25 +481,6 @@
     }
     return `${hash.slice(0, 8)}…${hash.slice(-6)}`;
   }
-
-  async function copyHashValue(hash: string) {
-    if (!hash || typeof navigator === "undefined" || !navigator.clipboard) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(hash);
-      copiedHash = true;
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-      copyTimer = setTimeout(() => {
-        copiedHash = false;
-        copyTimer = null;
-      }, 1800);
-    } catch {
-      // Clipboard unavailable.
-    }
-  }
 </script>
 
 <Card
@@ -660,16 +629,28 @@
                   <span class="meta-size mono">
                     {i18n.formatBytes(row.subdir.total_size)}
                   </span>
-                  {#if rootDiskPath}
-                    <span class="row-reveal">
+                  <span class="row-reveal">
+                    <CopyButton
+                      value={row.subdir.name}
+                      kind="folderName"
+                      variant="icon"
+                      size="xs"
+                    />
+                    <CopyButton
+                      value={joinFullPath(rootDiskPath, row.subdir.relative_path)}
+                      kind="path"
+                      variant="icon"
+                      size="xs"
+                    />
+                    {#if rootDiskPath}
                       <RevealInExplorerButton
                         path={rootDiskPath}
                         relativePath={row.subdir.relative_path}
                         variant="icon"
                         size="xs"
                       />
-                    </span>
-                  {/if}
+                    {/if}
+                  </span>
                 </span>
               </div>
             {:else if row.kind === "file"}
@@ -686,7 +667,6 @@
                 style:padding-left="{10 + row.depth * INDENT_PX}px"
                 onclick={() => {
                   selectRowKey(row.key);
-                  copiedHash = false;
                 }}
               >
                 <span class="chevron-spacer" aria-hidden="true"></span>
@@ -708,8 +688,13 @@
                       {row.file.entry.error}
                     </span>
                   {:else if isHashedFileEntry(row.file.entry)}
-                    <span class="hash-preview mono" title={row.file.entry.hash}>
-                      {formatShortHash(row.file.entry.hash)}
+                    <span class="hash-preview">
+                      <CopyButton
+                        value={row.file.entry.hash}
+                        kind="hash"
+                        variant="pill"
+                        label={formatShortHash(row.file.entry.hash)}
+                      />
                     </span>
                   {/if}
                   {#if row.file.entry.size != null}
@@ -717,16 +702,28 @@
                       {i18n.formatBytes(row.file.entry.size)}
                     </span>
                   {/if}
-                  {#if rootDiskPath}
-                    <span class="row-reveal">
+                  <span class="row-reveal">
+                    <CopyButton
+                      value={row.file.name}
+                      kind="name"
+                      variant="icon"
+                      size="xs"
+                    />
+                    <CopyButton
+                      value={joinFullPath(rootDiskPath, row.file.relative_path)}
+                      kind="path"
+                      variant="icon"
+                      size="xs"
+                    />
+                    {#if rootDiskPath}
                       <RevealInExplorerButton
                         path={rootDiskPath}
                         relativePath={row.file.relative_path}
                         variant="icon"
                         size="xs"
                       />
-                    </span>
-                  {/if}
+                    {/if}
+                  </span>
                 </span>
               </div>
             {:else if row.kind === "loading"}
@@ -787,6 +784,12 @@
                   })}
                 </span>
               {/if}
+              <CopyButton value={selectedRow.file.name} kind="name" variant="chip" />
+              <CopyButton
+                value={joinFullPath(rootDiskPath, selectedRow.file.relative_path)}
+                kind="path"
+                variant="chip"
+              />
               {#if rootDiskPath}
                 <RevealInExplorerButton
                   path={rootDiskPath}
@@ -810,13 +813,12 @@
               <code class="inspector-hash selectable" title={selectedRow.file.entry.hash}>
                 {selectedRow.file.entry.hash}
               </code>
-              <Button
-                variant="secondary"
-                size="sm"
-                onclick={() => void copyHashValue(selectedRow.file.entry.hash ?? "")}
-              >
-                {copiedHash ? i18n.t("scanner.result.copied") : i18n.t("scanner.result.copyHash")}
-              </Button>
+              <CopyButton
+                value={selectedRow.file.entry.hash}
+                kind="hash"
+                variant="button"
+                label={i18n.t("scanner.result.copyHash")}
+              />
             </div>
           {/if}
         {:else if selectedRow.kind === "dir"}
@@ -841,6 +843,12 @@
                   })}
                 </Badge>
               {/if}
+              <CopyButton value={selectedRow.subdir.name} kind="folderName" variant="chip" />
+              <CopyButton
+                value={joinFullPath(rootDiskPath, selectedRow.subdir.relative_path)}
+                kind="path"
+                variant="chip"
+              />
               {#if rootDiskPath}
                 <RevealInExplorerButton
                   path={rootDiskPath}
@@ -990,6 +998,7 @@
   .row-reveal {
     display: inline-flex;
     align-items: center;
+    gap: 2px;
     opacity: 0;
     transition: opacity var(--transition-fast);
   }

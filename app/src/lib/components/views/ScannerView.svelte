@@ -18,6 +18,7 @@
     Badge,
     Button,
     Card,
+    CopyButton,
     DropZone,
     RevealInExplorerButton,
     SectionHeader,
@@ -27,8 +28,6 @@
   const { app, i18n, scanConfig, settings, workspace } = getAppStores();
 
   let busyJobIds = $state<Record<number, boolean>>({});
-  let copiedHash = $state(false);
-  let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   const target = $derived(workspace.stagedScanTarget);
   const isSingleFileMode = $derived(target?.kind === "file");
@@ -48,14 +47,6 @@
 
   $effect(() => {
     scanConfig.hydrateFromDefaults(settings.settings, defaultRayonThreads);
-  });
-
-  $effect(() => {
-    return () => {
-      if (copyResetTimer !== null) {
-        clearTimeout(copyResetTimer);
-      }
-    };
   });
 
   function formatAlgo(algo: Parameters<typeof formatAlgorithmName>[0]): string {
@@ -188,25 +179,6 @@
       const next = { ...busyJobIds };
       delete next[jobId];
       busyJobIds = next;
-    }
-  }
-
-  async function handleCopyDigest(hash: string) {
-    if (typeof navigator === "undefined" || !navigator.clipboard) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(hash);
-      copiedHash = true;
-      if (copyResetTimer !== null) {
-        clearTimeout(copyResetTimer);
-      }
-      copyResetTimer = setTimeout(() => {
-        copiedHash = false;
-        copyResetTimer = null;
-      }, 2_000);
-    } catch {
-      // Clipboard access unavailable.
     }
   }
 
@@ -436,6 +408,8 @@
         {:else if res.verified === false}
           <Badge tone="danger" dot>{i18n.t("scanner.result.verifiedMismatch")}</Badge>
         {/if}
+        <CopyButton value={getBaseName(res.file.path)} kind="name" variant="chip" />
+        <CopyButton value={res.file.path} kind="path" variant="chip" />
         <RevealInExplorerButton path={res.file.path} variant="button" />
         <Button
           variant="ghost"
@@ -457,13 +431,12 @@
           <dt>{i18n.t("scanner.result.fileHash")}</dt>
           <dd class="hash-dd">
             <code class="hash-code">{res.file.hash}</code>
-            <Button
-              variant="secondary"
-              size="sm"
-              onclick={() => void handleCopyDigest(res.file.hash)}
-            >
-              {copiedHash ? i18n.t("scanner.result.copied") : i18n.t("scanner.result.copyHash")}
-            </Button>
+            <CopyButton
+              value={res.file.hash}
+              kind="hash"
+              variant="button"
+              label={i18n.t("scanner.result.copyHash")}
+            />
           </dd>
         </div>
       </dl>
