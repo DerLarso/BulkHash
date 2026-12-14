@@ -1528,3 +1528,25 @@ pub struct PruneRecentFilesResponse {
     pub removed_count: usize,
     pub recent_files: Vec<RecentFileEntry>,
 }
+
+/// Request payload for `reveal_in_file_manager`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RevealInFileManagerRequest {
+    /// Absolute filesystem path to a file or directory (or base root directory when
+    /// `relative_path` is provided).
+    pub path: String,
+    /// Optional `/`-separated relative path inside `path` (e.g. an entry inside a snapshot or
+    /// diff tree).
+    #[serde(default)]
+    pub relative_path: Option<String>,
+}
+
+/// Response payload returned by `reveal_in_file_manager`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RevealInFileManagerResponse {
+    /// Concrete filesystem path opened or highlighted in the OS file manager.
+    pub revealed_path: String,
+    /// `true` when the exact target did not exist on disk and the nearest existing parent
+    /// directory was opened instead.
+    pub fallback_to_parent: bool,
+}

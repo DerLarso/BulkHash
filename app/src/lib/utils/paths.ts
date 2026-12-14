@@ -42,6 +42,18 @@ export function normalizePathKey(rawPath: string): string {
   return rawPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
+/** Checks whether a path string looks like an absolute POSIX, Windows drive, or UNC path. */
+export function isAbsoluteDiskPath(rawPath: string | null | undefined): boolean {
+  if (!rawPath) {
+    return false;
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return trimmed.startsWith("/") || trimmed.startsWith("\\\\") || /^[a-zA-Z]:[\\/]/.test(trimmed);
+}
+
 /** Formats a `HashAlgorithm` identifier using backend descriptors or a canonical fallback label. */
 export function formatAlgorithmName(
   algorithm: HashAlgorithm | null | undefined,

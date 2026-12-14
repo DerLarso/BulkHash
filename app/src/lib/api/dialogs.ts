@@ -79,6 +79,22 @@ export interface DialogSavePathResponse {
   already_exists: boolean;
 }
 
+/** Request payload for `reveal_in_file_manager`. */
+export interface RevealInFileManagerRequest {
+  /** Absolute filesystem path (or root base path when `relative_path` is provided). */
+  path: string;
+  /** Optional `/`-separated relative path inside `path`. */
+  relative_path?: string | null;
+}
+
+/** Response payload returned by `reveal_in_file_manager`. */
+export interface RevealInFileManagerResponse {
+  /** Concrete filesystem path opened or highlighted in the OS file manager. */
+  revealed_path: string;
+  /** `true` when the target no longer existed and the nearest existing parent folder was opened. */
+  fallback_to_parent: boolean;
+}
+
 /** Formats an IPC or runtime error into a clean user-facing message. */
 export function formatDialogError(err: unknown): string {
   return formatIpcError(err);
@@ -358,4 +374,21 @@ export function pickIgnoreFile(defaultDirectory?: string): Promise<string | null
     title: "Ignore-Datei auswählen",
     default_directory: defaultDirectory,
   });
+}
+
+/**
+ * Reveals a saved file or directory directly in the operating system's native file manager
+ * (Windows Explorer, macOS Finder, or Linux file manager).
+ */
+export async function revealInFileManager(
+  request: RevealInFileManagerRequest,
+): Promise<RevealInFileManagerResponse> {
+  const payload: RevealInFileManagerRequest = {
+    path: request.path.trim(),
+  };
+  const rel = cleanOptionalString(request.relative_path ?? undefined);
+  if (rel !== undefined) {
+    payload.relative_path = rel;
+  }
+  return invokeIpc<RevealInFileManagerResponse>("reveal_in_file_manager", { request: payload });
 }

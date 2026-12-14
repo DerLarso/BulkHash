@@ -14,7 +14,15 @@
   import { getAppStores, type ScanValidationCode } from "../../stores";
   import { formatAlgorithmName, getBaseName } from "../../utils/paths";
   import ScanConfigurator from "../scanner/ScanConfigurator.svelte";
-  import { Badge, Button, Card, DropZone, SectionHeader, SnapshotMetadataCard } from "../ui";
+  import {
+    Badge,
+    Button,
+    Card,
+    DropZone,
+    RevealInExplorerButton,
+    SectionHeader,
+    SnapshotMetadataCard,
+  } from "../ui";
 
   const { app, i18n, scanConfig, settings, workspace } = getAppStores();
 
@@ -261,6 +269,7 @@
             <span class="target-name">{getBaseName(target.path)}</span>
             <code class="path-code" title={target.path}>{target.path}</code>
           </div>
+          <RevealInExplorerButton path={target.path} variant="icon" />
           <Button
             variant="primary"
             size="md"
@@ -322,6 +331,7 @@
               </div>
 
               <div class="active-controls">
+                <RevealInExplorerButton path={scan.target_path} variant="icon" />
                 <Button
                   variant="secondary"
                   size="sm"
@@ -426,6 +436,7 @@
         {:else if res.verified === false}
           <Badge tone="danger" dot>{i18n.t("scanner.result.verifiedMismatch")}</Badge>
         {/if}
+        <RevealInExplorerButton path={res.file.path} variant="button" />
         <Button
           variant="ghost"
           size="sm"

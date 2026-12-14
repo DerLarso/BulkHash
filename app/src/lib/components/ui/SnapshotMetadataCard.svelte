@@ -6,6 +6,7 @@
   import Badge from "./Badge.svelte";
   import Button from "./Button.svelte";
   import Card from "./Card.svelte";
+  import RevealInExplorerButton from "./RevealInExplorerButton.svelte";
 
   interface Props {
     /** Display name of the snapshot's root directory. */
@@ -289,6 +290,7 @@
       <div class="archive-row">
         <span class="archive-label">{i18n.t("snapshotMeta.archivePathLabel")}</span>
         <code class="archive-path selectable" title={archivePath}>{archivePath}</code>
+        <RevealInExplorerButton path={archivePath} variant="chip" />
       </div>
     {/if}
   </div>

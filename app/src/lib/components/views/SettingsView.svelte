@@ -1,6 +1,13 @@
 <script lang="ts">
   import { getAppStores } from "../../stores";
-  import { Badge, Card, LanguageSwitcher, SectionHeader, ThemeSwitcher } from "../ui";
+  import {
+    Badge,
+    Card,
+    LanguageSwitcher,
+    RevealInExplorerButton,
+    SectionHeader,
+    ThemeSwitcher,
+  } from "../ui";
 
   const { app, i18n, settings, workspace } = getAppStores();
 
@@ -118,7 +125,12 @@
         <dt>{i18n.t("settings.storageCard.path")}</dt>
         <dd class="path-cell">
           {#if settings.settingsPath}
-            <code class="path-code">{settings.settingsPath}</code>
+            <span class="path-inline">
+              <code class="path-code" title={settings.settingsPath}>{settings.settingsPath}</code>
+              {#if settings.persisted}
+                <RevealInExplorerButton path={settings.settingsPath} variant="icon" size="xs" />
+              {/if}
+            </span>
           {:else}
             <span class="muted">{i18n.t("settings.storageCard.pathUnavailable")}</span>
           {/if}
@@ -280,6 +292,14 @@
 
   .path-cell {
     overflow: hidden;
+  }
+
+  .path-inline {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: 100%;
   }
 
   .path-code {

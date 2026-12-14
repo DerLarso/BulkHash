@@ -202,6 +202,7 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::dialog::pick_save_snapshot_file,
             commands::dialog::pick_file,
             commands::dialog::pick_save_export_file,
+            commands::dialog::reveal_in_file_manager,
             // OS desktop notifications
             commands::notification::get_notification_settings,
             commands::notification::update_notification_settings,

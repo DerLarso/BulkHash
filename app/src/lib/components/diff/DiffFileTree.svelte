@@ -15,12 +15,14 @@
     type DiffDirectoryView,
     type DiffFileEntry,
     type DiffSubdirectoryRow,
+    type EntryPresence,
     type FileEntry,
     type FileStatus,
     type FolderStatus,
   } from "../../types";
+  import { isAbsoluteDiskPath } from "../../utils/paths";
   import { FileTypeIcon } from "../explorer";
-  import { Badge, Button, Card } from "../ui";
+  import { Badge, Button, Card, RevealInExplorerButton } from "../ui";
   import DiffFileInspector from "./DiffFileInspector.svelte";
 
   interface Props {
@@ -32,6 +34,10 @@
     leftLabel?: string | null;
     /** Optional display label for the right ("After") side in Split-Screen mode. */
     rightLabel?: string | null;
+    /** Optional absolute root directory path for the left ("Before") side on disk. */
+    leftRootPath?: string | null;
+    /** Optional absolute root directory path for the right ("After") side on disk. */
+    rightRootPath?: string | null;
     /** Optional callback invoked whenever the user switches Unified / Side-by-Side. */
     onViewModeChange?: (mode: DiffViewMode) => void;
     /** Optional callback invoked whenever the file detail inspector sidebar opens or closes. */
@@ -99,6 +105,8 @@
     rootName = null,
     leftLabel = null,
     rightLabel = null,
+    leftRootPath = null,
+    rightRootPath = null,
     onViewModeChange,
     onInspectorOpenChange,
     onSelectFile,
@@ -109,6 +117,17 @@
 
   const isMac = $derived(isMacPlatform(app.info?.platform.os));
   const searchShortcut = $derived(shortcuts.formatForDisplay("action.search", i18n.locale, isMac));
+  const normalizedLeftRoot = $derived(isAbsoluteDiskPath(leftRootPath) ? leftRootPath!.trim() : null);
+  const normalizedRightRoot = $derived(
+    isAbsoluteDiskPath(rightRootPath) ? rightRootPath!.trim() : null,
+  );
+
+  function resolveRowRevealRoot(presence: EntryPresence): string | null {
+    if (presence === "only_left") {
+      return normalizedLeftRoot ?? normalizedRightRoot;
+    }
+    return normalizedRightRoot ?? normalizedLeftRoot;
+  }
 
   let viewMode = $state<DiffViewMode>(settings.settings?.diff_view_mode ?? "unified");
   let lastSyncedViewMode: DiffViewMode | null = settings.settings?.diff_view_mode ?? null;
@@ -1488,8 +1507,8 @@
                 {@const showLeft = row.subdir.presence !== "only_right"}
                 {@const showRight = row.subdir.presence !== "only_left"}
                 {@const leftDirName = row.subdir.left_name ?? row.subdir.name}
-                <button
-                  type="button"
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <div
                   role="treeitem"
                   tabindex="-1"
                   aria-expanded={row.expanded}
@@ -1571,18 +1590,28 @@
                             <span class="delta-pill tone-error">!{i18n.formatNumber(dirFiles.error)}</span>
                           {/if}
                         </span>
+                        {#if normalizedRightRoot}
+                          <span class="row-reveal">
+                            <RevealInExplorerButton
+                              path={normalizedRightRoot}
+                              relativePath={row.subdir.relative_path}
+                              variant="icon"
+                              size="xs"
+                            />
+                          </span>
+                        {/if}
                       </span>
                     {:else}
                       <span class="split-empty-dash" aria-hidden="true">—</span>
                     {/if}
                   </span>
-                </button>
+                </div>
               {:else if row.kind === "file"}
                 {@const showLeft = Boolean(row.file.left)}
                 {@const showRight = Boolean(row.file.right)}
                 {@const leftFileName = row.file.left_name ?? row.file.name}
-                <button
-                  type="button"
+                <!-- svelte-ignore a11y_click_events_have_key_events -->
+                <div
                   role="treeitem"
                   tabindex="-1"
                   aria-level={row.depth + 1}
@@ -1637,6 +1666,16 @@
                             {i18n.formatBytes(row.file.left.size)}
                           </span>
                         {/if}
+                        {#if normalizedLeftRoot}
+                          <span class="row-reveal">
+                            <RevealInExplorerButton
+                              path={normalizedLeftRoot}
+                              relativePath={row.file.relative_path}
+                              variant="icon"
+                              size="xs"
+                            />
+                          </span>
+                        {/if}
                       </span>
                     {:else}
                       <span class="split-empty-dash" aria-hidden="true">—</span>
@@ -1684,12 +1723,22 @@
                             {i18n.formatBytes(row.file.right.size)}
                           </span>
                         {/if}
+                        {#if normalizedRightRoot}
+                          <span class="row-reveal">
+                            <RevealInExplorerButton
+                              path={normalizedRightRoot}
+                              relativePath={row.file.relative_path}
+                              variant="icon"
+                              size="xs"
+                            />
+                          </span>
+                        {/if}
                       </span>
                     {:else}
                       <span class="split-empty-dash" aria-hidden="true">—</span>
                     {/if}
                   </span>
-                </button>
+                </div>
               {:else if row.kind === "loading"}
                 <div
                   class="tree-row is-placeholder"
@@ -1748,8 +1797,9 @@
               {/if}
             {:else if row.kind === "dir"}
               {@const dirFiles = row.subdir.status_summary.files}
-              <button
-                type="button"
+              {@const dirRevealRoot = resolveRowRevealRoot(row.subdir.presence)}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div
                 role="treeitem"
                 tabindex="-1"
                 aria-expanded={row.expanded}
@@ -1807,15 +1857,27 @@
                       <span class="delta-pill tone-error">!{i18n.formatNumber(dirFiles.error)}</span>
                     {/if}
                   </span>
+
+                  {#if dirRevealRoot}
+                    <span class="row-reveal">
+                      <RevealInExplorerButton
+                        path={dirRevealRoot}
+                        relativePath={row.subdir.relative_path}
+                        variant="icon"
+                        size="xs"
+                      />
+                    </span>
+                  {/if}
                 </span>
-              </button>
+              </div>
             {:else if row.kind === "file"}
               {@const sizeText = formatFileSizeSummary(row.file)}
               {@const rightEntry = row.file.right}
               {@const leftEntry = row.file.left}
               {@const previewEntry = rightEntry ?? leftEntry}
-              <button
-                type="button"
+              {@const fileRevealRoot = resolveRowRevealRoot(row.file.presence)}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div
                 role="treeitem"
                 tabindex="-1"
                 aria-level={row.depth + 1}
@@ -1876,8 +1938,19 @@
                   {#if sizeText}
                     <span class="meta-size mono">{sizeText}</span>
                   {/if}
+
+                  {#if fileRevealRoot}
+                    <span class="row-reveal">
+                      <RevealInExplorerButton
+                        path={fileRevealRoot}
+                        relativePath={row.file.relative_path}
+                        variant="icon"
+                        size="xs"
+                      />
+                    </span>
+                  {/if}
                 </span>
-              </button>
+              </div>
             {:else if row.kind === "loading"}
               <div
                 class="tree-row is-placeholder"
@@ -1947,6 +2020,8 @@
             entry={selectedFileEntry}
             {leftLabel}
             {rightLabel}
+            leftRootPath={normalizedLeftRoot}
+            rightRootPath={normalizedRightRoot}
             onClose={() => (inspectorDismissed = true)}
           />
         </div>
@@ -2010,6 +2085,7 @@
             {/if}
           </div>
         {:else}
+          {@const dirSelectionRevealRoot = resolveRowRevealRoot(selectedRow.subdir.presence)}
           <div class="selection-head">
             <code class="selection-path selectable" title={selectedRow.subdir.relative_path}>
               {selectedRow.subdir.relative_path}/
@@ -2020,6 +2096,13 @@
                 dirs: i18n.formatNumber(selectedRow.subdir.direct_subdir_count),
               })}
             </span>
+            {#if dirSelectionRevealRoot}
+              <RevealInExplorerButton
+                path={dirSelectionRevealRoot}
+                relativePath={selectedRow.subdir.relative_path}
+                variant="chip"
+              />
+            {/if}
           </div>
         {/if}
       </div>
@@ -2697,7 +2780,21 @@
     text-align: left;
     font-size: var(--text-sm);
     color: var(--text-primary);
+    cursor: pointer;
     transition: background-color var(--transition-fast);
+  }
+
+  .row-reveal {
+    display: inline-flex;
+    align-items: center;
+    opacity: 0;
+    transition: opacity var(--transition-fast);
+  }
+
+  .tree-row:hover .row-reveal,
+  .tree-row:focus-within .row-reveal,
+  .tree-row.is-selected .row-reveal {
+    opacity: 1;
   }
 
   .tree-row.is-dir {

@@ -10,8 +10,8 @@
     type SnapshotFileRow,
     type SnapshotSubdirectoryRow,
   } from "../../types";
-  import { formatAlgorithmName } from "../../utils/paths";
-  import { Badge, Button, Card } from "../ui";
+  import { formatAlgorithmName, isAbsoluteDiskPath } from "../../utils/paths";
+  import { Badge, Button, Card, RevealInExplorerButton } from "../ui";
   import FileTypeIcon from "./FileTypeIcon.svelte";
 
   interface Props {
@@ -253,6 +253,7 @@
   }
 
   const rootView = $derived<SnapshotDirectoryView | null>(dirCache[""] ?? null);
+  const rootDiskPath = $derived(isAbsoluteDiskPath(rootView?.name) ? rootView!.name.trim() : null);
   const rootLoading = $derived(loadingPaths.has("") && !rootView);
   const rootError = $derived<string | null>(errorPaths[""] ?? null);
 
@@ -608,8 +609,8 @@
           {#each windowedRows as row (row.key)}
             {@const isSelected = selectedKey === row.key}
             {#if row.kind === "dir"}
-              <button
-                type="button"
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div
                 role="treeitem"
                 tabindex="-1"
                 aria-expanded={row.expanded}
@@ -659,11 +660,21 @@
                   <span class="meta-size mono">
                     {i18n.formatBytes(row.subdir.total_size)}
                   </span>
+                  {#if rootDiskPath}
+                    <span class="row-reveal">
+                      <RevealInExplorerButton
+                        path={rootDiskPath}
+                        relativePath={row.subdir.relative_path}
+                        variant="icon"
+                        size="xs"
+                      />
+                    </span>
+                  {/if}
                 </span>
-              </button>
+              </div>
             {:else if row.kind === "file"}
-              <button
-                type="button"
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div
                 role="treeitem"
                 tabindex="-1"
                 aria-level={row.depth + 1}
@@ -706,8 +717,18 @@
                       {i18n.formatBytes(row.file.entry.size)}
                     </span>
                   {/if}
+                  {#if rootDiskPath}
+                    <span class="row-reveal">
+                      <RevealInExplorerButton
+                        path={rootDiskPath}
+                        relativePath={row.file.relative_path}
+                        variant="icon"
+                        size="xs"
+                      />
+                    </span>
+                  {/if}
                 </span>
-              </button>
+              </div>
             {:else if row.kind === "loading"}
               <div
                 class="tree-row is-placeholder"
@@ -766,6 +787,13 @@
                   })}
                 </span>
               {/if}
+              {#if rootDiskPath}
+                <RevealInExplorerButton
+                  path={rootDiskPath}
+                  relativePath={selectedRow.file.relative_path}
+                  variant="chip"
+                />
+              {/if}
             </div>
           </div>
 
@@ -812,6 +840,13 @@
                     count: i18n.formatNumber(selectedRow.subdir.error_count),
                   })}
                 </Badge>
+              {/if}
+              {#if rootDiskPath}
+                <RevealInExplorerButton
+                  path={rootDiskPath}
+                  relativePath={selectedRow.subdir.relative_path}
+                  variant="chip"
+                />
               {/if}
             </div>
           </div>
@@ -950,6 +985,19 @@
 
   .tree-row.is-selected {
     background-color: var(--accent-soft);
+  }
+
+  .row-reveal {
+    display: inline-flex;
+    align-items: center;
+    opacity: 0;
+    transition: opacity var(--transition-fast);
+  }
+
+  .tree-row:hover .row-reveal,
+  .tree-row:focus-within .row-reveal,
+  .tree-row.is-selected .row-reveal {
+    opacity: 1;
   }
 
   /* Color-coding for folders with partial errors */

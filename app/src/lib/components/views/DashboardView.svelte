@@ -6,7 +6,15 @@
   import { isMacPlatform } from "../../shortcuts";
   import { getAppStores } from "../../stores";
   import { formatAlgorithmName, getBaseName, getParentDir, normalizePathKey } from "../../utils/paths";
-  import { Badge, Button, Card, DropZone, EmptyState, SectionHeader } from "../ui";
+  import {
+    Badge,
+    Button,
+    Card,
+    DropZone,
+    EmptyState,
+    RevealInExplorerButton,
+    SectionHeader,
+  } from "../ui";
 
   type RecentFilterTab = "snapshot" | "directory";
 
@@ -282,6 +290,7 @@
               <code class="path-sub" title={entry.path}>{entry.path}</code>
             </div>
             <div class="external-actions">
+              <RevealInExplorerButton path={entry.path} variant="icon" />
               <Button
                 variant="primary"
                 size="sm"
@@ -659,6 +668,8 @@
             </button>
 
             <div class="recent-actions">
+              <RevealInExplorerButton path={entry.path} variant="icon" />
+
               <button
                 type="button"
                 class="icon-action"

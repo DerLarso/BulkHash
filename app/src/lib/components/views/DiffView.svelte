@@ -322,6 +322,10 @@
       <DiffFileTree
         diffId={viewingDiffId}
         rootName={viewingDiff.right_root_name || viewingDiff.left_root_name}
+        leftRootPath={viewingDiff.left_root_name}
+        rightRootPath={viewingDiff.is_live_comparison && viewingDiff.right_label
+          ? viewingDiff.right_label
+          : viewingDiff.right_root_name}
         leftLabel={formatSideLabel(viewingDiff.left_label, viewingDiff.left_root_name)}
         rightLabel={formatSideLabel(viewingDiff.right_label, viewingDiff.right_root_name)}
         onViewModeChange={(mode) => (modalViewMode = mode)}

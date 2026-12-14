@@ -9,8 +9,9 @@
     type FileEntry,
     type FileStatus,
   } from "../../types";
+  import { isAbsoluteDiskPath } from "../../utils/paths";
   import { FileTypeIcon } from "../explorer";
-  import { Badge } from "../ui";
+  import { Badge, RevealInExplorerButton } from "../ui";
 
   interface Props {
     /** Active backend diff session ID. */
@@ -21,11 +22,23 @@
     leftLabel?: string | null;
     /** Optional display label for the right ("After") side. */
     rightLabel?: string | null;
+    /** Optional absolute root directory path for the left ("Before") side on disk. */
+    leftRootPath?: string | null;
+    /** Optional absolute root directory path for the right ("After") side on disk. */
+    rightRootPath?: string | null;
     /** Optional close handler to hide the inspector sidebar. */
     onClose?: () => void;
   }
 
-  let { diffId, entry, leftLabel = null, rightLabel = null, onClose }: Props = $props();
+  let {
+    diffId,
+    entry,
+    leftLabel = null,
+    rightLabel = null,
+    leftRootPath = null,
+    rightRootPath = null,
+    onClose,
+  }: Props = $props();
 
   const { i18n } = getAppStores();
 
@@ -85,6 +98,17 @@
   const activeEntry = $derived<DiffFileEntry>(detail?.entry ?? entry);
   const leftEntry = $derived<FileEntry | null>(activeEntry.left ?? null);
   const rightEntry = $derived<FileEntry | null>(activeEntry.right ?? null);
+
+  const normalizedLeftRoot = $derived(isAbsoluteDiskPath(leftRootPath) ? leftRootPath!.trim() : null);
+  const normalizedRightRoot = $derived(
+    isAbsoluteDiskPath(rightRootPath) ? rightRootPath!.trim() : null,
+  );
+  const primaryRevealRoot = $derived.by<string | null>(() => {
+    if (activeEntry.presence === "only_left") {
+      return normalizedLeftRoot ?? normalizedRightRoot;
+    }
+    return normalizedRightRoot ?? normalizedLeftRoot;
+  });
 
   const leftSize = $derived<number | null>(leftEntry?.size ?? null);
   const rightSize = $derived<number | null>(rightEntry?.size ?? null);
@@ -300,6 +324,13 @@
       <code class="file-path selectable mono" title={activeEntry.relative_path}>
         {activeEntry.relative_path}
       </code>
+      {#if primaryRevealRoot}
+        <RevealInExplorerButton
+          path={primaryRevealRoot}
+          relativePath={activeEntry.relative_path}
+          variant="chip"
+        />
+      {/if}
       <button
         type="button"
         class="copy-chip"
@@ -375,17 +406,29 @@
                 <span class="side-source" title={leftLabel}>· {leftLabel}</span>
               {/if}
             </span>
-            {#if leftEntry && isHashedFileEntry(leftEntry)}
-              <button
-                type="button"
-                class="copy-chip"
-                class:is-copied={copiedField === "leftHash"}
-                onclick={() => void copyValue("leftHash", leftEntry.hash)}
-              >
-                {copiedField === "leftHash"
-                  ? i18n.t("diff.inspector.copied")
-                  : i18n.t("diff.inspector.copy")}
-              </button>
+            {#if leftEntry}
+              <span class="side-actions">
+                {#if normalizedLeftRoot}
+                  <RevealInExplorerButton
+                    path={normalizedLeftRoot}
+                    relativePath={activeEntry.relative_path}
+                    variant="icon"
+                    size="xs"
+                  />
+                {/if}
+                {#if isHashedFileEntry(leftEntry)}
+                  <button
+                    type="button"
+                    class="copy-chip"
+                    class:is-copied={copiedField === "leftHash"}
+                    onclick={() => void copyValue("leftHash", leftEntry.hash)}
+                  >
+                    {copiedField === "leftHash"
+                      ? i18n.t("diff.inspector.copied")
+                      : i18n.t("diff.inspector.copy")}
+                  </button>
+                {/if}
+              </span>
             {/if}
           </div>
 
@@ -408,17 +451,29 @@
                 <span class="side-source" title={rightLabel}>· {rightLabel}</span>
               {/if}
             </span>
-            {#if rightEntry && isHashedFileEntry(rightEntry)}
-              <button
-                type="button"
-                class="copy-chip"
-                class:is-copied={copiedField === "rightHash"}
-                onclick={() => void copyValue("rightHash", rightEntry.hash)}
-              >
-                {copiedField === "rightHash"
-                  ? i18n.t("diff.inspector.copied")
-                  : i18n.t("diff.inspector.copy")}
-              </button>
+            {#if rightEntry}
+              <span class="side-actions">
+                {#if normalizedRightRoot}
+                  <RevealInExplorerButton
+                    path={normalizedRightRoot}
+                    relativePath={activeEntry.relative_path}
+                    variant="icon"
+                    size="xs"
+                  />
+                {/if}
+                {#if isHashedFileEntry(rightEntry)}
+                  <button
+                    type="button"
+                    class="copy-chip"
+                    class:is-copied={copiedField === "rightHash"}
+                    onclick={() => void copyValue("rightHash", rightEntry.hash)}
+                  >
+                    {copiedField === "rightHash"
+                      ? i18n.t("diff.inspector.copied")
+                      : i18n.t("diff.inspector.copy")}
+                  </button>
+                {/if}
+              </span>
             {/if}
           </div>
 
@@ -750,6 +805,13 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+  }
+
+  .side-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   .side-tag {

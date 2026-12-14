@@ -12,7 +12,8 @@ pub use dialog::{
     DEFAULT_PICK_SNAPSHOTS_TITLE, DEFAULT_SAVE_SNAPSHOT_TITLE, DialogBackend, NativeDialogMode,
     NativeDialogSpec, RawDialogResult, SNAPSHOT_DIALOG_FILTER_NAME, export_dialog_filters,
     pick_file, pick_folder, pick_save_export_file, pick_save_snapshot_file, pick_snapshot_file,
-    pick_snapshot_files, platform_extension_variants, snapshot_dialog_filters,
+    pick_snapshot_files, platform_extension_variants, reveal_in_file_manager,
+    snapshot_dialog_filters,
 };
 pub use diff::{
     check_integrity, check_live_integrity, clear_diffs, close_diff, compare_live_folder,

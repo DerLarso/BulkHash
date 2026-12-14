@@ -561,6 +561,18 @@ export const de: TranslationCatalog = {
   "diff.inspector.deltaDays": "{days} T",
   "diff.inspector.deltaDaysHours": "{days} T {hours} Std.",
 
+  // OS File Manager Quick-Access (Reveal in Explorer)
+  "reveal.label": "Im Dateimanager öffnen",
+  "reveal.shortLabel": "Ordner öffnen",
+  "reveal.tooltip": "Speicherort im Dateimanager öffnen",
+  "reveal.errorTitle": "Speicherort konnte nicht geöffnet werden",
+  "reveal.parentOpenedTitle": "Übergeordneter Ordner geöffnet",
+  "reveal.parentOpenedMessage":
+    "Die Datei existiert nicht mehr am ursprünglichen Ort. Geöffnet: {path}",
+  "reveal.desktopOnlyTitle": "Desktop-Laufzeit erforderlich",
+  "reveal.desktopOnlyMessage":
+    "Das Öffnen im OS-Dateimanager ist nur in der Tauri-Desktop-App verfügbar.",
+
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",
   "diff.selector.beforeBadge": "Vor dem Update",

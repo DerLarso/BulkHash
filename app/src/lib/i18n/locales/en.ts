@@ -555,6 +555,18 @@ export const en = {
   "diff.inspector.deltaDays": "{days}d",
   "diff.inspector.deltaDaysHours": "{days}d {hours}h",
 
+  // OS File Manager Quick-Access (Reveal in Explorer)
+  "reveal.label": "Show in file manager",
+  "reveal.shortLabel": "Reveal",
+  "reveal.tooltip": "Open location in OS file manager",
+  "reveal.errorTitle": "Could not open file location",
+  "reveal.parentOpenedTitle": "Opened parent folder",
+  "reveal.parentOpenedMessage":
+    "The file no longer exists at its original path. Opened: {path}",
+  "reveal.desktopOnlyTitle": "Desktop runtime required",
+  "reveal.desktopOnlyMessage":
+    "Opening locations in the OS file manager is only available in the Tauri desktop app.",
+
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",
   "diff.selector.beforeBadge": "Before Update",

@@ -5,7 +5,14 @@
   import type { SnapshotDetailsResponse } from "../../types";
   import { formatAlgorithmName, getBaseName } from "../../utils/paths";
   import { SnapshotFileTree } from "../explorer";
-  import { Button, Card, DropZone, SectionHeader, SnapshotMetadataCard } from "../ui";
+  import {
+    Button,
+    Card,
+    DropZone,
+    RevealInExplorerButton,
+    SectionHeader,
+    SnapshotMetadataCard,
+  } from "../ui";
 
   const { app, i18n, shortcuts, workspace } = getAppStores();
 
@@ -208,6 +215,10 @@
             </button>
 
             <div class="row-actions">
+              {#if snap.source_path}
+                <RevealInExplorerButton path={snap.source_path} variant="icon" />
+              {/if}
+
               <Button
                 variant="secondary"
                 size="sm"

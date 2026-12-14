@@ -3,9 +3,10 @@ use crate::app::{
         dto::{
             DialogFileFilter, DialogPathResponse, DialogPathsResponse, DialogSavePathResponse,
             ExportDialogFormat, PickFileRequest, PickFolderRequest, PickSnapshotFileRequest,
-            SaveExportDialogRequest, SaveSnapshotDialogRequest,
+            RevealInFileManagerRequest, RevealInFileManagerResponse, SaveExportDialogRequest,
+            SaveSnapshotDialogRequest,
         },
-        run_blocking, validate_non_empty_path,
+        normalize_relative_path, run_blocking, validate_non_empty_path,
     },
     info::SNAPSHOT_FILE_EXTENSION,
     state::AppState,
@@ -22,6 +23,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri_plugin_opener::OpenerExt;
 
 /// Human-readable OS file filter label used for all `.hashed` snapshot dialogs.
 pub const SNAPSHOT_DIALOG_FILTER_NAME: &str = "BulkHash Snapshot (*.hashed)";
@@ -950,6 +952,121 @@ pub async fn pick_save_export_file<R: tauri::Runtime>(
     }
 }
 
+/// Resolves a file or directory target to reveal in the OS file manager.
+///
+/// When `relative_path` is provided, joins its validated segments onto `base_path` using native
+/// path separators. If the joined target no longer exists (for example, a removed file in a diff)
+/// while `base_path` still exists, falls back to the nearest existing ancestor directory up to
+/// `base_path` and marks `fallback_to_parent = true`.
+fn resolve_reveal_target(
+    base_path: &str,
+    relative_path: Option<&str>,
+) -> Result<(PathBuf, bool), BulkHashError> {
+    let base_validated = validate_non_empty_path(base_path, "path")?.to_owned();
+    let base = PathBuf::from(&base_validated);
+
+    let normalized_rel = match relative_path {
+        Some(raw) if !raw.trim().is_empty() => {
+            let norm = normalize_relative_path(raw, "relative_path")?;
+            (!norm.is_empty()).then_some(norm)
+        }
+        _ => None,
+    };
+
+    if let Some(rel) = normalized_rel {
+        let base_exists = base
+            .try_exists()
+            .map_err(|err| BulkHashError::from_io(err, base_validated.clone()))?;
+        if !base_exists {
+            return Err(BulkHashError::PathNotFound(base_validated));
+        }
+
+        let mut target = base.clone();
+        for segment in rel.split('/') {
+            if !segment.is_empty() {
+                target.push(segment);
+            }
+        }
+        let target_display = target.to_string_lossy().into_owned();
+        if target
+            .try_exists()
+            .map_err(|err| BulkHashError::from_io(err, target_display.clone()))?
+        {
+            return Ok((target, false));
+        }
+
+        // Fall back to the nearest existing parent directory within `base`.
+        let mut cursor = target.parent();
+        while let Some(parent) = cursor {
+            if parent.try_exists().unwrap_or(false) && parent.is_dir() {
+                return Ok((parent.to_path_buf(), true));
+            }
+            if parent == base {
+                break;
+            }
+            cursor = parent.parent();
+        }
+
+        if base.is_dir() {
+            return Ok((base, true));
+        }
+        return Err(BulkHashError::PathNotFound(target_display));
+    }
+
+    let exists = base
+        .try_exists()
+        .map_err(|err| BulkHashError::from_io(err, base_validated.clone()))?;
+    if !exists {
+        return Err(BulkHashError::PathNotFound(base_validated));
+    }
+    Ok((base, false))
+}
+
+/// Reveals a saved file or directory in the operating system's native file manager
+/// (Windows Explorer, macOS Finder, or Linux file manager).
+///
+/// # Errors
+///
+/// Returns [`BulkHashError::AppShuttingDown`], [`BulkHashError::InvalidArgument`],
+/// [`BulkHashError::PathNotFound`], or [`BulkHashError::DialogError`] if the OS file manager
+/// fails to launch.
+#[tauri::command]
+pub async fn reveal_in_file_manager<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    request: RevealInFileManagerRequest,
+) -> Result<RevealInFileManagerResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
+
+    let base_path = request.path;
+    let relative_path = request.relative_path;
+    let (resolved_path, fallback_to_parent) =
+        run_blocking(move || resolve_reveal_target(&base_path, relative_path.as_deref())).await?;
+    let revealed_display = resolved_path.to_string_lossy().into_owned();
+    let is_dir = resolved_path.is_dir();
+
+    if fallback_to_parent {
+        app.opener()
+            .open_path(revealed_display.clone(), None::<&str>)
+            .map_err(|err| BulkHashError::DialogError(err.to_string()))?;
+    } else if let Err(reveal_err) = app.opener().reveal_item_in_dir(&resolved_path) {
+        if is_dir {
+            app.opener()
+                .open_path(revealed_display.clone(), None::<&str>)
+                .map_err(|err| BulkHashError::DialogError(err.to_string()))?;
+        } else {
+            return Err(BulkHashError::DialogError(reveal_err.to_string()));
+        }
+    }
+
+    Ok(RevealInFileManagerResponse {
+        revealed_path: revealed_display,
+        fallback_to_parent,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1189,5 +1306,50 @@ mod tests {
         let (tx_drop, rx_drop) = dialog_oneshot::<i32>();
         drop(tx_drop);
         assert_eq!(tauri::async_runtime::block_on(rx_drop), Err(()));
+    }
+
+    #[test]
+    fn resolve_reveal_target_handles_direct_nested_and_deleted_paths() {
+        let dir = TestTempDir::new("reveal_target");
+        let sub_dir = dir.path().join("src").join("nested");
+        fs::create_dir_all(&sub_dir).expect("create nested subdir");
+        let file = sub_dir.join("engine.dll");
+        fs::write(&file, b"binary").expect("write file");
+
+        let root_str = dir.path().to_string_lossy().into_owned();
+        let file_str = file.to_string_lossy().into_owned();
+
+        // Direct existing file
+        let (direct_path, direct_fallback) =
+            resolve_reveal_target(&file_str, None).expect("resolve direct file");
+        assert_eq!(direct_path, file);
+        assert!(!direct_fallback);
+
+        // Existing nested relative path
+        let (nested_path, nested_fallback) =
+            resolve_reveal_target(&root_str, Some("src/nested/engine.dll"))
+                .expect("resolve nested file");
+        assert_eq!(nested_path, file);
+        assert!(!nested_fallback);
+
+        // Missing file inside existing nested directory falls back to nearest parent dir
+        let (fallback_path, used_fallback) =
+            resolve_reveal_target(&root_str, Some("src/nested/deleted.dll"))
+                .expect("fallback to existing parent");
+        assert_eq!(fallback_path, sub_dir);
+        assert!(used_fallback);
+
+        // Path traversal in relative_path is rejected
+        assert!(matches!(
+            resolve_reveal_target(&root_str, Some("../outside.txt")),
+            Err(BulkHashError::InvalidArgument(_))
+        ));
+
+        // Direct missing file returns PathNotFound
+        let missing_direct = dir.path().join("nope.hashed").to_string_lossy().into_owned();
+        assert!(matches!(
+            resolve_reveal_target(&missing_direct, None),
+            Err(BulkHashError::PathNotFound(_))
+        ));
     }
 }
