@@ -76,7 +76,7 @@ Frontend - Visueller Diff-Vergleich (Hauptfeature):
 	[#] Ansichts-Umschalter: Wechsel zwischen kombinierter Baumansicht (Unified) und Split-Screen (Side-by-Side) ; Svelte / TypeScript
 	[#] Schnellfilter-Schalter: Ein-/Ausblenden von unveränderten Dateien mit einem Klick ; Svelte / TypeScript
 	[#] Status-Filter: Gezieltes Filtern nach nur neuen, nur gelöschten oder nur veränderten Dateien ; Svelte / TypeScript
-	[X] Echtzeit-Suchleiste: Durchsuchen des Dateibaums nach Namen, Pfaden oder Dateiendungen (z. B. .dll) ; Svelte / TypeScript
+	[#] Echtzeit-Suchleiste: Durchsuchen des Dateibaums nach Namen, Pfaden oder Dateiendungen (z. B. .dll) ; Svelte / TypeScript
 	[X] Datei-Detail-Inspektor: Seitenleiste mit altem vs. neuem Hash, Größenunterschied und Zeitstempel ; Svelte 
 	[X] Speicherplatz-Visualisierung: Kleines Balken- oder Treemap-Diagramm für Größenänderungen pro Ordner ; Svelte / TypeScript
 	[X] Explorer-Schnellzugriff: Button an jeder Datei, um ihren Speicherort direkt im OS-Dateimanager zu öffnen ; TypeScript / Rust

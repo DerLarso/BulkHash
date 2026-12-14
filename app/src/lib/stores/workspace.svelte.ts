@@ -28,6 +28,7 @@ export interface DiffTreeSessionState {
   expandedPaths: string[];
   selectedKey: string | null;
   statusFilter: FileStatus[];
+  searchQuery: string;
   scrollTop: number;
 }
 
@@ -260,6 +261,7 @@ export class WorkspaceStore {
       expandedPaths: [],
       selectedKey: null,
       statusFilter: [],
+      searchQuery: "",
       scrollTop: 0,
     };
     this.diffTreeStates = {

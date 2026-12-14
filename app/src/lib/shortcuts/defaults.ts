@@ -72,6 +72,7 @@ export const DEFAULT_SHORTCUTS: readonly ShortcutDefinition[] = [
     scope: "global",
     labelKey: "shortcuts.action.search",
     defaultCombo: "Mod+F",
+    allowInInput: true,
   },
   {
     id: "action.cancel",

@@ -522,6 +522,19 @@ export const de: TranslationCatalog = {
   "diff.tree.clearStatusFilter": "Filter zurücksetzen",
   "diff.tree.statusFilteredEmptyRoot": "Keine Einträge entsprechen dem aktiven Status-Filter.",
   "diff.tree.statusFilteredEmptyDir": "Keine passenden Einträge (gefiltert)",
+  "diff.tree.searchPlaceholder":
+    "Dateien, Pfade oder Endungen durchsuchen (z. B. .dll, *.json, src/)…",
+  "diff.tree.searchAria": "Dateibaum durchsuchen",
+  "diff.tree.clearSearch": "Suche leeren",
+  "diff.tree.clearAllFilters": "Alle Filter zurücksetzen",
+  "diff.tree.searching": "Dateibaum wird durchsucht…",
+  "diff.tree.searchMatchBadge": "{count} Treffer",
+  "diff.tree.searchSubtitle": "{count} Suchtreffer",
+  "diff.tree.searchSubtitlePartial": "{shown} von {total} Suchtreffern geladen",
+  "diff.tree.searchEmpty": "Keine Dateien für „{query}“ gefunden.",
+  "diff.tree.searchExtBadgeHint": "Exakter Dateiendungs-Filter ({ext})",
+  "diff.tree.loadMoreResults": "Weitere Treffer laden ({loaded} / {total})",
+  "diff.tree.loadingMoreResults": "Weitere Treffer werden geladen…",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot-Auswahlleiste für den Vergleich",

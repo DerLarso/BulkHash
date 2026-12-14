@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     formatDiffError,
     getDiffDirectory,
     isTauriRuntime,
+    queryDiffFiles,
     type DiffViewMode,
   } from "../../api";
+  import { isMacPlatform } from "../../shortcuts";
   import { getAppStores } from "../../stores";
   import {
     isErroredFileEntry,
@@ -57,6 +59,16 @@
         parentPath: string;
         file: DiffFileEntry;
         tone: RowTone;
+        searchParentDir?: string | null;
+      }
+    | {
+        kind: "loadMore";
+        key: string;
+        depth: number;
+        parentPath: string;
+        loaded: number;
+        total: number;
+        loading: boolean;
       }
     | {
         kind: "loading";
@@ -89,7 +101,10 @@
     onClose,
   }: Props = $props();
 
-  const { i18n, settings, workspace } = getAppStores();
+  const { app, i18n, settings, shortcuts, workspace } = getAppStores();
+
+  const isMac = $derived(isMacPlatform(app.info?.platform.os));
+  const searchShortcut = $derived(shortcuts.formatForDisplay("action.search", i18n.locale, isMac));
 
   let viewMode = $state<DiffViewMode>(settings.settings?.diff_view_mode ?? "unified");
   let lastSyncedViewMode: DiffViewMode | null = settings.settings?.diff_view_mode ?? null;
@@ -154,6 +169,7 @@
       nextStatusFilter = statusFilter.filter((status) => status !== "unchanged");
       statusFilter = nextStatusFilter;
     }
+    immediateSearchNext = true;
     scrollTop = 0;
     if (viewportEl) {
       viewportEl.scrollTop = 0;
@@ -178,6 +194,7 @@
     }
     const next = STATUS_FILTER_ORDER.filter((item) => nextSet.has(item));
     statusFilter = next;
+    immediateSearchNext = true;
     scrollTop = 0;
     if (viewportEl) {
       viewportEl.scrollTop = 0;
@@ -197,6 +214,7 @@
       return;
     }
     statusFilter = [];
+    immediateSearchNext = true;
     scrollTop = 0;
     if (viewportEl) {
       viewportEl.scrollTop = 0;
@@ -230,6 +248,8 @@
   const ROW_HEIGHT = 34;
   const OVERSCAN = 14;
   const INDENT_PX = 18;
+  const SEARCH_PAGE_SIZE = 500;
+  const SEARCH_DEBOUNCE_MS = 140;
 
   let dirCache = $state<Record<string, DiffDirectoryView>>({});
   let expandedPaths = $state<Set<string>>(new Set());
@@ -238,11 +258,23 @@
   let selectedKey = $state<string | null>(null);
   let statusFilter = $state<FileStatus[]>([]);
 
+  let searchInput = $state("");
+  let searchInputEl = $state<HTMLInputElement | null>(null);
+  let searchItems = $state<DiffFileEntry[]>([]);
+  let searchTotal = $state(0);
+  let searchHasMore = $state(false);
+  let searchLoading = $state(false);
+  let searchLoadingMore = $state(false);
+  let searchError = $state<string | null>(null);
+
   let viewportEl = $state<HTMLDivElement | null>(null);
   let scrollTop = $state(0);
   let viewportHeight = $state(440);
 
   let loadEpoch = 0;
+  let searchEpoch = 0;
+  let lastSearchedKey: string | null = null;
+  let immediateSearchNext = true;
   let loadedDiffId: number | null = null;
   let pendingScrollRestore: number | null = null;
 
@@ -253,10 +285,232 @@
       expandedPaths: string[];
       selectedKey: string | null;
       statusFilter: FileStatus[];
+      searchQuery: string;
       scrollTop: number;
     }>,
   ) {
     workspace.updateDiffTreeState(targetId, patch);
+  }
+
+  function parseSearchInput(raw: string): { query: string | null; extension: string | null } {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { query: null, extension: null };
+    }
+
+    let extension: string | null = null;
+    const remainingTokens: string[] = [];
+
+    for (const token of trimmed.split(/\s+/)) {
+      const extPrefixMatch = token.match(/^ext:\.?([^\s/\\]+)$/i);
+      if (extPrefixMatch && !extension) {
+        extension = extPrefixMatch[1].toLowerCase();
+        continue;
+      }
+      const globExtMatch = token.match(/^\*\.([^\s/\\.*]+)$/);
+      if (globExtMatch && !extension) {
+        extension = globExtMatch[1].toLowerCase();
+        continue;
+      }
+      remainingTokens.push(token);
+    }
+
+    const joinedQuery = remainingTokens.join(" ").replace(/\\/g, "/").trim();
+    return {
+      query: joinedQuery.length > 0 ? joinedQuery : null,
+      extension,
+    };
+  }
+
+  function getParentDirPath(relativePath: string): string | null {
+    const idx = relativePath.lastIndexOf("/");
+    return idx > 0 ? relativePath.slice(0, idx) : null;
+  }
+
+  function splitHighlightSegments(
+    text: string,
+    needle: string | null,
+  ): Array<{ text: string; hit: boolean }> {
+    if (!needle || !text) {
+      return [{ text, hit: false }];
+    }
+    const lowerText = text.toLowerCase();
+    const lowerNeedle = needle.toLowerCase();
+    const needleLen = lowerNeedle.length;
+    if (needleLen === 0) {
+      return [{ text, hit: false }];
+    }
+
+    const segments: Array<{ text: string; hit: boolean }> = [];
+    let cursor = 0;
+    let matchIdx = lowerText.indexOf(lowerNeedle, cursor);
+    if (matchIdx < 0) {
+      return [{ text, hit: false }];
+    }
+
+    while (matchIdx >= 0) {
+      if (matchIdx > cursor) {
+        segments.push({ text: text.slice(cursor, matchIdx), hit: false });
+      }
+      segments.push({ text: text.slice(matchIdx, matchIdx + needleLen), hit: true });
+      cursor = matchIdx + needleLen;
+      matchIdx = lowerText.indexOf(lowerNeedle, cursor);
+    }
+
+    if (cursor < text.length) {
+      segments.push({ text: text.slice(cursor), hit: false });
+    }
+    return segments;
+  }
+
+  function handleSearchInput(event: Event) {
+    const nextValue = (event.currentTarget as HTMLInputElement).value;
+    searchInput = nextValue;
+    immediateSearchNext = false;
+    scrollTop = 0;
+    if (viewportEl) {
+      viewportEl.scrollTop = 0;
+    }
+    persistTreeState(diffId, { searchQuery: nextValue, scrollTop: 0 });
+  }
+
+  function clearSearch() {
+    if (!searchInput) {
+      return;
+    }
+    searchInput = "";
+    immediateSearchNext = true;
+    scrollTop = 0;
+    if (viewportEl) {
+      viewportEl.scrollTop = 0;
+    }
+    persistTreeState(diffId, { searchQuery: "", scrollTop: 0 });
+    searchInputEl?.focus();
+  }
+
+  function clearAllFilters() {
+    searchInput = "";
+    statusFilter = [];
+    immediateSearchNext = true;
+    scrollTop = 0;
+    if (viewportEl) {
+      viewportEl.scrollTop = 0;
+    }
+    persistTreeState(diffId, { searchQuery: "", statusFilter: [], scrollTop: 0 });
+  }
+
+  function handleSearchKeydown(event: KeyboardEvent) {
+    if (event.key === "ArrowDown" && visibleRows.length > 0) {
+      event.preventDefault();
+      viewportEl?.focus();
+      selectRow(visibleRows[0]);
+      ensureRowVisible(0);
+    }
+  }
+
+  async function runSearchQuery(params: {
+    diffId: number;
+    query: string | null;
+    extension: string | null;
+    statusFilter: FileStatus[] | null;
+    changesOnly: boolean;
+    epoch: number;
+    filterKey: string;
+  }) {
+    searchLoading = true;
+    searchLoadingMore = false;
+    searchError = null;
+    try {
+      const response = await queryDiffFiles({
+        diff_id: params.diffId,
+        status_filter: params.statusFilter,
+        changes_only: params.changesOnly,
+        query: params.query,
+        extension: params.extension,
+        offset: 0,
+        limit: SEARCH_PAGE_SIZE,
+      });
+      if (params.epoch !== searchEpoch || params.diffId !== diffId) {
+        return;
+      }
+      lastSearchedKey = params.filterKey;
+      searchItems = response.items;
+      searchTotal = response.total_matched;
+      searchHasMore = response.has_more;
+    } catch (err) {
+      if (params.epoch !== searchEpoch || params.diffId !== diffId) {
+        return;
+      }
+      searchError = formatDiffError(err);
+    } finally {
+      if (params.epoch === searchEpoch && params.diffId === diffId) {
+        searchLoading = false;
+      }
+    }
+  }
+
+  async function loadMoreSearchResults() {
+    if (searchLoading || searchLoadingMore || !searchHasMore || !isSearchActive || !isTauriRuntime()) {
+      return;
+    }
+    const epoch = searchEpoch;
+    const targetDiffId = diffId;
+    const activeStatuses = [...statusFilter];
+    const changesOnly = activeStatuses.length === 0 && hideUnchanged;
+    searchLoadingMore = true;
+    searchError = null;
+    try {
+      const response = await queryDiffFiles({
+        diff_id: targetDiffId,
+        status_filter: activeStatuses.length > 0 ? activeStatuses : null,
+        changes_only: changesOnly,
+        query: parsedSearch.query,
+        extension: parsedSearch.extension,
+        offset: searchItems.length,
+        limit: SEARCH_PAGE_SIZE,
+      });
+      if (epoch !== searchEpoch || targetDiffId !== diffId) {
+        return;
+      }
+      searchItems = [...searchItems, ...response.items];
+      searchTotal = response.total_matched;
+      searchHasMore = response.has_more;
+    } catch (err) {
+      if (epoch !== searchEpoch || targetDiffId !== diffId) {
+        return;
+      }
+      searchError = formatDiffError(err);
+    } finally {
+      if (epoch === searchEpoch && targetDiffId === diffId) {
+        searchLoadingMore = false;
+      }
+    }
+  }
+
+  function retrySearchQuery() {
+    if (!isSearchActive || !isTauriRuntime()) {
+      return;
+    }
+    const activeStatuses = [...statusFilter];
+    const changesOnly = activeStatuses.length === 0 && hideUnchanged;
+    const filterKey = JSON.stringify({
+      id: diffId,
+      query: parsedSearch.query,
+      extension: parsedSearch.extension,
+      activeStatuses,
+      changesOnly,
+    });
+    lastSearchedKey = null;
+    const epoch = ++searchEpoch;
+    void runSearchQuery({
+      diffId,
+      query: parsedSearch.query,
+      extension: parsedSearch.extension,
+      statusFilter: activeStatuses.length > 0 ? activeStatuses : null,
+      changesOnly,
+      epoch,
+      filterKey,
+    });
   }
 
   // Hydrate persisted tree state (or fetch root once) whenever the active diff ID changes.
@@ -268,8 +522,17 @@
     loadedDiffId = id;
     untrack(() => {
       loadEpoch += 1;
+      searchEpoch += 1;
+      lastSearchedKey = null;
+      immediateSearchNext = true;
       loadingPaths = new Set();
       errorPaths = {};
+      searchItems = [];
+      searchTotal = 0;
+      searchHasMore = false;
+      searchLoading = false;
+      searchLoadingMore = false;
+      searchError = null;
 
       const saved = workspace.diffTreeStates[id];
       if (saved) {
@@ -277,6 +540,7 @@
         expandedPaths = new Set(saved.expandedPaths);
         selectedKey = saved.selectedKey;
         statusFilter = saved.statusFilter ? [...saved.statusFilter] : [];
+        searchInput = saved.searchQuery ?? "";
         scrollTop = saved.scrollTop;
         pendingScrollRestore = saved.scrollTop;
       } else {
@@ -284,6 +548,7 @@
         expandedPaths = new Set();
         selectedKey = null;
         statusFilter = [];
+        searchInput = "";
         scrollTop = 0;
         pendingScrollRestore = 0;
       }
@@ -475,8 +740,117 @@
   const unchangedFileCount = $derived(rootFileCounts.unchanged);
   const statusFilterSet = $derived(new Set<FileStatus>(statusFilter));
   const hasStatusFilter = $derived(statusFilter.length > 0);
+  const parsedSearch = $derived(parseSearchInput(searchInput));
+  const isSearchActive = $derived(Boolean(parsedSearch.query || parsedSearch.extension));
+  const highlightNeedle = $derived(
+    parsedSearch.query ?? (parsedSearch.extension ? `.${parsedSearch.extension}` : null),
+  );
+
+  // Run debounced real-time backend search whenever search input or active filters change.
+  $effect(() => {
+    const id = diffId;
+    const query = parsedSearch.query;
+    const extension = parsedSearch.extension;
+    const activeStatuses = [...statusFilter];
+    const changesOnly = activeStatuses.length === 0 && hideUnchanged;
+
+    if (!query && !extension) {
+      untrack(() => {
+        searchEpoch += 1;
+        lastSearchedKey = null;
+        searchItems = [];
+        searchTotal = 0;
+        searchHasMore = false;
+        searchLoading = false;
+        searchLoadingMore = false;
+        searchError = null;
+      });
+      return;
+    }
+
+    if (!isTauriRuntime()) {
+      return;
+    }
+
+    const filterKey = JSON.stringify({
+      id,
+      query,
+      extension,
+      activeStatuses,
+      changesOnly,
+    });
+    if (filterKey === lastSearchedKey) {
+      return;
+    }
+
+    const epoch = ++searchEpoch;
+    const delay = immediateSearchNext ? 0 : SEARCH_DEBOUNCE_MS;
+    immediateSearchNext = false;
+
+    const timer = setTimeout(() => {
+      void runSearchQuery({
+        diffId: id,
+        query,
+        extension,
+        statusFilter: activeStatuses.length > 0 ? activeStatuses : null,
+        changesOnly,
+        epoch,
+        filterKey,
+      });
+    }, delay);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  });
+
+  onMount(() => {
+    const unbindSearch = shortcuts.bind("action.search", () => {
+      if (searchInputEl) {
+        searchInputEl.focus();
+        searchInputEl.select();
+        return true;
+      }
+      return false;
+    });
+    const unbindCancel = shortcuts.bind("action.cancel", () => {
+      if (searchInput.trim().length > 0) {
+        clearSearch();
+        return true;
+      }
+      return false;
+    });
+    return () => {
+      unbindSearch();
+      unbindCancel();
+    };
+  });
 
   const visibleRows = $derived.by<TreeRow[]>(() => {
+    if (isSearchActive) {
+      const rows: TreeRow[] = searchItems.map((file) => ({
+        kind: "file",
+        key: `file:${file.relative_path}`,
+        depth: 0,
+        parentPath: "",
+        file,
+        tone: statusToTone(file.status),
+        searchParentDir: getParentDirPath(file.relative_path),
+      }));
+      if (searchHasMore) {
+        rows.push({
+          kind: "loadMore",
+          key: "search:load-more",
+          depth: 0,
+          parentPath: "",
+          loaded: searchItems.length,
+          total: searchTotal,
+          loading: searchLoadingMore,
+        });
+      }
+      return rows;
+    }
+
     const root = dirCache[""];
     if (!root) {
       return [];
@@ -605,6 +979,27 @@
     rootView?.name?.trim() || rootName?.trim() || i18n.t("diff.tree.title"),
   );
 
+  const resolvedSubtitle = $derived.by(() => {
+    if (isSearchActive) {
+      if (searchLoading && searchItems.length === 0) {
+        return i18n.t("diff.tree.searching");
+      }
+      if (searchHasMore) {
+        return i18n.t("diff.tree.searchSubtitlePartial", {
+          shown: i18n.formatNumber(searchItems.length),
+          total: i18n.formatNumber(searchTotal),
+        });
+      }
+      return i18n.t("diff.tree.searchSubtitle", {
+        count: i18n.formatNumber(searchTotal),
+      });
+    }
+    return i18n.t("diff.tree.subtitle", {
+      rows: i18n.formatNumber(visibleRows.length),
+      expanded: i18n.formatNumber(expandedPaths.size),
+    });
+  });
+
   function handleScroll(event: Event) {
     const nextScrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
     scrollTop = nextScrollTop;
@@ -702,18 +1097,21 @@
       if (current.kind === "dir") {
         event.preventDefault();
         toggleDirectory(current.subdir.relative_path);
+      } else if (current.kind === "loadMore") {
+        event.preventDefault();
+        void loadMoreSearchResults();
       }
     }
   }
 </script>
 
-<Card
-  title={resolvedTitle}
-  subtitle={i18n.t("diff.tree.subtitle", {
-    rows: i18n.formatNumber(visibleRows.length),
-    expanded: i18n.formatNumber(expandedPaths.size),
-  })}
->
+{#snippet highlightedText(text: string)}
+  {#each splitHighlightSegments(text, highlightNeedle) as seg}
+    {#if seg.hit}<mark class="search-hit">{seg.text}</mark>{:else}{seg.text}{/if}
+  {/each}
+{/snippet}
+
+<Card title={resolvedTitle} subtitle={resolvedSubtitle}>
   {#snippet actions()}
     <div class="header-actions">
       <div class="view-switch" role="tablist" aria-label={i18n.t("diff.tree.viewModeAria")}>
@@ -749,7 +1147,7 @@
         </button>
       </div>
 
-      {#if expandedPaths.size > 0}
+      {#if expandedPaths.size > 0 && !isSearchActive}
         <Button variant="ghost" size="sm" onclick={collapseAll}>
           {i18n.t("diff.tree.collapseAll")}
         </Button>
@@ -784,6 +1182,73 @@
       </Button>
     </div>
   {:else}
+    <div class="search-bar" class:is-active={isSearchActive}>
+      <svg
+        class="search-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="7" />
+        <line x1="21" x2="16.65" y1="21" y2="16.65" />
+      </svg>
+
+      <input
+        bind:this={searchInputEl}
+        type="search"
+        class="search-input"
+        value={searchInput}
+        placeholder={i18n.t("diff.tree.searchPlaceholder")}
+        aria-label={i18n.t("diff.tree.searchAria")}
+        autocomplete="off"
+        spellcheck="false"
+        oninput={handleSearchInput}
+        onkeydown={handleSearchKeydown}
+      />
+
+      <div class="search-accessories">
+        {#if parsedSearch.extension}
+          <span
+            class="search-ext-badge mono"
+            title={i18n.t("diff.tree.searchExtBadgeHint", { ext: `.${parsedSearch.extension}` })}
+          >
+            .{parsedSearch.extension}
+          </span>
+        {/if}
+
+        {#if searchLoading}
+          <span class="mini-spinner" aria-hidden="true"></span>
+        {:else if isSearchActive}
+          <span class="search-count mono" aria-live="polite">
+            {i18n.t("diff.tree.searchMatchBadge", {
+              count: i18n.formatNumber(searchTotal),
+            })}
+          </span>
+        {:else if searchShortcut}
+          <kbd class="search-kbd mono" aria-hidden="true">{searchShortcut}</kbd>
+        {/if}
+
+        {#if searchInput.length > 0}
+          <button
+            type="button"
+            class="search-clear-btn"
+            title={i18n.t("diff.tree.clearSearch")}
+            aria-label={i18n.t("diff.tree.clearSearch")}
+            onclick={clearSearch}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" x2="6" y1="6" y2="18" />
+              <line x1="6" x2="18" y1="6" y2="18" />
+            </svg>
+          </button>
+        {/if}
+      </div>
+    </div>
+
     <div class="tree-toolbar">
       <div
         class="status-filters"
@@ -897,8 +1362,36 @@
       </button>
     </div>
 
-    {#if visibleRows.length === 0}
-      {#if hasStatusFilter && hasRootEntries}
+    {#if isSearchActive && searchError}
+      <div class="tree-notice is-error" role="alert">
+        <span>{searchError}</span>
+        <Button variant="secondary" size="sm" onclick={retrySearchQuery}>
+          {i18n.t("diff.tree.retry")}
+        </Button>
+      </div>
+    {:else if isSearchActive && searchLoading && searchItems.length === 0}
+      <div class="tree-notice">
+        <span class="mini-spinner" aria-hidden="true"></span>
+        <span>{i18n.t("diff.tree.searching")}</span>
+      </div>
+    {:else if visibleRows.length === 0}
+      {#if isSearchActive}
+        <div class="tree-empty-filtered" role="status">
+          <p class="tree-empty-filtered-text">
+            {i18n.t("diff.tree.searchEmpty", { query: searchInput.trim() })}
+          </p>
+          <div class="empty-actions">
+            <Button variant="secondary" size="sm" onclick={clearSearch}>
+              {i18n.t("diff.tree.clearSearch")}
+            </Button>
+            {#if hasStatusFilter}
+              <Button variant="ghost" size="sm" onclick={clearAllFilters}>
+                {i18n.t("diff.tree.clearAllFilters")}
+              </Button>
+            {/if}
+          </div>
+        </div>
+      {:else if hasStatusFilter && hasRootEntries}
         <div class="tree-empty-filtered" role="status">
           <p class="tree-empty-filtered-text">
             {i18n.t("diff.tree.statusFilteredEmptyRoot")}
@@ -1089,8 +1582,17 @@
                         class:is-removed={row.tone === "removed"}
                         title={row.file.relative_path}
                       >
-                        {leftFileName}
+                        {#if isSearchActive}
+                          {@render highlightedText(leftFileName)}
+                        {:else}
+                          {leftFileName}
+                        {/if}
                       </span>
+                      {#if row.searchParentDir}
+                        <span class="row-dir-path mono" title={row.searchParentDir}>
+                          {@render highlightedText(row.searchParentDir)}/
+                        </span>
+                      {/if}
                       <span class="row-meta">
                         {#if isErroredFileEntry(row.file.left)}
                           <span class="error-preview" title={row.file.left.error}>
@@ -1127,8 +1629,17 @@
                         tone={toneToIconTone(row.tone)}
                       />
                       <span class="row-name" title={row.file.relative_path}>
-                        {row.file.name}
+                        {#if isSearchActive}
+                          {@render highlightedText(row.file.name)}
+                        {:else}
+                          {row.file.name}
+                        {/if}
                       </span>
+                      {#if row.searchParentDir}
+                        <span class="row-dir-path mono" title={row.searchParentDir}>
+                          {@render highlightedText(row.searchParentDir)}/
+                        </span>
+                      {/if}
                       <span class="row-meta">
                         {#if isErroredFileEntry(row.file.right)}
                           <span class="error-preview" title={row.file.right.error}>
@@ -1181,6 +1692,30 @@
                     {i18n.t("diff.tree.retry")}
                   </button>
                 </div>
+              {:else if row.kind === "loadMore"}
+                <button
+                  type="button"
+                  role="treeitem"
+                  tabindex="-1"
+                  aria-selected={isSelected}
+                  class="tree-row is-load-more"
+                  class:is-selected={isSelected}
+                  style:height="{ROW_HEIGHT}px"
+                  disabled={row.loading}
+                  onclick={() => void loadMoreSearchResults()}
+                >
+                  {#if row.loading}
+                    <span class="mini-spinner" aria-hidden="true"></span>
+                    <span>{i18n.t("diff.tree.loadingMoreResults")}</span>
+                  {:else}
+                    <span>
+                      {i18n.t("diff.tree.loadMoreResults", {
+                        loaded: i18n.formatNumber(row.loaded),
+                        total: i18n.formatNumber(row.total),
+                      })}
+                    </span>
+                  {/if}
+                </button>
               {/if}
             {:else if row.kind === "dir"}
               {@const dirFiles = row.subdir.status_summary.files}
@@ -1275,8 +1810,18 @@
                   class:is-removed={row.tone === "removed"}
                   title={row.file.relative_path}
                 >
-                  {row.file.name}
+                  {#if isSearchActive}
+                    {@render highlightedText(row.file.name)}
+                  {:else}
+                    {row.file.name}
+                  {/if}
                 </span>
+
+                {#if row.searchParentDir}
+                  <span class="row-dir-path mono" title={row.searchParentDir}>
+                    {@render highlightedText(row.searchParentDir)}/
+                  </span>
+                {/if}
 
                 <span class="row-meta">
                   {#if row.file.type_conflict}
@@ -1335,6 +1880,30 @@
                   {i18n.t("diff.tree.retry")}
                 </button>
               </div>
+            {:else if row.kind === "loadMore"}
+              <button
+                type="button"
+                role="treeitem"
+                tabindex="-1"
+                aria-selected={isSelected}
+                class="tree-row is-load-more"
+                class:is-selected={isSelected}
+                style:height="{ROW_HEIGHT}px"
+                disabled={row.loading}
+                onclick={() => void loadMoreSearchResults()}
+              >
+                {#if row.loading}
+                  <span class="mini-spinner" aria-hidden="true"></span>
+                  <span>{i18n.t("diff.tree.loadingMoreResults")}</span>
+                {:else}
+                  <span>
+                    {i18n.t("diff.tree.loadMoreResults", {
+                      loaded: i18n.formatNumber(row.loaded),
+                      total: i18n.formatNumber(row.total),
+                    })}
+                  </span>
+                {/if}
+              </button>
             {/if}
           {/each}
         </div>
@@ -1418,6 +1987,148 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  /* ---- Real-Time Search Bar ---- */
+  .search-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 36px;
+    padding: 0 8px 0 11px;
+    margin-bottom: var(--space-2);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-canvas);
+    transition:
+      border-color var(--transition-fast),
+      box-shadow var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+
+  .search-bar:hover {
+    border-color: var(--border-strong);
+  }
+
+  .search-bar:focus-within {
+    border-color: var(--accent);
+    box-shadow: var(--focus-ring);
+    background-color: var(--bg-surface);
+  }
+
+  .search-bar.is-active {
+    border-color: var(--accent-border);
+  }
+
+  .search-icon {
+    width: 15px;
+    height: 15px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .search-bar:focus-within .search-icon,
+  .search-bar.is-active .search-icon {
+    color: var(--accent-text);
+  }
+
+  .search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    outline: none;
+  }
+
+  .search-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .search-input::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .search-accessories {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .search-ext-badge {
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    background-color: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    color: var(--accent-text);
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+
+  .search-count {
+    padding: 2px 7px;
+    border-radius: var(--radius-full);
+    background-color: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .search-kbd {
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 0.68rem;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .search-clear-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+      background-color var(--transition-fast),
+      color var(--transition-fast);
+  }
+
+  .search-clear-btn:hover {
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .search-clear-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .search-clear-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .empty-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: var(--space-2);
   }
 
@@ -2045,6 +2756,43 @@
   .row-name.is-removed {
     text-decoration: line-through;
     opacity: 0.85;
+  }
+
+  .row-dir-path {
+    flex: 0 1 auto;
+    max-width: 42%;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .search-hit {
+    padding: 0 2px;
+    border-radius: 3px;
+    background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  .tree-row.is-load-more {
+    justify-content: center;
+    gap: var(--space-2);
+    border-left: none;
+    color: var(--accent-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    background-color: var(--bg-subtle);
+  }
+
+  .tree-row.is-load-more:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+  }
+
+  .tree-row.is-load-more:disabled {
+    opacity: 0.7;
+    cursor: wait;
   }
 
   .row-meta {

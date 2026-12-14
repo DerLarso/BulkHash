@@ -516,6 +516,19 @@ export const en = {
   "diff.tree.clearStatusFilter": "Reset filter",
   "diff.tree.statusFilteredEmptyRoot": "No entries match the active status filter.",
   "diff.tree.statusFilteredEmptyDir": "No matching entries (filtered)",
+  "diff.tree.searchPlaceholder":
+    "Search files, paths, or extensions (e.g. .dll, *.json, src/)…",
+  "diff.tree.searchAria": "Search file tree",
+  "diff.tree.clearSearch": "Clear search",
+  "diff.tree.clearAllFilters": "Reset all filters",
+  "diff.tree.searching": "Searching file tree…",
+  "diff.tree.searchMatchBadge": "{count} matches",
+  "diff.tree.searchSubtitle": "{count} search matches",
+  "diff.tree.searchSubtitlePartial": "Showing {shown} of {total} search matches",
+  "diff.tree.searchEmpty": "No files matching “{query}”.",
+  "diff.tree.searchExtBadgeHint": "Exact file extension filter ({ext})",
+  "diff.tree.loadMoreResults": "Load more results ({loaded} / {total})",
+  "diff.tree.loadingMoreResults": "Loading more results…",
 
   // Diff Snapshot Selection Bar
   "diff.selector.ariaLabel": "Snapshot comparison selection bar",
