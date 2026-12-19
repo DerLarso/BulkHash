@@ -19,6 +19,27 @@ pub(crate) fn io_err(source: io::Error) -> BulkHashError {
     BulkHashError::Io { path: None, source }
 }
 
+pub(crate) struct StatusBucket<'a> {
+    pub(crate) entries: Vec<&'a DiffFileEntry>,
+    pub(crate) total_matching: usize,
+}
+
+impl<'a> StatusBucket<'a> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            total_matching: 0,
+        }
+    }
+
+    pub(crate) fn push(&mut self, entry: &'a DiffFileEntry, cap: Option<usize>) {
+        self.total_matching = self.total_matching.saturating_add(1);
+        if cap.is_none_or(|limit| self.entries.len() < limit) {
+            self.entries.push(entry);
+        }
+    }
+}
+
 pub(crate) struct CountingWriter<W> {
     inner: W,
     pub(crate) bytes_written: u64,

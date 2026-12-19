@@ -184,7 +184,7 @@ fn build_html_options(
     let password_hint =
         validate_optional_text(request_opts.password_hint.as_deref(), "options.password_hint")?;
 
-    let password = match request_opts.password.as_ref().map(|s| s.as_str()) {
+    let password = match request_opts.password.as_ref().map(super::dto::SecretString::as_str) {
         None => None,
         Some("") => return Err(BulkHashError::EmptyPassword),
         Some(pw) => {

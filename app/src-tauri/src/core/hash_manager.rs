@@ -21,7 +21,7 @@ use xxhash_rust::xxh64::{Xxh64, xxh64};
 
 const HASH_BUFFER_SIZE: usize = 256 * 1024;
 /// Batch local byte updates per worker before flushing to the shared `ScanControl` atomic to
-/// avoid cross-core cacheline bouncing during high-throughput NVMe hashing (BLAKE3 / XXH3).
+/// avoid cross-core cacheline bouncing during high-throughput `NVMe` hashing (BLAKE3 / XXH3).
 const BYTES_FLUSH_THRESHOLD: u64 = 1024 * 1024;
 const XXHASH64_SEED: u64 = 0;
 

@@ -936,9 +936,6 @@ pub async fn find_duplicates(
     state: tauri::State<'_, AppState>,
     request: FindDuplicatesRequest,
 ) -> Result<DuplicateReportResponse, BulkHashError> {
-    if state.is_shutting_down() {
-        return Err(BulkHashError::AppShuttingDown);
-    }
     enum ResolvedDuplicateTarget {
         Snapshot(Arc<BulkHashFileStruct>),
         Archive {
@@ -949,6 +946,10 @@ pub async fn find_duplicates(
             diff: Arc<TreeDiff>,
             scope: crate::core::diff::DiffDuplicateScope,
         },
+    }
+
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
     }
 
     let FindDuplicatesRequest {
@@ -1011,9 +1012,6 @@ pub async fn check_integrity(
     state: tauri::State<'_, AppState>,
     request: CheckIntegrityRequest,
 ) -> Result<IntegrityReportResponse, BulkHashError> {
-    if state.is_shutting_down() {
-        return Err(BulkHashError::AppShuttingDown);
-    }
     enum ResolvedIntegrityTarget {
         Diff(Arc<TreeDiff>),
         Snapshots {
@@ -1021,6 +1019,10 @@ pub async fn check_integrity(
             right: ResolvedSnapshotSource,
             comparison_options: crate::core::diff::ComparisonOptions,
         },
+    }
+
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
     }
 
     let CheckIntegrityRequest {

@@ -434,11 +434,6 @@ impl<'de> Deserialize<'de> for DirectoryNode {
     where
         D: Deserializer<'de>,
     {
-        let _guard = SerdeDepthGuard::enter(&SERDE_DE_DEPTH).map_err(|_| {
-            de::Error::custom(format!(
-                "DirectoryNode serde deserialization exceeded recursion limit ({MAX_SERDE_RECURSION_DEPTH}); use DirectoryNode::from_json_slice for deep trees"
-            ))
-        })?;
         #[derive(Deserialize)]
         enum DirField {
             #[serde(rename = "name")]
@@ -522,6 +517,12 @@ impl<'de> Deserialize<'de> for DirectoryNode {
                 })
             }
         }
+
+        let _guard = SerdeDepthGuard::enter(&SERDE_DE_DEPTH).map_err(|_| {
+            de::Error::custom(format!(
+                "DirectoryNode serde deserialization exceeded recursion limit ({MAX_SERDE_RECURSION_DEPTH}); use DirectoryNode::from_json_slice for deep trees"
+            ))
+        })?;
 
         deserializer.deserialize_map(DirNodeVisitor)
     }

@@ -3,7 +3,7 @@ use crate::core::diff::{
     TreeDiff, TreeSideInfo, WarningSeverity, format_bytes, format_signed_bytes,
 };
 use crate::core::export::common::{
-    CountingWriter, default_true, entry_matches_filters, io_err, normalize_extension,
+    CountingWriter, StatusBucket, default_true, entry_matches_filters, io_err, normalize_extension,
     normalize_query, validate_destination_path, write_export_file_atomically,
 };
 use crate::core::io::bulk_hash_error::BulkHashError;
@@ -436,27 +436,6 @@ pub fn write_markdown_changelog<W: Write>(
     let ext_lower = normalize_extension(options.extension.as_deref());
     let has_content_filter = query_lower.is_some() || ext_lower.is_some();
 
-    struct StatusBucket<'a> {
-        entries: Vec<&'a DiffFileEntry>,
-        total_matching: usize,
-    }
-
-    impl<'a> StatusBucket<'a> {
-        fn new() -> Self {
-            Self {
-                entries: Vec::new(),
-                total_matching: 0,
-            }
-        }
-
-        fn push(&mut self, entry: &'a DiffFileEntry, cap: Option<usize>) {
-            self.total_matching = self.total_matching.saturating_add(1);
-            if cap.is_none_or(|limit| self.entries.len() < limit) {
-                self.entries.push(entry);
-            }
-        }
-    }
-
     let section_cap = options.max_entries_per_section;
     let mut added = StatusBucket::new();
     let mut modified = StatusBucket::new();
@@ -840,7 +819,7 @@ fn write_status_section<W: Write>(
         FileStatus::Unchanged => labels.section_unchanged,
     };
 
-    writeln!(out, "## {} ({})\n", heading, total_matching).map_err(io_err)?;
+    writeln!(out, "## {heading} ({total_matching})\n").map_err(io_err)?;
     let omitted = total_matching.saturating_sub(slice.len());
 
     if options.group_by_folder {

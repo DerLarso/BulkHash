@@ -3,7 +3,7 @@ use crate::core::diff::{
     TreeSideInfo, WarningSeverity, format_bytes, format_signed_bytes,
 };
 use crate::core::export::common::{
-    CountingWriter, default_true, entry_matches_filters, io_err, normalize_extension,
+    CountingWriter, StatusBucket, default_true, entry_matches_filters, io_err, normalize_extension,
     normalize_query, validate_destination_path, write_export_file_atomically,
 };
 use crate::core::export::html_crypto::{
@@ -519,27 +519,6 @@ fn build_report_payload(
     } else {
         None
     };
-
-    struct StatusBucket<'a> {
-        entries: Vec<&'a DiffFileEntry>,
-        total_matching: usize,
-    }
-
-    impl<'a> StatusBucket<'a> {
-        fn new() -> Self {
-            Self {
-                entries: Vec::new(),
-                total_matching: 0,
-            }
-        }
-
-        fn push(&mut self, entry: &'a DiffFileEntry, cap: Option<usize>) {
-            self.total_matching = self.total_matching.saturating_add(1);
-            if cap.is_none_or(|limit| self.entries.len() < limit) {
-                self.entries.push(entry);
-            }
-        }
-    }
 
     let section_cap = options.max_entries_per_section;
     let mut added = StatusBucket::new();
