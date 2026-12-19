@@ -1,5 +1,5 @@
 use crate::core::diff::{
-    ComparisonWarning, DiffFileEntry, DiffStatistics, FileStatus, TreeDiff, TreeSideInfo,
+    ComparisonWarning, DiffFileEntry, FileStatus, StorageStatistics, TreeDiff, TreeSideInfo,
     WarningSeverity,
 };
 use crate::core::export::common::{
@@ -301,6 +301,8 @@ pub fn write_diff_json<W: Write>(
         options: &'a JsonExportOptions,
         query_lower: Option<&'a str>,
         ext_lower: Option<&'a str>,
+        precollected: Option<Vec<&'a DiffFileEntry>>,
+        precounted_truncated: usize,
         stats: RefCell<JsonExportStats>,
     }
 
@@ -309,36 +311,17 @@ pub fn write_diff_json<W: Write>(
         where
             S: serde::Serializer,
         {
-            let mut seq = serializer.serialize_seq(None)?;
-            let mut stats = self.stats.borrow_mut();
-
-            for entry in self.diff.iter_files() {
-                let file_status = entry.status();
-                let include_status = match file_status {
-                    FileStatus::Added => self.options.include_added,
-                    FileStatus::Modified => self.options.include_modified,
-                    FileStatus::Removed => self.options.include_removed,
-                    FileStatus::Error => self.options.include_errors,
-                    FileStatus::Unchanged => self.options.include_unchanged,
-                };
-                if !include_status {
-                    continue;
-                }
-                if !entry_matches_filters(entry, self.query_lower, self.ext_lower) {
-                    continue;
-                }
-
-                if let Some(cap) = self.options.max_entries
-                    && stats.total_entries_written >= cap
-                {
-                    stats.truncated_entries = stats.truncated_entries.saturating_add(1);
-                    continue;
-                }
-
-                let payload = build_entry_payload(self.diff, entry, self.options);
+            fn serialize_entry<S: SerializeSeq>(
+                seq: &mut S,
+                stats: &mut JsonExportStats,
+                diff: &TreeDiff,
+                entry: &DiffFileEntry,
+                options: &JsonExportOptions,
+            ) -> Result<(), S::Error> {
+                let payload = build_entry_payload(diff, entry, options);
                 seq.serialize_element(&payload)?;
                 stats.total_entries_written = stats.total_entries_written.saturating_add(1);
-                match file_status {
+                match entry.status() {
                     FileStatus::Added => {
                         stats.added_written = stats.added_written.saturating_add(1);
                     }
@@ -355,6 +338,42 @@ pub fn write_diff_json<W: Write>(
                         stats.unchanged_written = stats.unchanged_written.saturating_add(1);
                     }
                 }
+                Ok(())
+            }
+
+            let mut seq = serializer.serialize_seq(self.precollected.as_ref().map(Vec::len))?;
+            let mut stats = self.stats.borrow_mut();
+
+            if let Some(entries) = self.precollected.as_deref() {
+                for &entry in entries {
+                    serialize_entry(&mut seq, &mut stats, self.diff, entry, self.options)?;
+                }
+                stats.truncated_entries = self.precounted_truncated;
+            } else {
+                for entry in self.diff.iter_files() {
+                    let include_status = match entry.status() {
+                        FileStatus::Added => self.options.include_added,
+                        FileStatus::Modified => self.options.include_modified,
+                        FileStatus::Removed => self.options.include_removed,
+                        FileStatus::Error => self.options.include_errors,
+                        FileStatus::Unchanged => self.options.include_unchanged,
+                    };
+                    if !include_status {
+                        continue;
+                    }
+                    if !entry_matches_filters(entry, self.query_lower, self.ext_lower) {
+                        continue;
+                    }
+
+                    if let Some(cap) = self.options.max_entries
+                        && stats.total_entries_written >= cap
+                    {
+                        stats.truncated_entries = stats.truncated_entries.saturating_add(1);
+                        continue;
+                    }
+
+                    serialize_entry(&mut seq, &mut stats, self.diff, entry, self.options)?;
+                }
             }
 
             seq.end()
@@ -365,30 +384,47 @@ pub fn write_diff_json<W: Write>(
     let query_lower = normalize_query(options.query.as_deref());
     let ext_lower = normalize_extension(options.extension.as_deref());
 
-    // Only pre-count truncated entries when `metadata` precedes `entries` AND `max_entries` is set
-    // (zero payload allocations). Without `max_entries`, `truncated_entries` is always `0`.
-    let precounted_truncated = if let (true, Some(cap)) =
-        (options.include_metadata, options.max_entries)
-    {
-        let mut matching = 0usize;
+    // Combine storage summary aggregation and capped entry collection into a single tree walk
+    // whenever either `include_summary` or (`include_metadata` + `max_entries`) requires
+    // pre-entry information. When `max_entries` is set, the capped references are reused directly
+    // during serialization so only 1 tree walk is performed in total.
+    let need_prepass = options.include_summary || (options.include_metadata && options.max_entries.is_some());
+    let mut storage = StorageStatistics::default();
+    let mut precollected: Option<Vec<&DiffFileEntry>> = None;
+    let mut precounted_truncated = 0usize;
+
+    if need_prepass {
+        let mut capped_entries = options
+            .max_entries
+            .map(|cap| Vec::with_capacity(cap.min(1024)));
+
         for entry in diff.iter_files() {
-            let include_status = match entry.status() {
-                FileStatus::Added => options.include_added,
-                FileStatus::Modified => options.include_modified,
-                FileStatus::Removed => options.include_removed,
-                FileStatus::Error => options.include_errors,
-                FileStatus::Unchanged => options.include_unchanged,
-            };
-            if include_status
-                && entry_matches_filters(entry, query_lower.as_deref(), ext_lower.as_deref())
-            {
-                matching = matching.saturating_add(1);
+            if options.include_summary {
+                storage.record_file(entry);
+            }
+
+            if let (Some(cap), Some(buf)) = (options.max_entries, capped_entries.as_mut()) {
+                let include_status = match entry.status() {
+                    FileStatus::Added => options.include_added,
+                    FileStatus::Modified => options.include_modified,
+                    FileStatus::Removed => options.include_removed,
+                    FileStatus::Error => options.include_errors,
+                    FileStatus::Unchanged => options.include_unchanged,
+                };
+                if include_status
+                    && entry_matches_filters(entry, query_lower.as_deref(), ext_lower.as_deref())
+                {
+                    if buf.len() < cap {
+                        buf.push(entry);
+                    } else {
+                        precounted_truncated = precounted_truncated.saturating_add(1);
+                    }
+                }
             }
         }
-        matching.saturating_sub(cap)
-    } else {
-        0
-    };
+
+        precollected = capped_entries;
+    }
 
     let (warnings, warnings_written) = if options.include_warnings {
         let list: Vec<JsonWarningPayload<'_>> = diff
@@ -450,13 +486,15 @@ pub fn write_diff_json<W: Write>(
 
     let summary = options
         .include_summary
-        .then(|| build_summary_payload(&diff.statistics()));
+        .then(|| build_summary_payload(diff, storage));
 
     let streaming_entries = StreamingJsonEntries {
         diff,
         options,
         query_lower: query_lower.as_deref(),
         ext_lower: ext_lower.as_deref(),
+        precollected,
+        precounted_truncated,
         stats: RefCell::new(JsonExportStats {
             warnings_written,
             ..JsonExportStats::default()
@@ -497,10 +535,9 @@ fn build_side_info<'a>(label: Option<&'a str>, info: &'a TreeSideInfo) -> JsonSi
     }
 }
 
-fn build_summary_payload(diff_stats: &DiffStatistics) -> JsonSummaryPayload {
-    let files = diff_stats.files;
-    let dirs = diff_stats.directories;
-    let storage = diff_stats.storage;
+fn build_summary_payload(diff: &TreeDiff, storage: StorageStatistics) -> JsonSummaryPayload {
+    let files = diff.root().status_counts();
+    let dirs = diff.root().directory_status_counts();
     let total_files = files.added + files.modified + files.removed + files.unchanged + files.error;
 
     JsonSummaryPayload {
@@ -511,7 +548,7 @@ fn build_summary_payload(diff_stats: &DiffStatistics) -> JsonSummaryPayload {
             unchanged: files.unchanged,
             error: files.error,
             total_files,
-            total_changes: diff_stats.total_file_changes,
+            total_changes: files.changed_total(),
         },
         directories: JsonDirectoryCountsPayload {
             added: dirs.added,
@@ -519,7 +556,7 @@ fn build_summary_payload(diff_stats: &DiffStatistics) -> JsonSummaryPayload {
             removed: dirs.removed,
             unchanged: dirs.unchanged,
             error: dirs.error,
-            total_affected: diff_stats.total_affected_directories,
+            total_affected: dirs.changed_total(),
         },
         storage: JsonStoragePayload {
             left_total_bytes: storage.left_total_bytes,

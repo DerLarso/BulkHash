@@ -1059,7 +1059,9 @@
     if (pendingScrollPersist !== null) {
       const { id, scrollTop: top } = pendingScrollPersist;
       pendingScrollPersist = null;
-      persistTreeState(id, { scrollTop: top });
+      if (workspace.loadedDiffs.some((d) => d.diff_id === id)) {
+        persistTreeState(id, { scrollTop: top });
+      }
     }
   }
 

@@ -396,7 +396,9 @@
     if (pendingScrollPersist !== null) {
       const { id, scrollTop: top } = pendingScrollPersist;
       pendingScrollPersist = null;
-      persistTreeState(id, { scrollTop: top });
+      if (workspace.loadedSnapshots.some((s) => s.snapshot_id === id)) {
+        persistTreeState(id, { scrollTop: top });
+      }
     }
   }
 

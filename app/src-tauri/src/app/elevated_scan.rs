@@ -70,7 +70,6 @@ enum WorkerMessage {
         snapshot: ScanProgressSnapshot,
     },
     Completed {
-        tree: DirectoryNode,
         total_size: u64,
         ignored_count: usize,
         hidden_skipped_count: usize,
@@ -150,6 +149,23 @@ fn write_worker_message(
 ) -> io::Result<()> {
     let mut guard = out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     serde_json::to_writer(&mut *guard, msg).map_err(io::Error::other)?;
+    guard.write_all(b"\n")?;
+    guard.flush()
+}
+
+/// Writes a `Completed` header line followed immediately by the iteratively serialized
+/// [`DirectoryNode`] JSON line under the same stdout lock so trees deeper than
+/// `MAX_SERDE_RECURSION_DEPTH` (up to `MAX_DIRECTORY_TREE_DEPTH`) are transmitted without stack
+/// recursion or line interleaving.
+fn write_worker_completed_with_tree(
+    out: &Mutex<BufWriter<io::Stdout>>,
+    completed: &WorkerMessage,
+    tree: &DirectoryNode,
+) -> io::Result<()> {
+    let mut guard = out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    serde_json::to_writer(&mut *guard, completed).map_err(io::Error::other)?;
+    guard.write_all(b"\n")?;
+    tree.write_json_to(&mut *guard).map_err(io::Error::other)?;
     guard.write_all(b"\n")?;
     guard.flush()
 }
@@ -282,7 +298,7 @@ pub fn run_worker_main() -> ExitCode {
 
     let scan_result = scanner.start_hash(request.path);
 
-    let outcome: Result<WorkerMessage, BulkHashError> = match scan_result {
+    let outcome: Result<(WorkerMessage, DirectoryNode), BulkHashError> = match scan_result {
         Ok(()) => match control.checkpoint() {
             Ok(()) => {
                 control.set_phase(ScanProgressPhase::Finalizing);
@@ -297,15 +313,17 @@ pub fn run_worker_main() -> ExitCode {
                     u64::try_from(scanner.get_hash_time().as_millis()).unwrap_or(u64::MAX);
                 drop(scanner);
 
-                Ok(WorkerMessage::Completed {
+                Ok((
+                    WorkerMessage::Completed {
+                        total_size,
+                        ignored_count,
+                        hidden_skipped_count,
+                        paused_ms,
+                        files_counted,
+                        hash_time_ms,
+                    },
                     tree,
-                    total_size,
-                    ignored_count,
-                    hidden_skipped_count,
-                    paused_ms,
-                    files_counted,
-                    hash_time_ms,
-                })
+                ))
             }
             Err(err) => Err(err),
         },
@@ -317,8 +335,8 @@ pub fn run_worker_main() -> ExitCode {
     let _ = progress_thread.join();
 
     match outcome {
-        Ok(completed) => {
-            if write_worker_message(&stdout, &completed).is_err() {
+        Ok((completed, tree)) => {
+            if write_worker_completed_with_tree(&stdout, &completed, &tree).is_err() {
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
@@ -498,7 +516,6 @@ pub fn run_elevated_directory_scan(
                             control_for_reader.apply_progress_snapshot(&snapshot);
                         }
                         WorkerMessage::Completed {
-                            tree,
                             total_size,
                             ignored_count,
                             hidden_skipped_count,
@@ -506,15 +523,46 @@ pub fn run_elevated_directory_scan(
                             files_counted,
                             hash_time_ms,
                         } => {
-                            outcome = Some(Ok(ElevatedScanOutput {
-                                tree,
-                                total_size,
-                                ignored_count,
-                                hidden_skipped_count,
-                                paused_time: Duration::from_millis(paused_ms),
-                                files_counted,
-                                hash_time: Duration::from_millis(hash_time_ms),
-                            }));
+                            let mut tree_line = String::new();
+                            match read_line_limited(
+                                &mut reader,
+                                &mut tree_line,
+                                MAX_WORKER_RESPONSE_LINE_BYTES,
+                            ) {
+                                Ok(0) => {
+                                    outcome = Some(Err(BulkHashError::Io {
+                                        path: None,
+                                        source: io::Error::new(
+                                            io::ErrorKind::UnexpectedEof,
+                                            "elevated scan worker closed stdout before sending tree payload",
+                                        ),
+                                    }));
+                                }
+                                Ok(_) => match DirectoryNode::from_json_slice(
+                                    tree_line.trim().as_bytes(),
+                                ) {
+                                    Ok(tree) => {
+                                        outcome = Some(Ok(ElevatedScanOutput {
+                                            tree,
+                                            total_size,
+                                            ignored_count,
+                                            hidden_skipped_count,
+                                            paused_time: Duration::from_millis(paused_ms),
+                                            files_counted,
+                                            hash_time: Duration::from_millis(hash_time_ms),
+                                        }));
+                                    }
+                                    Err(err) => {
+                                        outcome = Some(Err(BulkHashError::JsonError(err)));
+                                    }
+                                },
+                                Err(err) => {
+                                    outcome = Some(Err(BulkHashError::Io {
+                                        path: None,
+                                        source: err,
+                                    }));
+                                }
+                            }
                             break;
                         }
                         WorkerMessage::Cancelled => {
