@@ -72,6 +72,78 @@ const MAX_VISIBLE_TOASTS = 5;
 
 let nextToastSeq = 1;
 
+function activeScansEqual(a: ActiveScanSummary[], b: ActiveScanSummary[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.job_id !== y.job_id ||
+      x.state !== y.state ||
+      x.phase !== y.phase ||
+      x.files_discovered !== y.files_discovered ||
+      x.files_completed !== y.files_completed ||
+      x.files_failed !== y.files_failed ||
+      x.bytes_total !== y.bytes_total ||
+      x.bytes_hashed !== y.bytes_hashed ||
+      x.current_file !== y.current_file
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function loadedSnapshotsEqual(a: LoadedSnapshotSummary[], b: LoadedSnapshotSummary[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.snapshot_id !== y.snapshot_id ||
+      x.source_path !== y.source_path ||
+      x.opened_at_utc !== y.opened_at_utc ||
+      x.files_hashed !== y.files_hashed ||
+      x.total_size !== y.total_size ||
+      x.algorithm !== y.algorithm ||
+      x.encrypted !== y.encrypted ||
+      x.compression_level !== y.compression_level ||
+      x.version !== y.version ||
+      x.was_migrated !== y.was_migrated
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function loadedDiffsEqual(a: LoadedDiffSummary[], b: LoadedDiffSummary[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.diff_id !== y.diff_id ||
+      x.created_at_utc !== y.created_at_utc ||
+      x.left_label !== y.left_label ||
+      x.right_label !== y.right_label ||
+      x.is_identical !== y.is_identical ||
+      x.truncated !== y.truncated ||
+      x.root_status !== y.root_status ||
+      x.warning_count !== y.warning_count ||
+      x.critical_warning_count !== y.critical_warning_count ||
+      x.file_counts.added !== y.file_counts.added ||
+      x.file_counts.removed !== y.file_counts.removed ||
+      x.file_counts.modified !== y.file_counts.modified ||
+      x.file_counts.unchanged !== y.file_counts.unchanged ||
+      x.file_counts.error !== y.file_counts.error
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Reactive workspace store managing live scan progress, loaded backend sessions
  * (snapshots & diffs), active selections, and transient UI toast notifications.
@@ -99,9 +171,6 @@ export class WorkspaceStore {
 
   #toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
   #snapshotOpenHandler: SnapshotOpenHandler | null = null;
-  #lastActiveScansJson = "[]";
-  #lastLoadedSnapshotsJson = "[]";
-  #lastLoadedDiffsJson = "[]";
 
   readonly hasActiveScans = $derived(
     this.activeScans.length > 0 ||
@@ -123,21 +192,15 @@ export class WorkspaceStore {
 
   /** Synchronizes session summaries from a fresh `get_app_status` response. */
   syncFromAppStatus(status: AppStatus): void {
-    const nextActiveScansJson = JSON.stringify(status.active_scans);
-    if (nextActiveScansJson !== this.#lastActiveScansJson) {
-      this.#lastActiveScansJson = nextActiveScansJson;
+    if (!activeScansEqual(this.activeScans, status.active_scans)) {
       this.activeScans = status.active_scans;
     }
 
-    const nextSnapshotsJson = JSON.stringify(status.loaded_snapshots);
-    if (nextSnapshotsJson !== this.#lastLoadedSnapshotsJson) {
-      this.#lastLoadedSnapshotsJson = nextSnapshotsJson;
+    if (!loadedSnapshotsEqual(this.loadedSnapshots, status.loaded_snapshots)) {
       this.loadedSnapshots = status.loaded_snapshots;
     }
 
-    const nextDiffsJson = JSON.stringify(status.loaded_diffs);
-    if (nextDiffsJson !== this.#lastLoadedDiffsJson) {
-      this.#lastLoadedDiffsJson = nextDiffsJson;
+    if (!loadedDiffsEqual(this.loadedDiffs, status.loaded_diffs)) {
       this.loadedDiffs = status.loaded_diffs;
     }
 

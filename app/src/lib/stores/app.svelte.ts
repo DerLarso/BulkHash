@@ -18,7 +18,11 @@ import {
 import { isTerminalScanPhase, type AppInfo, type AppStatus } from "../types";
 import type { AppSection, BackendConnectionState } from "../types/ui";
 import type { SettingsStore } from "./settings.svelte";
-import { TELEMETRY_SAMPLE_INTERVAL_MS, type TelemetryStore } from "./telemetry.svelte";
+import {
+  TELEMETRY_IDLE_INTERVAL_MS,
+  TELEMETRY_SAMPLE_INTERVAL_MS,
+  type TelemetryStore,
+} from "./telemetry.svelte";
 import type { WorkspaceStore } from "./workspace.svelte";
 
 /**
@@ -52,7 +56,8 @@ export class AppStore {
   #unlisteners: UnlistenFn[] = [];
   #destroyed = false;
   #bootstrapInFlight: Promise<void> | null = null;
-  #pollTimer: ReturnType<typeof setInterval> | null = null;
+  #pollTimer: ReturnType<typeof setTimeout> | null = null;
+  #currentPollIntervalMs: number | null = null;
   #visibilityListener: (() => void) | null = null;
 
   constructor(settings: SettingsStore, workspace: WorkspaceStore, telemetry: TelemetryStore) {
@@ -63,7 +68,14 @@ export class AppStore {
 
   /** Navigates to one of the top-level application sections. */
   navigate(section: AppSection): void {
+    const prev = this.activeSection;
     this.activeSection = section;
+    if (prev !== section && this.isReady && !this.#destroyed) {
+      if (section === "monitor") {
+        void this.refreshStatus();
+      }
+      this.#syncPollingCadence();
+    }
   }
 
   /** Restores the persisted sidebar collapsed state from `localStorage`. */
@@ -220,6 +232,7 @@ export class AppStore {
       }),
       onScanProgress((event) => {
         this.#workspace.applyScanProgress(event);
+        this.#syncPollingCadence();
         if (isTerminalScanPhase(event.phase)) {
           void this.refreshStatus();
         }
@@ -248,26 +261,61 @@ export class AppStore {
     }
   }
 
-  #startStatusPolling(intervalMs = TELEMETRY_SAMPLE_INTERVAL_MS): void {
+  #desiredPollIntervalMs(): number {
+    if (this.activeSection === "monitor" || this.#workspace.hasActiveScans) {
+      return TELEMETRY_SAMPLE_INTERVAL_MS;
+    }
+    return TELEMETRY_IDLE_INTERVAL_MS;
+  }
+
+  #scheduleNextPoll(): void {
+    if (this.#destroyed || typeof window === "undefined") {
+      return;
+    }
+    if (this.#pollTimer !== null) {
+      clearTimeout(this.#pollTimer);
+      this.#pollTimer = null;
+    }
+    const intervalMs = this.#desiredPollIntervalMs();
+    this.#currentPollIntervalMs = intervalMs;
+    this.#pollTimer = setTimeout(() => {
+      this.#pollTimer = null;
+      if (this.#destroyed || !this.isReady) {
+        return;
+      }
+      if (typeof document === "undefined" || !document.hidden) {
+        void this.refreshStatus().finally(() => {
+          this.#scheduleNextPoll();
+        });
+      } else {
+        this.#scheduleNextPoll();
+      }
+    }, intervalMs);
+  }
+
+  #syncPollingCadence(): void {
+    if (this.#destroyed || !this.isReady || typeof window === "undefined") {
+      return;
+    }
+    const desired = this.#desiredPollIntervalMs();
+    if (this.#currentPollIntervalMs !== desired) {
+      this.#scheduleNextPoll();
+    }
+  }
+
+  #startStatusPolling(): void {
     this.#stopStatusPolling();
     if (typeof window === "undefined") {
       return;
     }
 
-    this.#pollTimer = setInterval(() => {
-      if (this.#destroyed || !this.isReady) {
-        return;
-      }
-      if (typeof document !== "undefined" && document.hidden) {
-        return;
-      }
-      void this.refreshStatus();
-    }, intervalMs);
+    this.#scheduleNextPoll();
 
     if (typeof document !== "undefined") {
       this.#visibilityListener = () => {
         if (!document.hidden && !this.#destroyed && this.isReady) {
           void this.refreshStatus();
+          this.#scheduleNextPoll();
         }
       };
       document.addEventListener("visibilitychange", this.#visibilityListener);
@@ -276,9 +324,10 @@ export class AppStore {
 
   #stopStatusPolling(): void {
     if (this.#pollTimer !== null) {
-      clearInterval(this.#pollTimer);
+      clearTimeout(this.#pollTimer);
       this.#pollTimer = null;
     }
+    this.#currentPollIntervalMs = null;
     if (typeof document !== "undefined" && this.#visibilityListener) {
       document.removeEventListener("visibilitychange", this.#visibilityListener);
     }

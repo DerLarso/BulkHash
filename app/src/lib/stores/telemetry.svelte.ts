@@ -7,6 +7,9 @@ export const TELEMETRY_WINDOW_SECONDS = 60;
 /** Sampling cadence in milliseconds (`0.5s` -> 122 buffered points for smooth `-60s..0s` glide). */
 export const TELEMETRY_SAMPLE_INTERVAL_MS = 500;
 
+/** Reduced polling cadence when idle (no active scan and Monitor view is not open). */
+export const TELEMETRY_IDLE_INTERVAL_MS = 3_000;
+
 /**
  * Maximum number of points stored in the 60-second rolling buffer
  * (+2 extra points cover the 1-interval smooth lookahead and left-edge clip).
