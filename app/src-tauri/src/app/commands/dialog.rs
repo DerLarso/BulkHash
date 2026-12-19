@@ -436,17 +436,9 @@ fn path_buf_to_validated_string(path: &Path) -> Result<String, BulkHashError> {
 }
 
 fn has_matching_extension(path: &Path, expected_lower: &str) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            if ext.is_ascii() && expected_lower.is_ascii() {
-                ext.eq_ignore_ascii_case(expected_lower)
-            } else {
-                ext.chars()
-                    .flat_map(char::to_lowercase)
-                    .eq(expected_lower.chars())
-            }
-        })
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| crate::app::commands::file_matches_extension(name, expected_lower))
 }
 
 /// Strictly validates a folder returned by [`pick_folder`]: it must exist and be a real directory.

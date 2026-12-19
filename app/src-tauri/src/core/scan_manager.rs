@@ -836,10 +836,7 @@ impl ScanManager {
 
         if cfg!(target_os = "windows")
             && let Some(name) = child_name.to_str()
-            && (name.eq_ignore_ascii_case("pagefile.sys")
-                || name.eq_ignore_ascii_case("hiberfil.sys")
-                || name.eq_ignore_ascii_case("swapfile.sys")
-                || name.eq_ignore_ascii_case("dumpstack.log.tmp"))
+            && crate::core::hidden_filter::is_windows_excluded_system_file(name)
         {
             return true;
         }
@@ -866,10 +863,7 @@ impl ScanManager {
 
         if cfg!(target_os = "windows")
             && let Some(name) = check_path.file_name().and_then(|n| n.to_str())
-            && (name.eq_ignore_ascii_case("pagefile.sys")
-                || name.eq_ignore_ascii_case("hiberfil.sys")
-                || name.eq_ignore_ascii_case("swapfile.sys")
-                || name.eq_ignore_ascii_case("dumpstack.log.tmp"))
+            && crate::core::hidden_filter::is_windows_excluded_system_file(name)
         {
             return true;
         }

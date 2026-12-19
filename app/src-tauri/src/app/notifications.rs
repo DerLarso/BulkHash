@@ -1042,11 +1042,7 @@ pub fn parse_action_performed(performed: &ActionPerformed) -> NotificationAction
 /// Brings the primary `BulkHash` desktop window back to the foreground (best-effort) when the user
 /// clicks an OS notification.
 pub fn focus_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::app::file_association::focus_main_window(app);
 }
 
 /// Registers the `tauri-plugin-notification` action handler during app setup so clicking a desktop

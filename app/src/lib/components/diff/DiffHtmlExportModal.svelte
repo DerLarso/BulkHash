@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import {
     buildSuggestedHtmlFileName,
     exportDiffHtml,
@@ -19,7 +19,9 @@
     MarkdownExportLocale,
   } from "../../types";
   import { getBaseName } from "../../utils/paths";
-  import { Badge, Button, Card, RevealInExplorerButton } from "../ui";
+  import { Badge } from "../ui";
+  import DiffExportModalShell from "./DiffExportModalShell.svelte";
+  import DiffExportStatusPills from "./DiffExportStatusPills.svelte";
   import type { MarkdownExportFilterContext } from "./DiffMarkdownExportModal.svelte";
 
   interface Props {
@@ -35,7 +37,7 @@
 
   let { diff, filterContext = null, onChangeFormat, onClose }: Props = $props();
 
-  const { i18n, settings, shortcuts, workspace } = getAppStores();
+  const { i18n, settings, workspace } = getAppStores();
 
   const leftName = $derived(
     getBaseName(diff.left_label?.trim() || diff.left_root_name) || diff.left_root_name,
@@ -293,21 +295,6 @@
     }
   }
 
-  function handleBackdropClick(event: MouseEvent) {
-    if (event.target === event.currentTarget && !exporting) {
-      onClose();
-    }
-  }
-
-  onMount(() => {
-    return shortcuts.bind("action.cancel", () => {
-      if (!exporting) {
-        onClose();
-      }
-      return true;
-    });
-  });
-
   onDestroy(() => {
     previewEpoch += 1;
     if (previewDebounceTimer !== null) {
@@ -316,35 +303,37 @@
   });
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="export-backdrop" onclick={handleBackdropClick}>
-  <div
-    class="export-modal"
-    role="dialog"
-    aria-modal="true"
-    aria-label={i18n.t("diff.htmlExport.modalAria")}
-  >
-    <Card
-      title={i18n.t("diff.htmlExport.modalTitle")}
-      subtitle={`${leftName} → ${rightName}`}
-    >
-      {#snippet actions()}
-        <div class="header-actions">
-          {#if onChangeFormat}
-            <Button variant="ghost" size="sm" disabled={exporting} onclick={onChangeFormat}>
-              ← {i18n.t("diff.export.changeFormat")}
-            </Button>
-          {/if}
-          <Button variant="ghost" size="sm" disabled={exporting} onclick={onClose}>
-            {i18n.t("common.close")}
-          </Button>
-        </div>
-      {/snippet}
-
-      <div class="export-layout">
-        <div class="config-column">
-          <div class="field-group">
+<DiffExportModalShell
+  ariaLabel={i18n.t("diff.htmlExport.modalAria")}
+  title={i18n.t("diff.htmlExport.modalTitle")}
+  subtitle={`${leftName} → ${rightName}`}
+  {exporting}
+  saveDisabled={!canExport}
+  saveIcon={encryptReport ? "lock" : "download"}
+  saveLabel={exporting
+    ? encryptReport
+      ? i18n.t("diff.htmlExport.savingEncrypted")
+      : i18n.t("diff.htmlExport.saving")
+    : encryptReport
+      ? i18n.t("diff.htmlExport.saveEncryptedAction")
+      : i18n.t("diff.htmlExport.saveAction")}
+  {lastSavedPath}
+  lastSavedTitleSuffix={lastSavedStats?.encrypted
+    ? i18n.t("diff.htmlExport.encryptedBadge")
+    : null}
+  lastSavedMeta={lastSavedStats
+    ? i18n.t("diff.export.previewStats", {
+        entries: i18n.formatNumber(lastSavedStats.total_entries_written),
+        size: i18n.formatBytes(lastSavedStats.bytes_written),
+      })
+    : null}
+  maxWidth={1120}
+  {onClose}
+  {onChangeFormat}
+  onSave={() => void handleSaveHtml()}
+>
+  {#snippet config()}
+    <div class="field-group">
             <label class="field-label" for="html-export-title">
               {i18n.t("diff.export.titleLabel")}
             </label>
@@ -435,58 +424,14 @@
 
           <div class="field-group">
             <span class="field-label">{i18n.t("diff.export.statusesLabel")}</span>
-            <div class="status-pill-grid">
-              <button
-                type="button"
-                class="status-pill tone-added"
-                class:is-active={includeAdded}
-                aria-pressed={includeAdded}
-                onclick={() => (includeAdded = !includeAdded)}
-              >
-                <span>+ {i18n.t("diff.summary.added")}</span>
-                <span class="pill-count mono">{i18n.formatNumber(diff.file_counts.added)}</span>
-              </button>
-              <button
-                type="button"
-                class="status-pill tone-modified"
-                class:is-active={includeModified}
-                aria-pressed={includeModified}
-                onclick={() => (includeModified = !includeModified)}
-              >
-                <span>~ {i18n.t("diff.summary.modified")}</span>
-                <span class="pill-count mono">{i18n.formatNumber(diff.file_counts.modified)}</span>
-              </button>
-              <button
-                type="button"
-                class="status-pill tone-removed"
-                class:is-active={includeRemoved}
-                aria-pressed={includeRemoved}
-                onclick={() => (includeRemoved = !includeRemoved)}
-              >
-                <span>− {i18n.t("diff.summary.removed")}</span>
-                <span class="pill-count mono">{i18n.formatNumber(diff.file_counts.removed)}</span>
-              </button>
-              <button
-                type="button"
-                class="status-pill tone-error"
-                class:is-active={includeErrors}
-                aria-pressed={includeErrors}
-                onclick={() => (includeErrors = !includeErrors)}
-              >
-                <span>! {i18n.t("diff.summary.error")}</span>
-                <span class="pill-count mono">{i18n.formatNumber(diff.file_counts.error)}</span>
-              </button>
-              <button
-                type="button"
-                class="status-pill tone-unchanged"
-                class:is-active={includeUnchanged}
-                aria-pressed={includeUnchanged}
-                onclick={() => (includeUnchanged = !includeUnchanged)}
-              >
-                <span>= {i18n.t("diff.summary.unchanged")}</span>
-                <span class="pill-count mono">{i18n.formatNumber(diff.file_counts.unchanged)}</span>
-              </button>
-            </div>
+            <DiffExportStatusPills
+              counts={diff.file_counts}
+              bind:includeAdded
+              bind:includeModified
+              bind:includeRemoved
+              bind:includeErrors
+              bind:includeUnchanged
+            />
             {#if !anyStatusSelected}
               <p class="field-hint">{i18n.t("diff.export.noStatusSelectedHint")}</p>
             {/if}
@@ -646,9 +591,9 @@
               </div>
             {/if}
           </div>
-        </div>
+  {/snippet}
 
-        <div class="preview-column">
+  {#snippet preview()}
           <div class="preview-header">
             <div class="preview-heading-row">
               <span class="field-label">{i18n.t("diff.export.previewHeading")}</span>
@@ -697,133 +642,10 @@
               </p>
             {/if}
           {/if}
-        </div>
-      </div>
-
-      {#if lastSavedPath}
-        <div class="saved-banner" role="status">
-          <div class="saved-banner-info">
-            <span class="saved-banner-label">
-              {i18n.t("diff.export.savedBannerTitle")}
-              {#if lastSavedStats?.encrypted}
-                · {i18n.t("diff.htmlExport.encryptedBadge")}
-              {/if}
-            </span>
-            <code class="saved-banner-path mono" title={lastSavedPath}>{lastSavedPath}</code>
-            {#if lastSavedStats}
-              <span class="saved-banner-meta mono">
-                {i18n.t("diff.export.previewStats", {
-                  entries: i18n.formatNumber(lastSavedStats.total_entries_written),
-                  size: i18n.formatBytes(lastSavedStats.bytes_written),
-                })}
-              </span>
-            {/if}
-          </div>
-          <RevealInExplorerButton path={lastSavedPath} variant="button" />
-        </div>
-      {/if}
-
-      <div class="modal-footer">
-        <Button variant="secondary" size="sm" disabled={exporting} onclick={onClose}>
-          {i18n.t("common.close")}
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={!canExport}
-          onclick={() => void handleSaveHtml()}
-        >
-          {#if encryptReport}
-            <svg
-              class="btn-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            </svg>
-          {:else}
-            <svg
-              class="btn-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" x2="12" y1="15" y2="3" />
-            </svg>
-          {/if}
-          <span>
-            {#if exporting}
-              {encryptReport
-                ? i18n.t("diff.htmlExport.savingEncrypted")
-                : i18n.t("diff.htmlExport.saving")}
-            {:else}
-              {encryptReport
-                ? i18n.t("diff.htmlExport.saveEncryptedAction")
-                : i18n.t("diff.htmlExport.saveAction")}
-            {/if}
-          </span>
-        </Button>
-      </div>
-    </Card>
-  </div>
-</div>
+  {/snippet}
+</DiffExportModalShell>
 
 <style>
-  .export-backdrop {
-    position: fixed;
-    inset: var(--active-titlebar-height, 0px) 0 0 0;
-    z-index: 75;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-5);
-    background-color: color-mix(in srgb, var(--bg-canvas) 58%, transparent);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    animation: export-fade-in 140ms ease;
-  }
-
-  .export-modal {
-    width: 100%;
-    max-width: 1120px;
-    max-height: calc(100vh - var(--active-titlebar-height, 0px) - var(--space-10));
-    overflow-y: auto;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-md);
-    animation: export-scale-in 160ms cubic-bezier(0.2, 0, 0, 1);
-  }
-
-  .header-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-  }
-
-  .export-layout {
-    display: grid;
-    grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
-    gap: var(--space-5);
-    align-items: start;
-  }
-
-  .config-column {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-  }
-
   .inline-pair {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -911,75 +733,6 @@
     color: var(--text-primary);
     font-weight: 600;
     box-shadow: var(--shadow-xs);
-  }
-
-  .status-pill-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 9px;
-    border-radius: var(--radius-full);
-    border: 1px solid var(--border-default);
-    background-color: var(--bg-subtle);
-    color: var(--text-muted);
-    font-size: var(--text-xs);
-    font-weight: 500;
-    opacity: 0.65;
-    transition:
-      background-color var(--transition-fast),
-      border-color var(--transition-fast),
-      color var(--transition-fast),
-      opacity var(--transition-fast);
-  }
-
-  .status-pill:hover {
-    opacity: 0.92;
-  }
-
-  .status-pill.is-active {
-    opacity: 1;
-    font-weight: 600;
-  }
-
-  .status-pill.tone-added.is-active {
-    background-color: var(--tone-success-bg);
-    border-color: var(--tone-success-border);
-    color: var(--tone-success);
-  }
-
-  .status-pill.tone-modified.is-active {
-    background-color: var(--tone-warning-bg);
-    border-color: var(--tone-warning-border);
-    color: var(--tone-warning);
-  }
-
-  .status-pill.tone-removed.is-active {
-    background-color: var(--tone-danger-bg);
-    border-color: var(--tone-danger-border);
-    color: var(--tone-danger);
-  }
-
-  .status-pill.tone-error.is-active {
-    background-color: var(--tone-danger-bg);
-    border-color: var(--tone-danger-border);
-    color: var(--tone-danger);
-  }
-
-  .status-pill.tone-unchanged.is-active {
-    background-color: var(--tone-neutral-bg);
-    border-color: var(--tone-neutral-border);
-    color: var(--tone-neutral);
-  }
-
-  .pill-count {
-    font-size: 0.7rem;
-    opacity: 0.85;
   }
 
   .filter-box {
@@ -1130,13 +883,6 @@
     font-weight: 500;
   }
 
-  .preview-column {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
   .preview-header {
     display: flex;
     align-items: center;
@@ -1210,96 +956,9 @@
     color: var(--text-muted);
   }
 
-  .saved-banner {
-    margin-top: var(--space-4);
-    padding: var(--space-3);
-    border-radius: var(--radius-md);
-    border: 1px solid var(--tone-success-border);
-    background-color: var(--tone-success-bg);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-  }
-
-  .saved-banner-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    flex: 1 1 auto;
-  }
-
-  .saved-banner-label {
-    font-size: 0.72rem;
-    font-weight: 600;
-    color: var(--tone-success);
-  }
-
-  .saved-banner-path {
-    font-size: var(--text-xs);
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .saved-banner-meta {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-  }
-
-  .modal-footer {
-    margin-top: var(--space-4);
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--border-subtle);
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--space-2);
-  }
-
-  .btn-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-  }
-
   @media (max-width: 860px) {
-    .export-layout {
-      grid-template-columns: 1fr;
-    }
-
     .preview-frame-wrap {
       height: 360px;
-    }
-  }
-
-  @keyframes export-fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-
-  @keyframes export-scale-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .export-backdrop,
-    .export-modal {
-      animation: none;
     }
   }
 </style>

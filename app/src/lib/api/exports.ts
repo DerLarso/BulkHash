@@ -97,18 +97,7 @@ export function buildSuggestedMarkdownFileName(
   leftLabel?: string | null,
   rightLabel?: string | null,
 ): string {
-  const leftSlug = leftLabel ? sanitizeSlugSegment(leftLabel) : "";
-  const rightSlug = rightLabel ? sanitizeSlugSegment(rightLabel) : "";
-  const today = new Date().toISOString().slice(0, 10);
-
-  if (leftSlug && rightSlug && leftSlug !== rightSlug) {
-    return `changelog-${leftSlug}-to-${rightSlug}-${today}.md`;
-  }
-  const single = rightSlug || leftSlug;
-  if (single) {
-    return `changelog-${single}-${today}.md`;
-  }
-  return `changelog-${today}.md`;
+  return buildSuggestedExportFileName("changelog", "md", leftLabel, rightLabel);
 }
 
 /**
@@ -119,18 +108,7 @@ export function buildSuggestedHtmlFileName(
   leftLabel?: string | null,
   rightLabel?: string | null,
 ): string {
-  const leftSlug = leftLabel ? sanitizeSlugSegment(leftLabel) : "";
-  const rightSlug = rightLabel ? sanitizeSlugSegment(rightLabel) : "";
-  const today = new Date().toISOString().slice(0, 10);
-
-  if (leftSlug && rightSlug && leftSlug !== rightSlug) {
-    return `report-${leftSlug}-to-${rightSlug}-${today}.html`;
-  }
-  const single = rightSlug || leftSlug;
-  if (single) {
-    return `report-${single}-${today}.html`;
-  }
-  return `report-${today}.html`;
+  return buildSuggestedExportFileName("report", "html", leftLabel, rightLabel);
 }
 
 function buildSuggestedExportFileName(

@@ -1,10 +1,13 @@
 use crate::core::diff::{DiffFileEntry, EntryPresence, FileStatus, FileStatusDetail, TreeDiff};
-use crate::core::export::common::write_export_file_atomically;
+use crate::core::export::common::{
+    CountingWriter, default_true, entry_matches_filters, io_err, normalize_extension,
+    normalize_query, validate_destination_path, write_export_file_atomically,
+};
 use crate::core::io::bulk_hash_error::BulkHashError;
 use crate::core::io::directory_node::FileEntry;
 use chrono::{DateTime, SecondsFormat, Utc};
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Canonical lowercase file extension for exported `CSV` tables.
 pub const CSV_FILE_EXTENSION: &str = "csv";
@@ -46,11 +49,6 @@ impl CsvDelimiter {
             Self::Tab => '\t',
         }
     }
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-const fn default_true() -> bool {
-    true
 }
 
 /// Configuration controlling columns, formatting, Excel compatibility, and filters when exporting
@@ -148,70 +146,12 @@ pub struct CsvExportStats {
     pub bytes_written: u64,
 }
 
-struct CountingWriter<W> {
-    inner: W,
-    bytes_written: u64,
-}
-
-impl<W> CountingWriter<W> {
-    const fn new(inner: W) -> Self {
-        Self {
-            inner,
-            bytes_written: 0,
-        }
-    }
-}
-
-impl<W: Write> Write for CountingWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let written = self.inner.write(buf)?;
-        self.bytes_written = self.bytes_written.saturating_add(written as u64);
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
 /// Validates a caller-supplied destination path for saving a `CSV` export.
 ///
 /// Rejects empty/whitespace paths, NUL bytes, parent-directory (`..`) traversal segments, and any
 /// extension other than `.csv` (case-insensitive).
 pub fn validate_csv_destination_path(raw: &str) -> Result<PathBuf, BulkHashError> {
-    if raw.trim().is_empty() {
-        return Err(BulkHashError::InvalidArgument(String::from(
-            "'destination_path' must not be empty",
-        )));
-    }
-    if raw.contains('\0') {
-        return Err(BulkHashError::InvalidArgument(String::from(
-            "'destination_path' must not contain NUL bytes",
-        )));
-    }
-    let has_traversal = Path::new(raw)
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-        || raw.split(['/', '\\']).any(|segment| segment == "..");
-    if has_traversal {
-        return Err(BulkHashError::InvalidArgument(String::from(
-            "'destination_path' must not contain '..' path traversal segments",
-        )));
-    }
-
-    let path = PathBuf::from(raw);
-    let has_csv_ext = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(CSV_FILE_EXTENSION));
-    if !has_csv_ext {
-        return Err(BulkHashError::InvalidFileExtension {
-            path: raw.to_owned(),
-            expected: vec![String::from(CSV_FILE_EXTENSION)],
-        });
-    }
-
-    Ok(path)
+    validate_destination_path(raw, CSV_FILE_EXTENSION)
 }
 
 /// Renders a `CSV` diff table into an in-memory `UTF-8` [`String`] (stripped of any leading `BOM`
@@ -576,78 +516,6 @@ pub(crate) fn change_detail_code(diff: &TreeDiff, entry: &DiffFileEntry) -> &'st
 
 pub(crate) fn format_iso_utc(dt: DateTime<Utc>) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-pub(crate) fn normalize_query(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
-}
-
-pub(crate) fn normalize_extension(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim().trim_start_matches('.');
-    (!trimmed.is_empty()).then(|| trimmed.to_lowercase())
-}
-
-pub(crate) fn entry_matches_filters(
-    entry: &DiffFileEntry,
-    query_lower: Option<&str>,
-    ext_lower: Option<&str>,
-) -> bool {
-    if let Some(ext) = ext_lower {
-        let matches_ext = matches_extension(entry.name(), ext)
-            || entry
-                .left_name()
-                .is_some_and(|left_name| matches_extension(left_name, ext));
-        if !matches_ext {
-            return false;
-        }
-    }
-    if let Some(q) = query_lower {
-        let matches_q = contains_ignore_case(entry.relative_path(), q)
-            || entry
-                .left_name()
-                .is_some_and(|left_name| contains_ignore_case(left_name, q));
-        if !matches_q {
-            return false;
-        }
-    }
-    true
-}
-
-fn matches_extension(name: &str, ext_lower: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            if ext.is_ascii() && ext_lower.is_ascii() {
-                ext.eq_ignore_ascii_case(ext_lower)
-            } else {
-                ext.chars()
-                    .flat_map(char::to_lowercase)
-                    .eq(ext_lower.chars())
-            }
-        })
-}
-
-fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
-    if needle_lower.is_empty() {
-        return true;
-    }
-    if haystack.is_ascii() && needle_lower.is_ascii() {
-        let h = haystack.as_bytes();
-        let n = needle_lower.as_bytes();
-        let Some((&first, rest)) = n.split_first() else {
-            return true;
-        };
-        return h.windows(n.len()).any(|window| {
-            window[0].to_ascii_lowercase() == first && window[1..].eq_ignore_ascii_case(rest)
-        });
-    }
-    haystack.to_lowercase().contains(needle_lower)
-}
-
-fn io_err(source: io::Error) -> BulkHashError {
-    BulkHashError::Io { path: None, source }
 }
 
 #[cfg(test)]

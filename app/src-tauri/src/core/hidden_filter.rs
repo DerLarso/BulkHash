@@ -9,6 +9,22 @@ const WINDOWS_FILE_ATTRIBUTE_SYSTEM: u32 = 0x0000_0004;
 #[cfg(target_os = "macos")]
 const MACOS_UF_HIDDEN: u32 = 0x0000_8000;
 
+const WINDOWS_EXCLUDED_SYSTEM_FILES_ASCII_LOWER: &[&str] = &[
+    "pagefile.sys",
+    "hiberfil.sys",
+    "swapfile.sys",
+    "dumpstack.log.tmp",
+];
+
+/// Returns `true` if `name` matches one of the locked Windows paging/hibernation system files
+/// that cannot be read during directory scans.
+#[must_use]
+pub(crate) fn is_windows_excluded_system_file(name: &str) -> bool {
+    WINDOWS_EXCLUDED_SYSTEM_FILES_ASCII_LOWER
+        .iter()
+        .any(|&candidate| name.eq_ignore_ascii_case(candidate))
+}
+
 const KNOWN_SYSTEM_NAMES_ASCII_LOWER: &[&str] = &[
     // Windows Explorer, shell, and volume metadata
     "desktop.ini",

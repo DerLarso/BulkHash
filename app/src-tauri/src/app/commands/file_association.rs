@@ -1,8 +1,8 @@
 use crate::app::{
     commands::run_blocking,
     file_association::{
-        FileAssociationBackend, FileAssociationStatus, OpenedFileEntry, OpenedPathKind,
-        SystemFileAssociationBackend, is_snapshot_path,
+        FileAssociationBackend, FileAssociationStatus, FileOpenSource, OpenedFileEntry,
+        OpenedPathKind, SystemFileAssociationBackend, classify_opened_path,
     },
     state::AppState,
 };
@@ -23,23 +23,12 @@ pub struct ClassifiedPathEntry {
 }
 
 fn classify_single_path(raw: &str) -> ClassifiedPathEntry {
-    let path = PathBuf::from(raw);
-    let exists = path.try_exists().unwrap_or(false);
-    let is_dir = exists && path.is_dir();
-    let is_snapshot = !is_dir && is_snapshot_path(&path);
-    let kind = if is_dir {
-        OpenedPathKind::Directory
-    } else if is_snapshot {
-        OpenedPathKind::Snapshot
-    } else {
-        OpenedPathKind::File
-    };
-
+    let entry = classify_opened_path(&PathBuf::from(raw), FileOpenSource::StartupArgs);
     ClassifiedPathEntry {
         path: raw.to_owned(),
-        kind,
-        is_snapshot,
-        exists,
+        kind: entry.kind,
+        is_snapshot: entry.is_snapshot,
+        exists: entry.exists,
     }
 }
 

@@ -390,17 +390,15 @@ impl FileManager {
         let dest_ref = destination.as_ref();
         let (dest_parent, dest_display) = Self::validate_destination_path(dest_ref)?;
 
-        let (staged_path, effective_meta, tree_hash) = Self::write_archive_staged(
+        let (effective_meta, tree_hash) = Self::write_and_replace_atomic(
             dest_parent,
+            dest_ref,
+            &dest_display,
             json,
             meta,
             options.compression(),
             options.encryption(),
         )?;
-        if let Err(err) = Self::replace_file_from_staged(&staged_path, dest_ref, &dest_display) {
-            let _ = fs::remove_file(&staged_path);
-            return Err(err);
-        }
 
         Ok(SavedSnapshotArchive {
             path: dest_ref.to_path_buf(),
@@ -782,17 +780,15 @@ impl FileManager {
         let compression =
             Self::resolve_compression_for_encryption(loaded.get_compression_level(), options);
 
-        let (staged_path, _, _) = Self::write_archive_staged(
+        let _ = Self::write_and_replace_atomic(
             dest_parent,
+            dest_ref,
+            &dest_display,
             loaded.get_tree(),
             loaded.get_meta(),
             compression,
             Some(options),
         )?;
-        if let Err(err) = Self::replace_file_from_staged(&staged_path, dest_ref, &dest_display) {
-            let _ = fs::remove_file(&staged_path);
-            return Err(err);
-        }
 
         Ok(report)
     }
@@ -828,17 +824,15 @@ impl FileManager {
             .unwrap_or_else(|| MigrationReport::up_to_date(CURRENT_FORMAT_VERSION));
         let compression = loaded.get_compression_level().unwrap_or_default();
 
-        let (staged_path, _, _) = Self::write_archive_staged(
+        let _ = Self::write_and_replace_atomic(
             dest_parent,
+            dest_ref,
+            &dest_display,
             loaded.get_tree(),
             loaded.get_meta(),
             compression,
             None,
         )?;
-        if let Err(err) = Self::replace_file_from_staged(&staged_path, dest_ref, &dest_display) {
-            let _ = fs::remove_file(&staged_path);
-            return Err(err);
-        }
 
         Ok(report)
     }
@@ -879,17 +873,15 @@ impl FileManager {
         let compression =
             Self::resolve_compression_for_encryption(loaded.get_compression_level(), new_options);
 
-        let (staged_path, _, _) = Self::write_archive_staged(
+        let _ = Self::write_and_replace_atomic(
             dest_parent,
+            dest_ref,
+            &dest_display,
             loaded.get_tree(),
             loaded.get_meta(),
             compression,
             Some(new_options),
         )?;
-        if let Err(err) = Self::replace_file_from_staged(&staged_path, dest_ref, &dest_display) {
-            let _ = fs::remove_file(&staged_path);
-            return Err(err);
-        }
 
         Ok(report)
     }
@@ -960,17 +952,15 @@ impl FileManager {
             None
         };
 
-        let (staged_path, _, _) = Self::write_archive_staged(
+        let _ = Self::write_and_replace_atomic(
             dest_parent,
+            dest_ref,
+            &dest_display,
             loaded.get_tree(),
             loaded.get_meta(),
             compression,
             encryption.as_ref(),
         )?;
-        if let Err(err) = Self::replace_file_from_staged(&staged_path, dest_ref, &dest_display) {
-            let _ = fs::remove_file(&staged_path);
-            return Err(err);
-        }
 
         Ok(report)
     }
@@ -1022,17 +1012,15 @@ impl FileManager {
 
         let preserved_encryption = Self::preserve_encryption_options(&loaded, password)?;
         let preserved_compression = loaded.get_compression_level().unwrap_or_default();
-        let (staged_path, _, _) = Self::write_archive_staged(
+        let _ = Self::write_and_replace_atomic(
             dest_parent,
+            dest_ref,
+            &dest_display,
             loaded.get_tree(),
             loaded.get_meta(),
             preserved_compression,
             preserved_encryption.as_ref(),
         )?;
-        if let Err(err) = Self::replace_file_from_staged(&staged_path, dest_ref, &dest_display) {
-            let _ = fs::remove_file(&staged_path);
-            return Err(err);
-        }
 
         Ok(report)
     }
@@ -2030,6 +2018,25 @@ impl FileManager {
                 "could not allocate a unique backup filename for migration",
             ),
         })
+    }
+
+    fn write_and_replace_atomic(
+        dest_parent: &Path,
+        destination: &Path,
+        destination_display: &str,
+        json: &DirectoryNode,
+        meta: &MetaData,
+        compression: CompressionLevel,
+        encryption: Option<&EncryptionOptions>,
+    ) -> Result<(MetaData, String), BulkHashError> {
+        let (staged_path, effective_meta, tree_hash) =
+            Self::write_archive_staged(dest_parent, json, meta, compression, encryption)?;
+        if let Err(err) = Self::replace_file_from_staged(&staged_path, destination, destination_display)
+        {
+            let _ = fs::remove_file(&staged_path);
+            return Err(err);
+        }
+        Ok((effective_meta, tree_hash))
     }
 
     fn replace_file_from_staged(
