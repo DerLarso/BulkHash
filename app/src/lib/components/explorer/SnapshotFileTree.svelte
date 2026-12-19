@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { formatSnapshotError, getSnapshotDirectory, isTauriRuntime } from "../../api";
   import { getAppStores } from "../../stores";
   import {
@@ -69,7 +69,7 @@
         message: string;
       };
 
-  let dirCache = $state<Record<string, SnapshotDirectoryView>>({});
+  let dirCache = $state.raw<Record<string, SnapshotDirectoryView>>({});
   let expandedPaths = $state<Set<string>>(new Set());
   let loadingPaths = $state<Set<string>>(new Set());
   let errorPaths = $state<Record<string, string>>({});
@@ -384,10 +384,43 @@
       : "",
   );
 
+  const SCROLL_PERSIST_DEBOUNCE_MS = 150;
+  let scrollPersistTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingScrollPersist: { id: number; scrollTop: number } | null = null;
+
+  function flushScrollPersist() {
+    if (scrollPersistTimer !== null) {
+      clearTimeout(scrollPersistTimer);
+      scrollPersistTimer = null;
+    }
+    if (pendingScrollPersist !== null) {
+      const { id, scrollTop: top } = pendingScrollPersist;
+      pendingScrollPersist = null;
+      persistTreeState(id, { scrollTop: top });
+    }
+  }
+
+  function scheduleScrollPersist(targetId: number, top: number) {
+    if (pendingScrollPersist !== null && pendingScrollPersist.id !== targetId) {
+      flushScrollPersist();
+    }
+    pendingScrollPersist = { id: targetId, scrollTop: top };
+    if (scrollPersistTimer !== null) {
+      clearTimeout(scrollPersistTimer);
+    }
+    scrollPersistTimer = setTimeout(() => {
+      flushScrollPersist();
+    }, SCROLL_PERSIST_DEBOUNCE_MS);
+  }
+
+  onDestroy(() => {
+    flushScrollPersist();
+  });
+
   function handleScroll(event: Event) {
     const target = event.currentTarget as HTMLDivElement;
     scrollTop = target.scrollTop;
-    persistTreeState(snapshotId, { scrollTop });
+    scheduleScrollPersist(snapshotId, scrollTop);
   }
 
   function ensureRowVisible(index: number) {

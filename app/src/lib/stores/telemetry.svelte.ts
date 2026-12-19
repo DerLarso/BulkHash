@@ -106,7 +106,7 @@ export function computeNiceByteCeiling(peakBytes: number | null, minFloorBytes: 
  * RAM usage, and storage read throughput.
  */
 export class TelemetryStore {
-  samples = $state<TelemetrySample[]>([]);
+  samples = $state.raw<TelemetrySample[]>([]);
   paused = $state(false);
 
   readonly cpuSeries = $derived(this.samples.map((sample) => sample.cpuPercent));
