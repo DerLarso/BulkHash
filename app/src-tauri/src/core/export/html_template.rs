@@ -1026,13 +1026,43 @@ pub const HTML_REPORT_CRYPTO_FALLBACK_JS: &str = r#"(function () {
     const firstInput = new Uint8Array(saltBytes.length + 4);
     firstInput.set(saltBytes, 0);
     firstInput[saltBytes.length + 3] = 1;
-    let u = sha256(sha256(firstInput, innerBase, 64), outerBase, 64);
+    const u = sha256(sha256(firstInput, innerBase, 64), outerBase, 64);
     const dk = new Uint8Array(u);
+
+    // Zero-allocation scratch buffers for the PBKDF2-HMAC-SHA256 hot loop:
+    // every inner/outer pass hashes 64 (key block) + 32 (digest) = 96 bytes = 768 bits (0x0300).
+    const st = new Uint32Array(8);
+    const blk = new Uint8Array(64);
+    blk[32] = 0x80;
+    blk[62] = 0x03;
+    blk[63] = 0x00;
 
     const CHUNK = 15000;
     for (let i = 1; i < iterations; i++) {
-      u = sha256(sha256(u, innerBase, 64), outerBase, 64);
-      for (let j = 0; j < 32; j++) dk[j] ^= u[j];
+      blk.set(u, 0);
+      st.set(innerBase);
+      sha256Compress(st, blk, 0);
+      for (let j = 0; j < 8; j++) {
+        const w = st[j];
+        blk[j * 4] = (w >>> 24) & 255;
+        blk[j * 4 + 1] = (w >>> 16) & 255;
+        blk[j * 4 + 2] = (w >>> 8) & 255;
+        blk[j * 4 + 3] = w & 255;
+      }
+      st.set(outerBase);
+      sha256Compress(st, blk, 0);
+      for (let j = 0; j < 8; j++) {
+        const w = st[j];
+        const b0 = (w >>> 24) & 255;
+        const b1 = (w >>> 16) & 255;
+        const b2 = (w >>> 8) & 255;
+        const b3 = w & 255;
+        const off = j * 4;
+        u[off] = b0; dk[off] ^= b0;
+        u[off + 1] = b1; dk[off + 1] ^= b1;
+        u[off + 2] = b2; dk[off + 2] ^= b2;
+        u[off + 3] = b3; dk[off + 3] ^= b3;
+      }
       if ((i % CHUNK) === 0) {
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -1112,32 +1142,84 @@ pub const HTML_REPORT_CRYPTO_FALLBACK_JS: &str = r#"(function () {
     return s;
   }
 
-  // GF(2^128) multiplication for GHASH (NIST SP 800-38D)
-  function gfMul(x, y) {
-    const z = new Uint8Array(16);
-    const v = new Uint8Array(y);
-    for (let i = 0; i < 16; i++) {
-      const xi = x[i];
-      for (let bit = 7; bit >= 0; bit--) {
-        if ((xi >>> bit) & 1) {
-          for (let j = 0; j < 16; j++) z[j] ^= v[j];
-        }
-        const lsb = v[15] & 1;
-        for (let j = 15; j > 0; j--) v[j] = ((v[j] >>> 1) | ((v[j - 1] & 1) << 7)) & 0xff;
-        v[0] = v[0] >>> 1;
-        if (lsb) v[0] ^= 0xe1;
+  // 4-bit Shoup table GF(2^128) multiplication for GHASH (NIST SP 800-38D)
+  const GHASH_R4 = new Uint32Array([
+    0x00000000, 0x1c200000, 0x38400000, 0x24600000,
+    0x70800000, 0x6ca00000, 0x48c00000, 0x54e00000,
+    0xe1000000, 0xfd200000, 0xd9400000, 0xc5600000,
+    0x91800000, 0x8da00000, 0xa9c00000, 0xb5e00000
+  ]);
+
+  function buildGhashTable(h) {
+    const tbl = new Uint32Array(64);
+    // tbl[8] = H (MSB-first polynomial basis)
+    tbl[32] = ((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) >>> 0;
+    tbl[33] = ((h[4] << 24) | (h[5] << 16) | (h[6] << 8) | h[7]) >>> 0;
+    tbl[34] = ((h[8] << 24) | (h[9] << 16) | (h[10] << 8) | h[11]) >>> 0;
+    tbl[35] = ((h[12] << 24) | (h[13] << 16) | (h[14] << 8) | h[15]) >>> 0;
+    for (let bit = 4; bit >= 1; bit >>= 1) {
+      const prev = (bit << 1) << 2;
+      const cur = bit << 2;
+      const p0 = tbl[prev], p1 = tbl[prev + 1], p2 = tbl[prev + 2], p3 = tbl[prev + 3];
+      const lsb = p3 & 1;
+      tbl[cur + 3] = ((p3 >>> 1) | (p2 << 31)) >>> 0;
+      tbl[cur + 2] = ((p2 >>> 1) | (p1 << 31)) >>> 0;
+      tbl[cur + 1] = ((p1 >>> 1) | (p0 << 31)) >>> 0;
+      tbl[cur] = ((p0 >>> 1) ^ (lsb ? 0xe1000000 : 0)) >>> 0;
+    }
+    for (let i = 2; i < 16; i <<= 1) {
+      const io = i << 2;
+      for (let j = 1; j < i; j++) {
+        const jo = j << 2;
+        const dst = (i + j) << 2;
+        tbl[dst]     = (tbl[io]     ^ tbl[jo]) >>> 0;
+        tbl[dst + 1] = (tbl[io + 1] ^ tbl[jo + 1]) >>> 0;
+        tbl[dst + 2] = (tbl[io + 2] ^ tbl[jo + 2]) >>> 0;
+        tbl[dst + 3] = (tbl[io + 3] ^ tbl[jo + 3]) >>> 0;
       }
     }
-    return z;
+    return tbl;
   }
 
   function ghash(h, aad, ct) {
-    let y = new Uint8Array(16);
+    const tbl = buildGhashTable(h);
+    const y = new Uint8Array(16);
+    const mulInPlace = () => {
+      let z0 = 0, z1 = 0, z2 = 0, z3 = 0;
+      for (let i = 15; i >= 0; i--) {
+        const b = y[i];
+        let rem = z3 & 0x0f;
+        z3 = ((z3 >>> 4) | (z2 << 28)) >>> 0;
+        z2 = ((z2 >>> 4) | (z1 << 28)) >>> 0;
+        z1 = ((z1 >>> 4) | (z0 << 28)) >>> 0;
+        z0 = ((z0 >>> 4) ^ GHASH_R4[rem]) >>> 0;
+        let ti = (b & 0x0f) << 2;
+        z0 = (z0 ^ tbl[ti]) >>> 0;
+        z1 = (z1 ^ tbl[ti + 1]) >>> 0;
+        z2 = (z2 ^ tbl[ti + 2]) >>> 0;
+        z3 = (z3 ^ tbl[ti + 3]) >>> 0;
+
+        rem = z3 & 0x0f;
+        z3 = ((z3 >>> 4) | (z2 << 28)) >>> 0;
+        z2 = ((z2 >>> 4) | (z1 << 28)) >>> 0;
+        z1 = ((z1 >>> 4) | (z0 << 28)) >>> 0;
+        z0 = ((z0 >>> 4) ^ GHASH_R4[rem]) >>> 0;
+        ti = (b >>> 4) << 2;
+        z0 = (z0 ^ tbl[ti]) >>> 0;
+        z1 = (z1 ^ tbl[ti + 1]) >>> 0;
+        z2 = (z2 ^ tbl[ti + 2]) >>> 0;
+        z3 = (z3 ^ tbl[ti + 3]) >>> 0;
+      }
+      y[0] = (z0 >>> 24) & 255; y[1] = (z0 >>> 16) & 255; y[2] = (z0 >>> 8) & 255; y[3] = z0 & 255;
+      y[4] = (z1 >>> 24) & 255; y[5] = (z1 >>> 16) & 255; y[6] = (z1 >>> 8) & 255; y[7] = z1 & 255;
+      y[8] = (z2 >>> 24) & 255; y[9] = (z2 >>> 16) & 255; y[10] = (z2 >>> 8) & 255; y[11] = z2 & 255;
+      y[12] = (z3 >>> 24) & 255; y[13] = (z3 >>> 16) & 255; y[14] = (z3 >>> 8) & 255; y[15] = z3 & 255;
+    };
     const feed = (buf) => {
       for (let o = 0; o < buf.length; o += 16) {
         const end = Math.min(16, buf.length - o);
         for (let i = 0; i < end; i++) y[i] ^= buf[o + i];
-        y = gfMul(y, h);
+        mulInPlace();
       }
     };
     feed(aad);
@@ -1156,7 +1238,8 @@ pub const HTML_REPORT_CRYPTO_FALLBACK_JS: &str = r#"(function () {
     lenBlock[12] = (ctBitsLo >>> 24) & 255; lenBlock[13] = (ctBitsLo >>> 16) & 255;
     lenBlock[14] = (ctBitsLo >>> 8) & 255;  lenBlock[15] = ctBitsLo & 255;
     for (let i = 0; i < 16; i++) y[i] ^= lenBlock[i];
-    return gfMul(y, h);
+    mulInPlace();
+    return y;
   }
 
   function inc32(ctr) {

@@ -721,6 +721,14 @@ pub fn check_diff_integrity_with_options(
                 any_matching_common_hash = true;
             }
         }
+        inspect_diff_file(
+            entry,
+            true,
+            options,
+            tolerance,
+            &mut summary,
+            &mut findings,
+        );
     }
 
     let metadata_algo_mismatch = matches!(
@@ -773,15 +781,20 @@ pub fn check_diff_integrity_with_options(
     };
     let algorithm_compatible = compatibility.is_compatible();
 
-    for entry in diff.iter_files() {
-        inspect_diff_file(
-            entry,
-            algorithm_compatible,
-            options,
-            tolerance,
-            &mut summary,
-            &mut findings,
-        );
+    // Only re-evaluate in the rare incompatible-algorithm case; compatible diffs finish in 1 pass.
+    if !algorithm_compatible {
+        summary = IntegritySummary::default();
+        findings.clear();
+        for entry in diff.iter_files() {
+            inspect_diff_file(
+                entry,
+                false,
+                options,
+                tolerance,
+                &mut summary,
+                &mut findings,
+            );
+        }
     }
 
     let mut reliability_notes = collect_reliability_notes(diff, compatibility);

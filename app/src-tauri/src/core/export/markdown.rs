@@ -494,11 +494,33 @@ pub fn write_markdown_changelog<W: Write>(
     let ext_lower = normalize_extension(options.extension.as_deref());
     let has_content_filter = query_lower.is_some() || ext_lower.is_some();
 
-    let mut added: Vec<&DiffFileEntry> = Vec::new();
-    let mut modified: Vec<&DiffFileEntry> = Vec::new();
-    let mut removed: Vec<&DiffFileEntry> = Vec::new();
-    let mut errors: Vec<&DiffFileEntry> = Vec::new();
-    let mut unchanged: Vec<&DiffFileEntry> = Vec::new();
+    struct StatusBucket<'a> {
+        entries: Vec<&'a DiffFileEntry>,
+        total_matching: usize,
+    }
+
+    impl<'a> StatusBucket<'a> {
+        fn new() -> Self {
+            Self {
+                entries: Vec::new(),
+                total_matching: 0,
+            }
+        }
+
+        fn push(&mut self, entry: &'a DiffFileEntry, cap: Option<usize>) {
+            self.total_matching = self.total_matching.saturating_add(1);
+            if cap.is_none_or(|limit| self.entries.len() < limit) {
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    let section_cap = options.max_entries_per_section;
+    let mut added = StatusBucket::new();
+    let mut modified = StatusBucket::new();
+    let mut removed = StatusBucket::new();
+    let mut errors = StatusBucket::new();
+    let mut unchanged = StatusBucket::new();
 
     for entry in diff.iter_files() {
         let include_status = match entry.status() {
@@ -515,11 +537,11 @@ pub fn write_markdown_changelog<W: Write>(
             continue;
         }
         match entry.status() {
-            FileStatus::Added => added.push(entry),
-            FileStatus::Modified => modified.push(entry),
-            FileStatus::Removed => removed.push(entry),
-            FileStatus::Error => errors.push(entry),
-            FileStatus::Unchanged => unchanged.push(entry),
+            FileStatus::Added => added.push(entry, section_cap),
+            FileStatus::Modified => modified.push(entry, section_cap),
+            FileStatus::Removed => removed.push(entry, section_cap),
+            FileStatus::Error => errors.push(entry, section_cap),
+            FileStatus::Unchanged => unchanged.push(entry, section_cap),
         }
     }
 
@@ -550,8 +572,11 @@ pub fn write_markdown_changelog<W: Write>(
         export_stats.warnings_written = diff.warnings().len();
     }
 
-    let total_matching =
-        added.len() + modified.len() + removed.len() + errors.len() + unchanged.len();
+    let total_matching = added.total_matching
+        + modified.total_matching
+        + removed.total_matching
+        + errors.total_matching
+        + unchanged.total_matching;
 
     if total_matching == 0 {
         let notice = if diff.is_identical() && !options.include_unchanged && !has_content_filter {
@@ -561,12 +586,13 @@ pub fn write_markdown_changelog<W: Write>(
         };
         writeln!(out, "> {notice}\n").map_err(io_err)?;
     } else {
-        if !added.is_empty() {
+        if added.total_matching > 0 {
             let (written, truncated) = write_status_section(
                 &mut out,
                 diff,
                 FileStatus::Added,
-                &added,
+                &added.entries,
+                added.total_matching,
                 options,
                 labels,
             )?;
@@ -574,12 +600,13 @@ pub fn write_markdown_changelog<W: Write>(
             export_stats.truncated_entries =
                 export_stats.truncated_entries.saturating_add(truncated);
         }
-        if !modified.is_empty() {
+        if modified.total_matching > 0 {
             let (written, truncated) = write_status_section(
                 &mut out,
                 diff,
                 FileStatus::Modified,
-                &modified,
+                &modified.entries,
+                modified.total_matching,
                 options,
                 labels,
             )?;
@@ -587,12 +614,13 @@ pub fn write_markdown_changelog<W: Write>(
             export_stats.truncated_entries =
                 export_stats.truncated_entries.saturating_add(truncated);
         }
-        if !removed.is_empty() {
+        if removed.total_matching > 0 {
             let (written, truncated) = write_status_section(
                 &mut out,
                 diff,
                 FileStatus::Removed,
-                &removed,
+                &removed.entries,
+                removed.total_matching,
                 options,
                 labels,
             )?;
@@ -600,12 +628,13 @@ pub fn write_markdown_changelog<W: Write>(
             export_stats.truncated_entries =
                 export_stats.truncated_entries.saturating_add(truncated);
         }
-        if !errors.is_empty() {
+        if errors.total_matching > 0 {
             let (written, truncated) = write_status_section(
                 &mut out,
                 diff,
                 FileStatus::Error,
-                &errors,
+                &errors.entries,
+                errors.total_matching,
                 options,
                 labels,
             )?;
@@ -613,12 +642,13 @@ pub fn write_markdown_changelog<W: Write>(
             export_stats.truncated_entries =
                 export_stats.truncated_entries.saturating_add(truncated);
         }
-        if !unchanged.is_empty() {
+        if unchanged.total_matching > 0 {
             let (written, truncated) = write_status_section(
                 &mut out,
                 diff,
                 FileStatus::Unchanged,
-                &unchanged,
+                &unchanged.entries,
+                unchanged.total_matching,
                 options,
                 labels,
             )?;
@@ -855,7 +885,8 @@ fn write_status_section<W: Write>(
     out: &mut CountingWriter<W>,
     diff: &TreeDiff,
     status: FileStatus,
-    entries: &[&DiffFileEntry],
+    slice: &[&DiffFileEntry],
+    total_matching: usize,
     options: &MarkdownChangelogOptions,
     labels: &Labels,
 ) -> Result<(usize, usize), BulkHashError> {
@@ -867,12 +898,8 @@ fn write_status_section<W: Write>(
         FileStatus::Unchanged => labels.section_unchanged,
     };
 
-    writeln!(out, "## {} ({})\n", heading, entries.len()).map_err(io_err)?;
-
-    let (slice, omitted) = match options.max_entries_per_section {
-        Some(limit) if entries.len() > limit => (&entries[..limit], entries.len() - limit),
-        _ => (entries, 0),
-    };
+    writeln!(out, "## {} ({})\n", heading, total_matching).map_err(io_err)?;
+    let omitted = total_matching.saturating_sub(slice.len());
 
     if options.group_by_folder {
         let mut grouped: BTreeMap<&str, Vec<&DiffFileEntry>> = BTreeMap::new();

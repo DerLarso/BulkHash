@@ -580,11 +580,33 @@ fn build_report_payload(
         None
     };
 
-    let mut added: Vec<&DiffFileEntry> = Vec::new();
-    let mut modified: Vec<&DiffFileEntry> = Vec::new();
-    let mut removed: Vec<&DiffFileEntry> = Vec::new();
-    let mut errors: Vec<&DiffFileEntry> = Vec::new();
-    let mut unchanged: Vec<&DiffFileEntry> = Vec::new();
+    struct StatusBucket<'a> {
+        entries: Vec<&'a DiffFileEntry>,
+        total_matching: usize,
+    }
+
+    impl<'a> StatusBucket<'a> {
+        fn new() -> Self {
+            Self {
+                entries: Vec::new(),
+                total_matching: 0,
+            }
+        }
+
+        fn push(&mut self, entry: &'a DiffFileEntry, cap: Option<usize>) {
+            self.total_matching = self.total_matching.saturating_add(1);
+            if cap.is_none_or(|limit| self.entries.len() < limit) {
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    let section_cap = options.max_entries_per_section;
+    let mut added = StatusBucket::new();
+    let mut modified = StatusBucket::new();
+    let mut removed = StatusBucket::new();
+    let mut errors = StatusBucket::new();
+    let mut unchanged = StatusBucket::new();
 
     for entry in diff.iter_files() {
         let include = match entry.status() {
@@ -601,16 +623,22 @@ fn build_report_payload(
             continue;
         }
         match entry.status() {
-            FileStatus::Added => added.push(entry),
-            FileStatus::Modified => modified.push(entry),
-            FileStatus::Removed => removed.push(entry),
-            FileStatus::Error => errors.push(entry),
-            FileStatus::Unchanged => unchanged.push(entry),
+            FileStatus::Added => added.push(entry, section_cap),
+            FileStatus::Modified => modified.push(entry, section_cap),
+            FileStatus::Removed => removed.push(entry, section_cap),
+            FileStatus::Error => errors.push(entry, section_cap),
+            FileStatus::Unchanged => unchanged.push(entry, section_cap),
         }
     }
 
     let mut stats = HtmlExportStats::default();
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(
+        added.entries.len()
+            + modified.entries.len()
+            + removed.entries.len()
+            + errors.entries.len()
+            + unchanged.entries.len(),
+    );
 
     let buckets = [
         (FileStatus::Added, &added),
@@ -621,21 +649,19 @@ fn build_report_payload(
     ];
 
     for (status, bucket) in buckets {
-        let limit = options
-            .max_entries_per_section
-            .map_or(bucket.len(), |cap| cap.min(bucket.len()));
-        let omitted = bucket.len().saturating_sub(limit);
+        let written = bucket.entries.len();
+        let omitted = bucket.total_matching.saturating_sub(written);
         stats.truncated_entries = stats.truncated_entries.saturating_add(omitted);
 
         match status {
-            FileStatus::Added => stats.added_written = limit,
-            FileStatus::Modified => stats.modified_written = limit,
-            FileStatus::Removed => stats.removed_written = limit,
-            FileStatus::Error => stats.error_written = limit,
-            FileStatus::Unchanged => stats.unchanged_written = limit,
+            FileStatus::Added => stats.added_written = written,
+            FileStatus::Modified => stats.modified_written = written,
+            FileStatus::Removed => stats.removed_written = written,
+            FileStatus::Error => stats.error_written = written,
+            FileStatus::Unchanged => stats.unchanged_written = written,
         }
 
-        for entry in &bucket[..limit] {
+        for entry in &bucket.entries {
             entries.push(build_entry_payload(diff, entry, status, options));
         }
     }

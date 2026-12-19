@@ -163,7 +163,7 @@ impl<W: Write> Write for CountingWriter<W> {
 }
 
 #[derive(serde::Serialize)]
-struct JsonExportDocument<'a> {
+struct JsonExportDocument<'a, E: serde::Serialize> {
     schema_version: u32,
     generator: &'static str,
     generated_at_utc: String,
@@ -173,7 +173,7 @@ struct JsonExportDocument<'a> {
     summary: Option<JsonSummaryPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     warnings: Option<Vec<JsonWarningPayload<'a>>>,
-    entries: Vec<JsonEntryPayload<'a>>,
+    entries: E,
 }
 
 #[derive(serde::Serialize)]
@@ -354,61 +354,113 @@ pub fn write_diff_json<W: Write>(
     options: &JsonExportOptions,
     writer: W,
 ) -> Result<JsonExportStats, BulkHashError> {
+    use serde::ser::SerializeSeq;
+    use std::cell::RefCell;
+
+    struct StreamingJsonEntries<'a> {
+        diff: &'a TreeDiff,
+        options: &'a JsonExportOptions,
+        query_lower: Option<&'a str>,
+        ext_lower: Option<&'a str>,
+        stats: RefCell<JsonExportStats>,
+    }
+
+    impl serde::Serialize for StreamingJsonEntries<'_> {
+        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            let mut seq = serializer.serialize_seq(None)?;
+            let mut stats = self.stats.borrow_mut();
+
+            for entry in self.diff.iter_files() {
+                let file_status = entry.status();
+                let include_status = match file_status {
+                    FileStatus::Added => self.options.include_added,
+                    FileStatus::Modified => self.options.include_modified,
+                    FileStatus::Removed => self.options.include_removed,
+                    FileStatus::Error => self.options.include_errors,
+                    FileStatus::Unchanged => self.options.include_unchanged,
+                };
+                if !include_status {
+                    continue;
+                }
+                if !entry_matches_filters(entry, self.query_lower, self.ext_lower) {
+                    continue;
+                }
+
+                if let Some(cap) = self.options.max_entries
+                    && stats.total_entries_written >= cap
+                {
+                    stats.truncated_entries = stats.truncated_entries.saturating_add(1);
+                    continue;
+                }
+
+                let payload = build_entry_payload(self.diff, entry, self.options);
+                seq.serialize_element(&payload)?;
+                stats.total_entries_written = stats.total_entries_written.saturating_add(1);
+                match file_status {
+                    FileStatus::Added => {
+                        stats.added_written = stats.added_written.saturating_add(1);
+                    }
+                    FileStatus::Modified => {
+                        stats.modified_written = stats.modified_written.saturating_add(1);
+                    }
+                    FileStatus::Removed => {
+                        stats.removed_written = stats.removed_written.saturating_add(1);
+                    }
+                    FileStatus::Error => {
+                        stats.error_written = stats.error_written.saturating_add(1);
+                    }
+                    FileStatus::Unchanged => {
+                        stats.unchanged_written = stats.unchanged_written.saturating_add(1);
+                    }
+                }
+            }
+
+            seq.end()
+        }
+    }
+
     let generated_at = options.generated_at_utc.unwrap_or_else(Utc::now);
     let query_lower = normalize_query(options.query.as_deref());
     let ext_lower = normalize_extension(options.extension.as_deref());
 
-    let mut stats = JsonExportStats::default();
-    let mut entries: Vec<JsonEntryPayload<'_>> = Vec::new();
-
-    for entry in diff.iter_files() {
-        let file_status = entry.status();
-        let include_status = match file_status {
-            FileStatus::Added => options.include_added,
-            FileStatus::Modified => options.include_modified,
-            FileStatus::Removed => options.include_removed,
-            FileStatus::Error => options.include_errors,
-            FileStatus::Unchanged => options.include_unchanged,
-        };
-        if !include_status {
-            continue;
-        }
-        if !entry_matches_filters(entry, query_lower.as_deref(), ext_lower.as_deref()) {
-            continue;
-        }
-
-        if let Some(cap) = options.max_entries
-            && stats.total_entries_written >= cap
-        {
-            stats.truncated_entries = stats.truncated_entries.saturating_add(1);
-            continue;
-        }
-
-        entries.push(build_entry_payload(diff, entry, options));
-        stats.total_entries_written = stats.total_entries_written.saturating_add(1);
-        match file_status {
-            FileStatus::Added => stats.added_written = stats.added_written.saturating_add(1),
-            FileStatus::Modified => {
-                stats.modified_written = stats.modified_written.saturating_add(1);
-            }
-            FileStatus::Removed => stats.removed_written = stats.removed_written.saturating_add(1),
-            FileStatus::Error => stats.error_written = stats.error_written.saturating_add(1),
-            FileStatus::Unchanged => {
-                stats.unchanged_written = stats.unchanged_written.saturating_add(1);
+    // Only pre-count truncated entries when `metadata` precedes `entries` AND `max_entries` is set
+    // (zero payload allocations). Without `max_entries`, `truncated_entries` is always `0`.
+    let precounted_truncated = if let (true, Some(cap)) =
+        (options.include_metadata, options.max_entries)
+    {
+        let mut matching = 0usize;
+        for entry in diff.iter_files() {
+            let include_status = match entry.status() {
+                FileStatus::Added => options.include_added,
+                FileStatus::Modified => options.include_modified,
+                FileStatus::Removed => options.include_removed,
+                FileStatus::Error => options.include_errors,
+                FileStatus::Unchanged => options.include_unchanged,
+            };
+            if include_status
+                && entry_matches_filters(entry, query_lower.as_deref(), ext_lower.as_deref())
+            {
+                matching = matching.saturating_add(1);
             }
         }
-    }
+        matching.saturating_sub(cap)
+    } else {
+        0
+    };
 
-    let warnings = if options.include_warnings {
+    let (warnings, warnings_written) = if options.include_warnings {
         let list: Vec<JsonWarningPayload<'_>> = diff
             .warnings()
             .iter()
             .map(build_warning_payload)
             .collect();
-        stats.warnings_written = list.len();
-        Some(list)
+        let count = list.len();
+        (Some(list), count)
     } else {
-        None
+        (None, 0)
     };
 
     let metadata = options.include_metadata.then(|| {
@@ -452,7 +504,7 @@ pub fn write_diff_json<W: Write>(
                     .map(str::trim)
                     .filter(|s| !s.is_empty()),
                 max_entries: options.max_entries,
-                truncated_entries: stats.truncated_entries,
+                truncated_entries: precounted_truncated,
             },
         }
     });
@@ -461,6 +513,17 @@ pub fn write_diff_json<W: Write>(
         .include_summary
         .then(|| build_summary_payload(&diff.statistics()));
 
+    let streaming_entries = StreamingJsonEntries {
+        diff,
+        options,
+        query_lower: query_lower.as_deref(),
+        ext_lower: ext_lower.as_deref(),
+        stats: RefCell::new(JsonExportStats {
+            warnings_written,
+            ..JsonExportStats::default()
+        }),
+    };
+
     let document = JsonExportDocument {
         schema_version: JSON_EXPORT_SCHEMA_VERSION,
         generator: "BulkHash",
@@ -468,7 +531,7 @@ pub fn write_diff_json<W: Write>(
         metadata,
         summary,
         warnings,
-        entries,
+        entries: &streaming_entries,
     };
 
     let mut out = CountingWriter::new(writer);
@@ -480,6 +543,7 @@ pub fn write_diff_json<W: Write>(
     out.write_all(b"\n").map_err(io_err)?;
     out.flush().map_err(io_err)?;
 
+    let mut stats = streaming_entries.stats.into_inner();
     stats.bytes_written = out.bytes_written;
     Ok(stats)
 }
