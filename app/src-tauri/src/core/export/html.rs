@@ -120,7 +120,7 @@ pub struct HtmlReportOptions {
     /// Optional password used to encrypt the entire report payload with AES-256-GCM +
     /// PBKDF2-HMAC-SHA256. When `Some`, no sensitive report metadata or file entries appear in
     /// the cleartext HTML shell.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub password: Option<String>,
     /// Optional unencrypted public hint displayed on the password unlock screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]

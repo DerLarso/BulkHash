@@ -375,14 +375,52 @@ impl PartialEq for DirectoryNode {
     }
 }
 
+const MAX_SERDE_RECURSION_DEPTH: usize = 128;
+
+thread_local! {
+    static SERDE_SER_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SERDE_DE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct SerdeDepthGuard {
+    key: &'static std::thread::LocalKey<std::cell::Cell<usize>>,
+}
+
+impl SerdeDepthGuard {
+    fn enter(key: &'static std::thread::LocalKey<std::cell::Cell<usize>>) -> Result<Self, usize> {
+        let next = key.with(|cell| {
+            let current = cell.get();
+            if current >= MAX_SERDE_RECURSION_DEPTH {
+                return Err(current);
+            }
+            cell.set(current + 1);
+            Ok(current + 1)
+        })?;
+        let _ = next;
+        Ok(Self { key })
+    }
+}
+
+impl Drop for SerdeDepthGuard {
+    fn drop(&mut self) {
+        self.key.with(|cell| {
+            cell.set(cell.get().saturating_sub(1));
+        });
+    }
+}
+
 impl Serialize for DirectoryNode {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        // Note: For streaming directly to `io::Write` without stack growth on arbitrarily deep
-        // trees, prefer `DirectoryNode::write_json_to`. Standard `Serialize` remains available for
-        // general `serde` consumers (IPC DTOs, `serde_json::to_value`, etc.).
+        // Guard against stack overflow on arbitrarily deep trees (up to `MAX_DIRECTORY_TREE_DEPTH`);
+        // callers with deep trees should use iterative `DirectoryNode::write_json_to`.
+        let _guard = SerdeDepthGuard::enter(&SERDE_SER_DEPTH).map_err(|_| {
+            serde::ser::Error::custom(format!(
+                "DirectoryNode serde serialization exceeded recursion limit ({MAX_SERDE_RECURSION_DEPTH}); use DirectoryNode::write_json_to for deep trees"
+            ))
+        })?;
         let mut state = serializer.serialize_struct("DirectoryNode", 3)?;
         state.serialize_field("name", &self.name)?;
         state.serialize_field("files", &self.files)?;
@@ -396,6 +434,11 @@ impl<'de> Deserialize<'de> for DirectoryNode {
     where
         D: Deserializer<'de>,
     {
+        let _guard = SerdeDepthGuard::enter(&SERDE_DE_DEPTH).map_err(|_| {
+            de::Error::custom(format!(
+                "DirectoryNode serde deserialization exceeded recursion limit ({MAX_SERDE_RECURSION_DEPTH}); use DirectoryNode::from_json_slice for deep trees"
+            ))
+        })?;
         #[derive(Deserialize)]
         enum DirField {
             #[serde(rename = "name")]

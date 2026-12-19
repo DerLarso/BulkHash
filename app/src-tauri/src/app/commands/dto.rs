@@ -1740,8 +1740,8 @@ pub struct HtmlReportRequestOptions {
     #[serde(default)]
     pub max_entries_per_section: Option<usize>,
     /// Optional password for AES-256-GCM + PBKDF2-HMAC-SHA256 encryption of the report payload.
-    #[serde(default)]
-    pub password: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub password: Option<SecretString>,
     /// Optional unencrypted public hint shown on the password unlock screen.
     #[serde(default)]
     pub password_hint: Option<String>,

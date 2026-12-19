@@ -184,7 +184,7 @@ fn build_html_options(
     let password_hint =
         validate_optional_text(request_opts.password_hint.as_deref(), "options.password_hint")?;
 
-    let password = match request_opts.password.as_deref() {
+    let password = match request_opts.password.as_ref().map(|s| s.as_str()) {
         None => None,
         Some("") => return Err(BulkHashError::EmptyPassword),
         Some(pw) => {
@@ -257,6 +257,7 @@ pub async fn export_diff_html(
     let (diff, summary) = state.get_diff_with_summary(diff_id)?;
     let default_locale = state.settings().locale;
     let html_options = build_html_options(&options, &summary, default_locale, None)?;
+    drop(options);
 
     let saved_path = validated_dest.to_string_lossy().into_owned();
     let export_stats = run_blocking(move || {
@@ -297,6 +298,7 @@ pub async fn preview_diff_html(
         default_locale,
         Some(DEFAULT_PREVIEW_MAX_ENTRIES_PER_SECTION),
     )?;
+    drop(options);
 
     let (html, preview_stats) =
         run_blocking(move || render_html_report(&diff, &html_options)).await?;

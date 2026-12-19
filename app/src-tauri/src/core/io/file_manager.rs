@@ -1278,14 +1278,10 @@ impl FileManager {
                 }
                 Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report))
             }
-            Err(err) if err.to_string().contains("recursion limit exceeded") => {
-                let tree = DirectoryNode::from_json_slice(tree_bytes).map_err(|parse_err| {
-                    BulkHashError::MigrationFailed {
-                        from_version: version,
-                        to_version: CURRENT_FORMAT_VERSION,
-                        reason: parse_err.to_string(),
-                    }
-                })?;
+            Err(err) if err.is_syntax() => {
+                let Ok(tree) = DirectoryNode::from_json_slice(tree_bytes) else {
+                    return Err(BulkHashError::JsonError(err));
+                };
                 let counts = tree.summary_counts();
                 if counts.hashed_file_count > 0 {
                     // Check whether every hashed file in the deep tree carries a known size so
@@ -1547,6 +1543,33 @@ impl FileManager {
         }
     }
 
+    fn is_hard_link_unsupported(err: &io::Error) -> bool {
+        if err.kind() == io::ErrorKind::Unsupported {
+            return true;
+        }
+        #[cfg(unix)]
+        if matches!(
+            err.raw_os_error(),
+            Some(libc::EXDEV | libc::EPERM | libc::EOPNOTSUPP | libc::ENOSYS | libc::EMLINK)
+        ) {
+            return true;
+        }
+        #[cfg(windows)]
+        if matches!(err.raw_os_error(), Some(1 | 50)) {
+            return true;
+        }
+        false
+    }
+
+    fn sync_directory_best_effort(dir: &Path) {
+        #[cfg(unix)]
+        if let Ok(dir_file) = File::open(dir) {
+            let _ = dir_file.sync_all();
+        }
+        #[cfg(not(unix))]
+        let _ = dir;
+    }
+
     fn place_staged_archive_unique(
         folder_path: &Path,
         base_stem: &str,
@@ -1559,38 +1582,39 @@ impl FileManager {
                 format!("{base_stem}-{attempt}.hashed")
             };
             let candidate = folder_path.join(file_name);
+            let candidate_display = candidate.to_string_lossy().into_owned();
 
             match fs::hard_link(staged_path, &candidate) {
                 Ok(()) => {
                     let _ = fs::remove_file(staged_path);
+                    Self::sync_directory_best_effort(folder_path);
                     return Ok(candidate);
                 }
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(_) => {
+                Err(err) if Self::is_hard_link_unsupported(&err) => {
                     // Fallback for filesystems without hard-link support (e.g. FAT32/exFAT/FUSE):
-                    // atomically reserve `candidate` via `create_new(true)` so concurrent saves
-                    // or dangling symlinks can never clobber an existing entry.
-                    let candidate_display = candidate.to_string_lossy().into_owned();
+                    // atomically reserve `candidate` via `create_new(true)` (mode `0600` on Unix)
+                    // so concurrent saves or dangling symlinks can never clobber an existing entry.
                     if fs::symlink_metadata(&candidate).is_ok() {
                         continue;
                     }
-                    match OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&candidate)
-                    {
+                    match Self::open_private_new_file(&candidate) {
                         Ok(reserved_file) => {
                             drop(reserved_file);
-                            if let Err(err) = fs::rename(staged_path, &candidate) {
+                            if let Err(rename_err) = fs::rename(staged_path, &candidate) {
                                 let _ = fs::remove_file(&candidate);
-                                return Err(BulkHashError::from_io(err, candidate_display));
+                                return Err(BulkHashError::from_io(rename_err, candidate_display));
                             }
+                            Self::sync_directory_best_effort(folder_path);
                             return Ok(candidate);
                         }
-                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-                        Err(err) => return Err(BulkHashError::from_io(err, candidate_display)),
+                        Err(open_err) if open_err.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(open_err) => {
+                            return Err(BulkHashError::from_io(open_err, candidate_display));
+                        }
                     }
                 }
+                Err(err) => return Err(BulkHashError::from_io(err, candidate_display)),
             }
         }
 
@@ -1845,6 +1869,7 @@ impl FileManager {
         // on Windows, never stranding `destination` at a temporary rollback path if `staged_path` is locked.
         fs::rename(staged_path, destination)
             .map_err(|err| BulkHashError::from_io(err, destination_display))?;
+        Self::sync_directory_best_effort(Self::resolve_parent_dir(destination));
         Ok(())
     }
 

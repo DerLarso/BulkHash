@@ -224,7 +224,7 @@ impl KdfParams {
 /// The full raw `meta.json` bytes (including this struct) are cryptographically bound into
 /// the AES-256-GCM authentication tag as Associated Authenticated Data (AAD), preventing
 /// tampering or parameter downgrade attacks.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct EncryptionMetadata {
     pub cipher: EncryptionCipher,
     pub kdf: KeyDerivationAlgorithm,
@@ -235,6 +235,36 @@ pub struct EncryptionMetadata {
     pub nonce: String,
     #[serde(default)]
     pub payload_compression: PayloadCompression,
+}
+
+impl<'de> serde::Deserialize<'de> for EncryptionMetadata {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(serde::Deserialize)]
+        struct RawEncryptionMetadata {
+            cipher: EncryptionCipher,
+            kdf: KeyDerivationAlgorithm,
+            kdf_params: KdfParams,
+            salt: String,
+            nonce: String,
+            #[serde(default)]
+            payload_compression: PayloadCompression,
+        }
+
+        let raw = RawEncryptionMetadata::deserialize(deserializer)?;
+        let meta = Self {
+            cipher: raw.cipher,
+            kdf: raw.kdf,
+            kdf_params: raw.kdf_params,
+            salt: raw.salt,
+            nonce: raw.nonce,
+            payload_compression: raw.payload_compression,
+        };
+        meta.validate().map_err(serde::de::Error::custom)?;
+        Ok(meta)
+    }
 }
 
 impl EncryptionMetadata {
@@ -484,6 +514,7 @@ pub fn build_tree_aad(format_version: usize, meta_json_bytes: &[u8]) -> Vec<u8> 
 /// Process-wide concurrency limiter capping simultaneous Argon2id derivations so concurrent IPC
 /// requests cannot exhaust system RAM via stacked `MAX_KDF_MEMORY_KIB` allocations.
 const MAX_CONCURRENT_KDF_DERIVATIONS: usize = 2;
+const KDF_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct KdfConcurrencyLimiter {
     active: std::sync::Mutex<usize>,
@@ -513,19 +544,32 @@ impl KdfConcurrencyLimiter {
         }
     }
 
-    fn acquire(&self) -> KdfPermit<'_> {
+    fn acquire(&self) -> Result<KdfPermit<'_>, BulkHashError> {
+        let deadline = std::time::Instant::now() + KDF_ACQUIRE_TIMEOUT;
         let mut active = self
             .active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         while *active >= MAX_CONCURRENT_KDF_DERIVATIONS {
-            active = self
+            let now = std::time::Instant::now();
+            let Some(remaining) = deadline.checked_duration_since(now) else {
+                return Err(BulkHashError::EncryptionFailed(String::from(
+                    "timed out waiting for concurrent Argon2id key derivation slot",
+                )));
+            };
+            let (guard, wait_res) = self
                 .cvar
-                .wait(active)
+                .wait_timeout(active, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            active = guard;
+            if wait_res.timed_out() && *active >= MAX_CONCURRENT_KDF_DERIVATIONS {
+                return Err(BulkHashError::EncryptionFailed(String::from(
+                    "timed out waiting for concurrent Argon2id key derivation slot",
+                )));
+            }
         }
         *active += 1;
-        KdfPermit(self)
+        Ok(KdfPermit(self))
     }
 }
 
@@ -564,7 +608,7 @@ pub fn derive_key(
                 ))
             })?;
 
-            let _permit = KDF_LIMITER.acquire();
+            let _permit = KDF_LIMITER.acquire()?;
             let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
             let mut key = Zeroizing::new([0u8; AES_256_KEY_LEN]);
             argon2
@@ -612,6 +656,78 @@ pub fn encrypt_tree_payload(
 /// # Errors
 ///
 /// Returns an error if `options` or `metadata` are invalid, compression fails, key derivation
+struct ZeroizingVecWriter(Zeroizing<Vec<u8>>);
+
+impl ZeroizingVecWriter {
+    fn new() -> Self {
+        Self(Zeroizing::new(Vec::new()))
+    }
+
+    fn into_inner(self) -> Zeroizing<Vec<u8>> {
+        self.0
+    }
+}
+
+impl Write for ZeroizingVecWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ZeroizingBufWriter<W: Write> {
+    inner: W,
+    buf: Zeroizing<Vec<u8>>,
+    capacity: usize,
+}
+
+impl<W: Write> ZeroizingBufWriter<W> {
+    fn with_capacity(capacity: usize, inner: W) -> Self {
+        Self {
+            inner,
+            buf: Zeroizing::new(Vec::with_capacity(capacity)),
+            capacity: capacity.max(1),
+        }
+    }
+
+    fn flush_buf(&mut self) -> std::io::Result<()> {
+        if !self.buf.is_empty() {
+            self.inner.write_all(&self.buf)?;
+            self.buf.clear();
+        }
+        Ok(())
+    }
+}
+
+impl<W: Write> Write for ZeroizingBufWriter<W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.buf.len() + data.len() > self.capacity {
+            self.flush_buf()?;
+        }
+        if data.len() >= self.capacity {
+            self.inner.write_all(data)?;
+        } else {
+            self.buf.extend_from_slice(data);
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf()?;
+        self.inner.flush()
+    }
+}
+
+impl<W: Write> Drop for ZeroizingBufWriter<W> {
+    fn drop(&mut self) {
+        let _ = self.flush_buf();
+    }
+}
+
 /// fails, or AES-256-GCM encryption fails.
 pub fn encrypt_tree_payload_with_compression(
     plaintext_tree_json: &[u8],
@@ -629,24 +745,22 @@ pub fn encrypt_tree_payload_with_compression(
             encrypt_buffer_with_key(plaintext_tree_json, &key, nonce_bytes, metadata.cipher, aad)
         }
         PayloadCompression::Deflate => {
-            let mut encoder = DeflateEncoder::new(Vec::new(), compression.to_flate2_compression());
+            let mut encoder =
+                DeflateEncoder::new(ZeroizingVecWriter::new(), compression.to_flate2_compression());
             encoder.write_all(plaintext_tree_json).map_err(|err| {
                 BulkHashError::EncryptionFailed(format!(
                     "failed to compress tree payload prior to encryption: {err}"
                 ))
             })?;
-            let compressed = encoder.finish().map_err(|err| {
-                BulkHashError::EncryptionFailed(format!(
-                    "failed to finalize compressed tree payload: {err}"
-                ))
-            })?;
-            encrypt_owned_buffer_in_place(
-                Zeroizing::new(compressed),
-                &key,
-                nonce_bytes,
-                metadata.cipher,
-                aad,
-            )
+            let compressed = encoder
+                .finish()
+                .map_err(|err| {
+                    BulkHashError::EncryptionFailed(format!(
+                        "failed to finalize compressed tree payload: {err}"
+                    ))
+                })?
+                .into_inner();
+            encrypt_owned_buffer_in_place(compressed, &key, nonce_bytes, metadata.cipher, aad)
         }
     }
 }
@@ -693,7 +807,7 @@ pub(crate) fn encrypt_directory_tree_with_compression(
                 hasher: Sha256::new(),
             };
             {
-                let mut buffered = std::io::BufWriter::with_capacity(64 * 1024, &mut hashing);
+                let mut buffered = ZeroizingBufWriter::with_capacity(64 * 1024, &mut hashing);
                 tree.write_json_to(&mut buffered)?;
                 buffered
                     .flush()
@@ -703,13 +817,14 @@ pub(crate) fn encrypt_directory_tree_with_compression(
             (raw, hash_hex)
         }
         PayloadCompression::Deflate => {
-            let encoder = DeflateEncoder::new(Vec::new(), compression.to_flate2_compression());
+            let encoder =
+                DeflateEncoder::new(ZeroizingVecWriter::new(), compression.to_flate2_compression());
             let mut hashing = HashingWriter {
                 inner: encoder,
                 hasher: Sha256::new(),
             };
             {
-                let mut buffered = std::io::BufWriter::with_capacity(64 * 1024, &mut hashing);
+                let mut buffered = ZeroizingBufWriter::with_capacity(64 * 1024, &mut hashing);
                 tree.write_json_to(&mut buffered)?;
                 buffered.flush().map_err(|err| {
                     BulkHashError::EncryptionFailed(format!(
@@ -718,12 +833,16 @@ pub(crate) fn encrypt_directory_tree_with_compression(
                 })?;
             }
             let plaintext_hash = hex::encode(hashing.hasher.finalize());
-            let compressed = hashing.inner.finish().map_err(|err| {
-                BulkHashError::EncryptionFailed(format!(
-                    "failed to finalize compressed tree payload: {err}"
-                ))
-            })?;
-            (Zeroizing::new(compressed), plaintext_hash)
+            let compressed = hashing
+                .inner
+                .finish()
+                .map_err(|err| {
+                    BulkHashError::EncryptionFailed(format!(
+                        "failed to finalize compressed tree payload: {err}"
+                    ))
+                })?
+                .into_inner();
+            (compressed, plaintext_hash)
         }
     };
 
