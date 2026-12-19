@@ -26,8 +26,9 @@ use crate::core::{
         directory_node::DirectoryNode,
         encryption::{
             ENCRYPTED_TREE_ENTRY, EncryptionOptions, PayloadCompression, build_tree_aad,
-            decrypt_owned_tree_payload, encrypt_directory_tree_with_compression,
-            parse_encryption_metadata, prepare_encryption_metadata_with_compression,
+            decrypt_owned_tree_ciphertext_in_place, decrypt_owned_tree_payload,
+            encrypt_directory_tree_with_compression, parse_encryption_metadata,
+            prepare_encryption_metadata_with_compression,
         },
         meta_data::MetaData,
         migration::{
@@ -1172,54 +1173,234 @@ impl FileManager {
 
             let aad = build_tree_aad(probed.version, &probed.meta_bytes);
             drop(probed.meta_bytes);
-            let tree_bytes = decrypt_owned_tree_payload(
-                ciphertext,
-                pwd,
-                &enc_meta,
-                &aad,
-                MAX_TREE_BYTES,
-                &probed.path_display,
-            )?;
-            drop(aad);
-            let plaintext_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
+            if (probed.version == CURRENT_FORMAT_VERSION || probed.version == FORMAT_VERSION_V2)
+                && enc_meta.payload_compression == PayloadCompression::Deflate
+            {
+                let compressed = decrypt_owned_tree_ciphertext_in_place(
+                    ciphertext,
+                    pwd,
+                    &enc_meta,
+                    &aad,
+                    MAX_TREE_BYTES,
+                    &probed.path_display,
+                )?;
+                drop(aad);
+                let (tree, plaintext_hash) = Self::stream_parse_deflated_tree(
+                    compressed.as_slice(),
+                    MAX_TREE_BYTES,
+                    &probed.path_display,
+                )?;
+                drop(compressed);
+                Self::finalize_loaded_tree(
+                    probed.version,
+                    probed.meta_value,
+                    tree,
+                    plaintext_hash,
+                    registry,
+                )
+            } else {
+                let tree_bytes = decrypt_owned_tree_payload(
+                    ciphertext,
+                    pwd,
+                    &enc_meta,
+                    &aad,
+                    MAX_TREE_BYTES,
+                    &probed.path_display,
+                )?;
+                drop(aad);
+                let plaintext_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
 
-            Self::finalize_loaded_snapshot(
-                probed.version,
-                probed.meta_value,
-                &tree_bytes,
-                plaintext_hash,
-                registry,
-            )
+                Self::finalize_loaded_snapshot(
+                    probed.version,
+                    probed.meta_value,
+                    &tree_bytes,
+                    plaintext_hash,
+                    registry,
+                )
+            }
         } else if require_encrypted {
             Err(BulkHashError::SnapshotNotEncrypted(probed.path_display))
         } else {
             let expected_hash =
                 Self::read_expected_hash(&mut probed.archive, &probed.path_display)?;
-            let tree_bytes = Self::read_entry_bounded(
-                &mut probed.archive,
-                "tree.json",
-                MAX_TREE_BYTES,
-                &probed.path_display,
-            )?;
-            drop(probed.archive);
             drop(probed.meta_bytes);
 
-            let actual_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
-            if !expected_hash.eq_ignore_ascii_case(&actual_hash) {
-                return Err(BulkHashError::HashMismatch {
-                    expected: expected_hash,
-                    actual: actual_hash,
-                });
-            }
+            if probed.version == CURRENT_FORMAT_VERSION || probed.version == FORMAT_VERSION_V2 {
+                // Pass 1: stream-hash `tree.json` in 64 KiB chunks to enforce `MAX_TREE_BYTES`
+                // and verify integrity without buffering up to 512 MiB in RAM.
+                let actual_hash = Self::hash_entry_bounded(
+                    &mut probed.archive,
+                    "tree.json",
+                    MAX_TREE_BYTES,
+                    &probed.path_display,
+                )?;
+                if !expected_hash.eq_ignore_ascii_case(&actual_hash) {
+                    return Err(BulkHashError::HashMismatch {
+                        expected: expected_hash,
+                        actual: actual_hash,
+                    });
+                }
 
-            Self::finalize_loaded_snapshot(
-                probed.version,
-                probed.meta_value,
-                &tree_bytes,
-                actual_hash,
-                registry,
-            )
+                // Pass 2: stream-parse `DirectoryNode` directly from the ZIP entry reader.
+                let tree = {
+                    let entry = probed.archive.by_name("tree.json")?;
+                    let reader = BufReader::with_capacity(64 * 1024, entry.take(MAX_TREE_BYTES + 1));
+                    DirectoryNode::from_json_reader(reader)?
+                };
+                drop(probed.archive);
+
+                Self::finalize_loaded_tree(
+                    probed.version,
+                    probed.meta_value,
+                    tree,
+                    actual_hash,
+                    registry,
+                )
+            } else {
+                let tree_bytes = Self::read_entry_bounded(
+                    &mut probed.archive,
+                    "tree.json",
+                    MAX_TREE_BYTES,
+                    &probed.path_display,
+                )?;
+                drop(probed.archive);
+
+                let actual_hash = HashAlgorithm::Sha256.get_hash_from_bytes(&tree_bytes);
+                if !expected_hash.eq_ignore_ascii_case(&actual_hash) {
+                    return Err(BulkHashError::HashMismatch {
+                        expected: expected_hash,
+                        actual: actual_hash,
+                    });
+                }
+
+                Self::finalize_loaded_snapshot(
+                    probed.version,
+                    probed.meta_value,
+                    &tree_bytes,
+                    actual_hash,
+                    registry,
+                )
+            }
         }
+    }
+
+    fn hash_entry_bounded(
+        archive: &mut ZipArchive<BufReader<File>>,
+        entry_name: &str,
+        max_bytes: u64,
+        archive_path: &str,
+    ) -> Result<String, BulkHashError> {
+        use sha2::{Digest, Sha256};
+
+        let mut entry = archive.by_name(entry_name)?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total = 0u64;
+
+        loop {
+            let n = entry
+                .read(&mut buf)
+                .map_err(|err| BulkHashError::from_io(err, archive_path))?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > max_bytes {
+                return Err(BulkHashError::FileIsCorrupted(format!(
+                    "{archive_path}: entry '{entry_name}' exceeds maximum allowed size"
+                )));
+            }
+            hasher.update(&buf[..n]);
+        }
+
+        Ok(hex::encode(hasher.finalize()))
+    }
+
+    fn stream_parse_deflated_tree(
+        compressed: &[u8],
+        max_plaintext_bytes: u64,
+        source_label: &str,
+    ) -> Result<(DirectoryNode, String), BulkHashError> {
+        use flate2::read::DeflateDecoder;
+        use sha2::{Digest, Sha256};
+
+        struct BoundedHashingReader<R> {
+            inner: R,
+            hasher: Sha256,
+            total: u64,
+            max_bytes: u64,
+            exceeded: bool,
+        }
+
+        impl<R: Read> Read for BoundedHashingReader<R> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let n = self.inner.read(buf)?;
+                if n > 0 {
+                    self.total = self.total.saturating_add(n as u64);
+                    if self.total > self.max_bytes {
+                        self.exceeded = true;
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "decompressed tree exceeds maximum allowed size",
+                        ));
+                    }
+                    self.hasher.update(&buf[..n]);
+                }
+                Ok(n)
+            }
+        }
+
+        let mut hashing = BoundedHashingReader {
+            inner: DeflateDecoder::new(compressed),
+            hasher: Sha256::new(),
+            total: 0,
+            max_bytes: max_plaintext_bytes,
+            exceeded: false,
+        };
+        let tree = {
+            let reader = BufReader::with_capacity(64 * 1024, &mut hashing);
+            DirectoryNode::from_json_reader(reader)
+        }
+        .map_err(|err| {
+            if hashing.exceeded {
+                BulkHashError::FileIsCorrupted(format!(
+                    "{source_label}: decompressed tree exceeds maximum allowed size"
+                ))
+            } else if err.is_io() {
+                BulkHashError::FileIsCorrupted(format!(
+                    "{source_label}: failed to decompress decrypted tree payload: {err}"
+                ))
+            } else {
+                BulkHashError::JsonError(err)
+            }
+        })?;
+
+        Ok((tree, hex::encode(hashing.hasher.finalize())))
+    }
+
+    fn finalize_loaded_tree(
+        version: usize,
+        mut meta_value: Value,
+        tree: DirectoryNode,
+        tree_hash: String,
+        registry: &MigrationRegistry,
+    ) -> Result<BulkHashFileStruct, BulkHashError> {
+        if version == CURRENT_FORMAT_VERSION {
+            Self::normalize_missing_local_time(&mut meta_value);
+            let meta: MetaData = serde_json::from_value(meta_value)?;
+            return Ok(BulkHashFileStruct::new(meta, tree, tree_hash));
+        }
+
+        let stub_tree = serde_json::json!({
+            "name": tree.name.as_str(),
+            "files": {},
+            "sub_directories": {}
+        });
+        let mut payload = SnapshotPayload::new(version, meta_value, stub_tree);
+        let report = registry.migrate(&mut payload)?;
+        Self::normalize_missing_local_time(&mut payload.meta);
+        let meta: MetaData = serde_json::from_value(payload.meta)?;
+        Ok(BulkHashFileStruct::new(meta, tree, tree_hash).with_migration(report))
     }
 
     fn finalize_loaded_snapshot(

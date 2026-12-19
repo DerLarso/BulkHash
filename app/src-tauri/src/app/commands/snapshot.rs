@@ -23,6 +23,7 @@ use crate::core::io::{
 use std::collections::btree_map;
 use std::fs;
 use std::path::PathBuf;
+use tauri::Manager;
 use tauri::ipc::{InvokeResponseBody, Response};
 
 /// Probes a `.hashed` snapshot archive on disk without decompressing or decrypting its file tree.
@@ -66,7 +67,8 @@ pub async fn inspect_snapshot(path: String) -> Result<SnapshotInspectionResponse
 /// [`BulkHashError::HashMismatch`] on integrity failure, [`BulkHashError::UnsupportedVersion`],
 /// or I/O / corruption errors.
 #[tauri::command]
-pub async fn load_snapshot(
+pub async fn load_snapshot<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: LoadSnapshotRequest,
 ) -> Result<LoadSnapshotResponse, BulkHashError> {
@@ -108,12 +110,18 @@ pub async fn load_snapshot(
     let source_path_str = source_path.to_string_lossy().into_owned();
     let (snapshot_id, summary) =
         state.insert_snapshot_with_index_and_summary(Some(source_path), snapshot, subtree_index);
-    let _ = state.record_recent_file(RecentFileEntry::snapshot(
+    let recent_entry = RecentFileEntry::snapshot(
         source_path_str,
         summary.algorithm,
         Some(root_counts.file_count),
         Some(summary.encrypted),
-    ));
+    );
+    let _ = run_blocking(move || {
+        let state = app.state::<AppState>();
+        let _ = state.record_recent_file(recent_entry);
+        Ok(())
+    })
+    .await;
 
     Ok(LoadSnapshotResponse {
         snapshot_id,
@@ -138,7 +146,8 @@ pub async fn load_snapshot(
 /// [`BulkHashError::InvalidArgument`] if neither or both of `folder_path` and `destination_path`
 /// are supplied, or validation / encryption / I/O errors.
 #[tauri::command]
-pub async fn save_snapshot(
+pub async fn save_snapshot<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     mut request: SaveSnapshotRequest,
 ) -> Result<SaveSnapshotResponse, BulkHashError> {
@@ -200,12 +209,18 @@ pub async fn save_snapshot(
     } else {
         state.get_snapshot_summary(snapshot_id)?
     };
-    let _ = state.record_recent_file(RecentFileEntry::snapshot(
+    let recent_entry = RecentFileEntry::snapshot(
         &saved_path_str,
         summary.algorithm,
         Some(summary.files_hashed),
         Some(encrypted),
-    ));
+    );
+    let _ = run_blocking(move || {
+        let state = app.state::<AppState>();
+        let _ = state.record_recent_file(recent_entry);
+        Ok(())
+    })
+    .await;
 
     Ok(SaveSnapshotResponse {
         snapshot_id,

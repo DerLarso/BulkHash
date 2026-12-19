@@ -18,7 +18,7 @@ use crate::app::{
 use crate::core::io::bulk_hash_error::BulkHashError;
 use std::collections::HashSet;
 use std::path::Path;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 fn emit_settings_changed<R: tauri::Runtime>(app: &tauri::AppHandle<R>, settings: &AppSettings) {
     let _ = app.emit(SETTINGS_CHANGED_EVENT, settings);
@@ -55,94 +55,97 @@ pub fn get_settings_info(state: tauri::State<'_, AppState>) -> SettingsInfoRespo
 /// supplied setting value fails validation, or [`BulkHashError::SettingsError`] if writing
 /// `settings.json` fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn update_settings<R: tauri::Runtime>(
+pub async fn update_settings<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
     request: UpdateSettingsRequest,
 ) -> Result<AppSettings, BulkHashError> {
-    let updated = state.update_settings_and_persist(|current| {
-        if let Some(algorithm) = request.default_algorithm {
-            current.default_algorithm = algorithm;
-        }
-        if let Some(compression) = request.default_compression_level {
-            current.default_compression_level = compression;
-        }
-        if let Some(thread_patch) = request.default_thread_count {
-            current.default_thread_count = normalize_thread_count(thread_patch);
-        }
-        if let Some(hidden_filter) = request.default_hidden_filter {
-            current.default_hidden_filter = hidden_filter;
-        }
-        if let Some(case_insensitive) = request.default_ignore_case_insensitive {
-            current.default_ignore_case_insensitive = case_insensitive;
-        }
-        if let Some(patterns) = request.default_ignore_patterns {
-            current.default_ignore_patterns = validate_default_ignore_patterns(
-                &patterns,
-                current.default_ignore_case_insensitive,
-            )?;
-        }
-        if let Some(save_dir_patch) = request.default_save_directory {
-            current.default_save_directory = validate_optional_settings_path(
-                save_dir_patch.as_deref(),
-                "default_save_directory",
-            )?;
-        }
-        if let Some(scan_dir_patch) = request.default_scan_directory {
-            current.default_scan_directory = validate_optional_settings_path(
-                scan_dir_patch.as_deref(),
-                "default_scan_directory",
-            )?;
-        }
-        if let Some(theme) = request.theme {
-            current.theme = theme;
-        }
-        if let Some(locale) = request.locale {
-            current.locale = locale;
-        }
-        if let Some(custom_titlebar_enabled) = request.custom_titlebar_enabled {
-            current.custom_titlebar_enabled = custom_titlebar_enabled;
-        }
-        if let Some(sound_effects) = request.sound_effects_enabled {
-            current.sound_effects_enabled = sound_effects;
-        }
-        if let Some(onboarding_completed) = request.onboarding_completed {
-            current.onboarding_completed = onboarding_completed;
-        }
-        if let Some(diff_view_mode) = request.diff_view_mode {
-            current.diff_view_mode = diff_view_mode;
-        }
-        if let Some(diff_hide_unchanged) = request.diff_hide_unchanged {
-            current.diff_hide_unchanged = diff_hide_unchanged;
-        }
-        if let Some(max_recent) = request.max_recent_files {
-            current.max_recent_files = clamp_max_recent_files(max_recent);
-        }
-        if let Some(notif) = request.notifications {
-            if let Some(enabled) = notif.enabled {
-                current.notifications.enabled = enabled;
+    let app_for_io = app.clone();
+    let updated = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        state.update_settings_and_persist(|current| {
+            if let Some(algorithm) = request.default_algorithm {
+                current.default_algorithm = algorithm;
             }
-            if let Some(only_when_unfocused) = notif.only_when_unfocused {
-                current.notifications.only_when_unfocused = only_when_unfocused;
+            if let Some(compression) = request.default_compression_level {
+                current.default_compression_level = compression;
             }
-            if let Some(min_duration_ms) = notif.min_duration_ms {
-                current.notifications.min_duration_ms =
-                    clamp_notification_min_duration_ms(min_duration_ms);
+            if let Some(thread_patch) = request.default_thread_count {
+                current.default_thread_count = normalize_thread_count(thread_patch);
             }
-            if let Some(notify_on_error) = notif.notify_on_error {
-                current.notifications.notify_on_error = notify_on_error;
+            if let Some(hidden_filter) = request.default_hidden_filter {
+                current.default_hidden_filter = hidden_filter;
             }
-            if let Some(locale) = notif.locale {
-                current.notifications.locale = locale;
+            if let Some(case_insensitive) = request.default_ignore_case_insensitive {
+                current.default_ignore_case_insensitive = case_insensitive;
             }
-            if let Some(sound_patch) = notif.sound {
-                current.notifications.sound =
-                    validate_notification_sound(sound_patch.as_deref(), "notifications.sound")?;
+            if let Some(patterns) = request.default_ignore_patterns {
+                current.default_ignore_patterns = validate_default_ignore_patterns(
+                    &patterns,
+                    current.default_ignore_case_insensitive,
+                )?;
             }
-        }
-        Ok(())
-    })?;
+            if let Some(save_dir_patch) = request.default_save_directory {
+                current.default_save_directory = validate_optional_settings_path(
+                    save_dir_patch.as_deref(),
+                    "default_save_directory",
+                )?;
+            }
+            if let Some(scan_dir_patch) = request.default_scan_directory {
+                current.default_scan_directory = validate_optional_settings_path(
+                    scan_dir_patch.as_deref(),
+                    "default_scan_directory",
+                )?;
+            }
+            if let Some(theme) = request.theme {
+                current.theme = theme;
+            }
+            if let Some(locale) = request.locale {
+                current.locale = locale;
+            }
+            if let Some(custom_titlebar_enabled) = request.custom_titlebar_enabled {
+                current.custom_titlebar_enabled = custom_titlebar_enabled;
+            }
+            if let Some(sound_effects) = request.sound_effects_enabled {
+                current.sound_effects_enabled = sound_effects;
+            }
+            if let Some(onboarding_completed) = request.onboarding_completed {
+                current.onboarding_completed = onboarding_completed;
+            }
+            if let Some(diff_view_mode) = request.diff_view_mode {
+                current.diff_view_mode = diff_view_mode;
+            }
+            if let Some(diff_hide_unchanged) = request.diff_hide_unchanged {
+                current.diff_hide_unchanged = diff_hide_unchanged;
+            }
+            if let Some(max_recent) = request.max_recent_files {
+                current.max_recent_files = clamp_max_recent_files(max_recent);
+            }
+            if let Some(notif) = request.notifications {
+                if let Some(enabled) = notif.enabled {
+                    current.notifications.enabled = enabled;
+                }
+                if let Some(only_when_unfocused) = notif.only_when_unfocused {
+                    current.notifications.only_when_unfocused = only_when_unfocused;
+                }
+                if let Some(min_duration_ms) = notif.min_duration_ms {
+                    current.notifications.min_duration_ms =
+                        clamp_notification_min_duration_ms(min_duration_ms);
+                }
+                if let Some(notify_on_error) = notif.notify_on_error {
+                    current.notifications.notify_on_error = notify_on_error;
+                }
+                if let Some(locale) = notif.locale {
+                    current.notifications.locale = locale;
+                }
+                if let Some(sound_patch) = notif.sound {
+                    current.notifications.sound =
+                        validate_notification_sound(sound_patch.as_deref(), "notifications.sound")?;
+                }
+            }
+            Ok(())
+        })
+    })
+    .await?;
 
     emit_settings_changed(&app, &updated);
     Ok(updated)
@@ -155,25 +158,28 @@ pub fn update_settings<R: tauri::Runtime>(
 ///
 /// Returns [`BulkHashError::SettingsError`] if persisting `settings.json` fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn reset_settings<R: tauri::Runtime>(
+pub async fn reset_settings<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
     request: Option<ResetSettingsRequest>,
 ) -> Result<AppSettings, BulkHashError> {
     let preserve_recent_files = request.is_some_and(|req| req.preserve_recent_files);
-    let updated = state.update_settings_and_persist(|current| {
-        let saved_recent = if preserve_recent_files {
-            std::mem::take(&mut current.recent_files)
-        } else {
-            Vec::new()
-        };
-        *current = AppSettings::default();
-        if preserve_recent_files {
-            current.recent_files = saved_recent;
-        }
-        Ok(())
-    })?;
+    let app_for_io = app.clone();
+    let updated = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        state.update_settings_and_persist(|current| {
+            let saved_recent = if preserve_recent_files {
+                std::mem::take(&mut current.recent_files)
+            } else {
+                Vec::new()
+            };
+            *current = AppSettings::default();
+            if preserve_recent_files {
+                current.recent_files = saved_recent;
+            }
+            Ok(())
+        })
+    })
+    .await?;
 
     emit_settings_changed(&app, &updated);
     Ok(updated)
@@ -186,12 +192,15 @@ pub fn reset_settings<R: tauri::Runtime>(
 /// Returns [`BulkHashError::SettingsError`] if reading `settings.json` fails due to an OS I/O
 /// error other than `NotFound`.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn reload_settings<R: tauri::Runtime>(
+pub async fn reload_settings<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
 ) -> Result<AppSettings, BulkHashError> {
-    let settings = state.load_settings_from_disk()?.into_settings();
+    let app_for_io = app.clone();
+    let settings = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        Ok(state.load_settings_from_disk()?.into_settings())
+    })
+    .await?;
     emit_settings_changed(&app, &settings);
     Ok(settings)
 }
@@ -228,10 +237,8 @@ pub fn list_recent_files(
 /// Returns [`BulkHashError::InvalidArgument`] if `path` is empty or contains NUL/`..` traversal,
 /// or [`BulkHashError::SettingsError`] if persisting `settings.json` fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn add_recent_file<R: tauri::Runtime>(
+pub async fn add_recent_file<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
     request: AddRecentFileRequest,
 ) -> Result<Vec<RecentFileEntry>, BulkHashError> {
     let _ = validate_non_empty_path(&request.path, "path")?;
@@ -244,10 +251,15 @@ pub fn add_recent_file<R: tauri::Runtime>(
     entry.encrypted = request.encrypted;
     entry.pinned = request.pinned;
 
-    let updated = state.update_settings_and_persist(|current| {
-        current.record_recent_entry(entry);
-        Ok(())
-    })?;
+    let app_for_io = app.clone();
+    let updated = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        state.update_settings_and_persist(|current| {
+            current.record_recent_entry(entry);
+            Ok(())
+        })
+    })
+    .await?;
 
     emit_settings_changed(&app, &updated);
     Ok(updated.recent_files)
@@ -261,17 +273,20 @@ pub fn add_recent_file<R: tauri::Runtime>(
 /// Returns [`BulkHashError::InvalidArgument`] if `path` is empty, or
 /// [`BulkHashError::SettingsError`] if persisting `settings.json` fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn remove_recent_file<R: tauri::Runtime>(
+pub async fn remove_recent_file<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
     request: RemoveRecentFileRequest,
 ) -> Result<Vec<RecentFileEntry>, BulkHashError> {
     let _ = validate_non_empty_path(&request.path, "path")?;
-    let updated = state.update_settings_and_persist(|current| {
-        let _ = current.remove_recent_entry(&request.path, request.kind);
-        Ok(())
-    })?;
+    let app_for_io = app.clone();
+    let updated = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        state.update_settings_and_persist(|current| {
+            let _ = current.remove_recent_entry(&request.path, request.kind);
+            Ok(())
+        })
+    })
+    .await?;
 
     emit_settings_changed(&app, &updated);
     Ok(updated.recent_files)
@@ -285,17 +300,20 @@ pub fn remove_recent_file<R: tauri::Runtime>(
 /// Returns [`BulkHashError::InvalidArgument`] if `path` is empty, or
 /// [`BulkHashError::SettingsError`] if persisting `settings.json` fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn toggle_pin_recent_file<R: tauri::Runtime>(
+pub async fn toggle_pin_recent_file<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
     request: PinRecentFileRequest,
 ) -> Result<Vec<RecentFileEntry>, BulkHashError> {
     let _ = validate_non_empty_path(&request.path, "path")?;
-    let updated = state.update_settings_and_persist(|current| {
-        let _ = current.set_recent_pinned(&request.path, request.kind, request.pinned);
-        Ok(())
-    })?;
+    let app_for_io = app.clone();
+    let updated = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        state.update_settings_and_persist(|current| {
+            let _ = current.set_recent_pinned(&request.path, request.kind, request.pinned);
+            Ok(())
+        })
+    })
+    .await?;
 
     emit_settings_changed(&app, &updated);
     Ok(updated.recent_files)
@@ -308,17 +326,20 @@ pub fn toggle_pin_recent_file<R: tauri::Runtime>(
 ///
 /// Returns [`BulkHashError::SettingsError`] if persisting `settings.json` fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn clear_recent_files<R: tauri::Runtime>(
+pub async fn clear_recent_files<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
     request: Option<ClearRecentFilesRequest>,
 ) -> Result<Vec<RecentFileEntry>, BulkHashError> {
     let keep_pinned = request.is_some_and(|req| req.keep_pinned);
-    let updated = state.update_settings_and_persist(|current| {
-        let _ = current.clear_recent_entries(keep_pinned);
-        Ok(())
-    })?;
+    let app_for_io = app.clone();
+    let updated = run_blocking(move || {
+        let state = app_for_io.state::<AppState>();
+        state.update_settings_and_persist(|current| {
+            let _ = current.clear_recent_entries(keep_pinned);
+            Ok(())
+        })
+    })
+    .await?;
 
     emit_settings_changed(&app, &updated);
     Ok(updated.recent_files)

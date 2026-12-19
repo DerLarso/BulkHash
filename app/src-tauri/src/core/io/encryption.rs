@@ -927,9 +927,9 @@ pub fn decrypt_tree_payload(
     )
 }
 
-/// In-place counterpart to [`decrypt_tree_payload`] that consumes an owned `ciphertext` buffer so
-/// AES-256-GCM decryption happens in place without allocating a second 513 MiB buffer.
-pub(crate) fn decrypt_owned_tree_payload(
+/// Decrypts an owned `ciphertext` buffer in place with AES-256-GCM without decompressing
+/// `PayloadCompression::Deflate`, allowing callers to stream-decompress directly into a parser.
+pub(crate) fn decrypt_owned_tree_ciphertext_in_place(
     ciphertext: Vec<u8>,
     password: &str,
     metadata: &EncryptionMetadata,
@@ -950,6 +950,16 @@ pub(crate) fn decrypt_owned_tree_payload(
         )));
     }
 
+    // Fail fast BEFORE running expensive Argon2id KDF when uncompressed plaintext would already
+    // exceed `max_plaintext_bytes`.
+    if metadata.payload_compression == PayloadCompression::None
+        && ((ciphertext.len() - AES_GCM_TAG_LEN) as u64) > max_plaintext_bytes
+    {
+        return Err(BulkHashError::FileIsCorrupted(format!(
+            "{source_label}: decrypted tree exceeds maximum allowed size"
+        )));
+    }
+
     let nonce_bytes = metadata.decode_nonce()?;
     let key = derive_key(password, metadata)?;
 
@@ -967,15 +977,30 @@ pub(crate) fn decrypt_owned_tree_payload(
     }
     drop(key);
 
+    Ok(decrypted)
+}
+
+/// In-place counterpart to [`decrypt_tree_payload`] that consumes an owned `ciphertext` buffer so
+/// AES-256-GCM decryption happens in place without allocating a second 513 MiB buffer.
+pub(crate) fn decrypt_owned_tree_payload(
+    ciphertext: Vec<u8>,
+    password: &str,
+    metadata: &EncryptionMetadata,
+    aad: &[u8],
+    max_plaintext_bytes: u64,
+    source_label: &str,
+) -> Result<Zeroizing<Vec<u8>>, BulkHashError> {
+    let decrypted = decrypt_owned_tree_ciphertext_in_place(
+        ciphertext,
+        password,
+        metadata,
+        aad,
+        max_plaintext_bytes,
+        source_label,
+    )?;
+
     match metadata.payload_compression {
-        PayloadCompression::None => {
-            if (decrypted.len() as u64) > max_plaintext_bytes {
-                return Err(BulkHashError::FileIsCorrupted(format!(
-                    "{source_label}: decrypted tree exceeds maximum allowed size"
-                )));
-            }
-            Ok(decrypted)
-        }
+        PayloadCompression::None => Ok(decrypted),
         PayloadCompression::Deflate => {
             let max_cap = usize::try_from(max_plaintext_bytes.min(8 * 1024 * 1024)).unwrap_or(0);
             let initial_cap = decrypted.len().saturating_mul(4).min(max_cap);

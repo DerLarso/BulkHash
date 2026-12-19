@@ -29,6 +29,7 @@ use crate::core::{
 };
 use chrono::Utc;
 use std::path::PathBuf;
+use tauri::Manager;
 use std::time::Duration;
 
 struct CompletedDirectoryScan {
@@ -335,18 +336,25 @@ pub async fn scan_directory<R: tauri::Runtime>(
         (None, None, root_name, meta, tree_hash, tree)
     };
 
-    let _ = state.record_recent_file(RecentFileEntry::directory(
-        &notify_target_path,
-        Some(algorithm),
-    ));
-    if let Some(ref saved_path) = saved_path_str {
-        let _ = state.record_recent_file(RecentFileEntry::snapshot(
+    let app_for_recent = app.clone();
+    let recent_dir_entry = RecentFileEntry::directory(&notify_target_path, Some(algorithm));
+    let recent_snap_entry = saved_path_str.as_ref().map(|saved_path| {
+        RecentFileEntry::snapshot(
             saved_path,
             Some(algorithm),
             Some(completed.file_count),
             Some(saved_encrypted),
-        ));
-    }
+        )
+    });
+    let _ = run_blocking(move || {
+        let state = app_for_recent.state::<AppState>();
+        let _ = state.record_recent_file(recent_dir_entry);
+        if let Some(snap_entry) = recent_snap_entry {
+            let _ = state.record_recent_file(snap_entry);
+        }
+        Ok(())
+    })
+    .await;
 
     let terminal = progress.finish_completed();
     let elapsed_ms = terminal.as_ref().map_or_else(

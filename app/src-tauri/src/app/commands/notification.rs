@@ -1,7 +1,10 @@
 use crate::app::{
-    commands::dto::{
-        NotificationPermissionResponse, SendNotificationRequest, SendNotificationResponse,
-        SendTestNotificationRequest, UpdateNotificationSettingsRequest,
+    commands::{
+        dto::{
+            NotificationPermissionResponse, SendNotificationRequest, SendNotificationResponse,
+            SendTestNotificationRequest, UpdateNotificationSettingsRequest,
+        },
+        run_blocking,
     },
     notifications::{
         MAX_NOTIFICATION_BODY_LEN, MAX_NOTIFICATION_TITLE_LEN, NotificationCategory,
@@ -14,6 +17,7 @@ use crate::app::{
     state::AppState,
 };
 use crate::core::io::bulk_hash_error::BulkHashError;
+use tauri::Manager;
 
 /// Returns the active OS desktop notification settings managed by [`AppState`].
 #[tauri::command]
@@ -31,8 +35,8 @@ pub fn get_notification_settings(state: tauri::State<'_, AppState>) -> Notificat
 /// Returns [`BulkHashError::InvalidArgument`] if `sound` contains NUL/control characters or
 /// exceeds the supported length limit.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn update_notification_settings(
+pub async fn update_notification_settings<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: UpdateNotificationSettingsRequest,
 ) -> Result<NotificationSettings, BulkHashError> {
@@ -57,7 +61,11 @@ pub fn update_notification_settings(
         current.sound = validate_notification_sound(sound_patch.as_deref(), "sound")?;
     }
 
-    Ok(state.set_notification_settings(current))
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(state.set_notification_settings(current))
+    })
+    .await
 }
 
 /// Checks whether the operating system currently allows `BulkHash` to display desktop
@@ -67,13 +75,15 @@ pub fn update_notification_settings(
 ///
 /// Returns [`BulkHashError::NotificationError`] if the platform permission query fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn get_notification_permission<R: tauri::Runtime>(
+pub async fn get_notification_permission<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    state: tauri::State<'_, AppState>,
 ) -> Result<NotificationPermissionResponse, BulkHashError> {
-    let permission = check_notification_permission(&app, &state)?;
-    Ok(NotificationPermissionResponse::from_permission(permission))
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let permission = check_notification_permission(&app, &state)?;
+        Ok(NotificationPermissionResponse::from_permission(permission))
+    })
+    .await
 }
 
 /// Requests OS desktop notification permission from the platform and returns the resulting state.
@@ -83,16 +93,19 @@ pub fn get_notification_permission<R: tauri::Runtime>(
 /// Returns [`BulkHashError::AppShuttingDown`] during shutdown or
 /// [`BulkHashError::NotificationError`] if the platform permission request fails.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn request_notification_permission<R: tauri::Runtime>(
+pub async fn request_notification_permission<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
 ) -> Result<NotificationPermissionResponse, BulkHashError> {
     if state.is_shutting_down() {
         return Err(BulkHashError::AppShuttingDown);
     }
-    let permission = request_os_notification_permission(&app, &state)?;
-    Ok(NotificationPermissionResponse::from_permission(permission))
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let permission = request_os_notification_permission(&app, &state)?;
+        Ok(NotificationPermissionResponse::from_permission(permission))
+    })
+    .await
 }
 
 /// Validates and sends an OS desktop notification via the native notification backend.
@@ -103,8 +116,7 @@ pub fn request_notification_permission<R: tauri::Runtime>(
 /// when `title`, `body`, or `sound` fails validation, or [`BulkHashError::NotificationError`] if
 /// the OS notification daemon rejects delivery.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn send_notification<R: tauri::Runtime>(
+pub async fn send_notification<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: SendNotificationRequest,
@@ -116,59 +128,66 @@ pub fn send_notification<R: tauri::Runtime>(
     let title = validate_notification_text(&request.title, "title", MAX_NOTIFICATION_TITLE_LEN)?;
     let body = validate_notification_text(&request.body, "body", MAX_NOTIFICATION_BODY_LEN)?;
     let requested_sound = validate_notification_sound(request.sound.as_deref(), "sound")?;
+    let respect_enabled = request.respect_enabled_setting;
+    let only_when_unfocused = request.only_when_unfocused;
+    let category = request.category.unwrap_or(NotificationCategory::Custom);
 
-    let settings = state.notification_settings();
-    let permission = check_notification_permission(&app, &state)?;
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let settings = state.notification_settings();
+        let permission = check_notification_permission(&app, &state)?;
 
-    if request.respect_enabled_setting && !settings.enabled {
-        return Ok(SendNotificationResponse {
-            delivered: false,
-            notification_id: None,
-            outcome: NotificationDispatchOutcome::SuppressedDisabled,
+        if respect_enabled && !settings.enabled {
+            return Ok(SendNotificationResponse {
+                delivered: false,
+                notification_id: None,
+                outcome: NotificationDispatchOutcome::SuppressedDisabled,
+                permission,
+            });
+        }
+
+        if only_when_unfocused && !is_app_in_background(&app, &state) {
+            return Ok(SendNotificationResponse {
+                delivered: false,
+                notification_id: None,
+                outcome: NotificationDispatchOutcome::SuppressedWindowFocused,
+                permission,
+            });
+        }
+
+        if !permission.is_granted() {
+            return Ok(SendNotificationResponse {
+                delivered: false,
+                notification_id: None,
+                outcome: NotificationDispatchOutcome::SuppressedPermissionDenied,
+                permission,
+            });
+        }
+
+        let id = state.next_notification_id();
+        let payload = NotificationPayload {
+            id,
+            title,
+            body,
+            sound: requested_sound.or(settings.sound),
+            category: Some(category),
+            job_id: None,
+            job_kind: None,
+            snapshot_id: None,
+            diff_id: None,
+            target_path: None,
+        };
+
+        dispatch_notification_payload(&app, &state, &payload)?;
+
+        Ok(SendNotificationResponse {
+            delivered: true,
+            notification_id: Some(id),
+            outcome: NotificationDispatchOutcome::Sent,
             permission,
-        });
-    }
-
-    if request.only_when_unfocused && !is_app_in_background(&app, &state) {
-        return Ok(SendNotificationResponse {
-            delivered: false,
-            notification_id: None,
-            outcome: NotificationDispatchOutcome::SuppressedWindowFocused,
-            permission,
-        });
-    }
-
-    if !permission.is_granted() {
-        return Ok(SendNotificationResponse {
-            delivered: false,
-            notification_id: None,
-            outcome: NotificationDispatchOutcome::SuppressedPermissionDenied,
-            permission,
-        });
-    }
-
-    let id = state.next_notification_id();
-    let payload = NotificationPayload {
-        id,
-        title,
-        body,
-        sound: requested_sound.or(settings.sound),
-        category: Some(request.category.unwrap_or(NotificationCategory::Custom)),
-        job_id: None,
-        job_kind: None,
-        snapshot_id: None,
-        diff_id: None,
-        target_path: None,
-    };
-
-    dispatch_notification_payload(&app, &state, &payload)?;
-
-    Ok(SendNotificationResponse {
-        delivered: true,
-        notification_id: Some(id),
-        outcome: NotificationDispatchOutcome::Sent,
-        permission,
+        })
     })
+    .await
 }
 
 /// Sends an immediate localized test OS desktop notification so the user can verify desktop
@@ -179,8 +198,7 @@ pub fn send_notification<R: tauri::Runtime>(
 /// Returns [`BulkHashError::AppShuttingDown`] during shutdown or
 /// [`BulkHashError::NotificationError`] if the OS notification backend returns an error.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value)]
-pub fn send_test_notification<R: tauri::Runtime>(
+pub async fn send_test_notification<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: Option<SendTestNotificationRequest>,
@@ -189,28 +207,31 @@ pub fn send_test_notification<R: tauri::Runtime>(
         return Err(BulkHashError::AppShuttingDown);
     }
 
-    let settings = state.notification_settings();
-    let locale = request
-        .and_then(|req| req.locale)
-        .unwrap_or(settings.locale);
-    let permission = check_notification_permission(&app, &state)?;
-    if !permission.is_granted() {
-        return Ok(SendNotificationResponse {
-            delivered: false,
-            notification_id: None,
-            outcome: NotificationDispatchOutcome::SuppressedPermissionDenied,
+    let requested_locale = request.and_then(|req| req.locale);
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let settings = state.notification_settings();
+        let locale = requested_locale.unwrap_or(settings.locale);
+        let permission = check_notification_permission(&app, &state)?;
+        if !permission.is_granted() {
+            return Ok(SendNotificationResponse {
+                delivered: false,
+                notification_id: None,
+                outcome: NotificationDispatchOutcome::SuppressedPermissionDenied,
+                permission,
+            });
+        }
+
+        let id = state.next_notification_id();
+        let payload = build_test_notification_payload(id, locale, settings.sound);
+        dispatch_notification_payload(&app, &state, &payload)?;
+
+        Ok(SendNotificationResponse {
+            delivered: true,
+            notification_id: Some(id),
+            outcome: NotificationDispatchOutcome::Sent,
             permission,
-        });
-    }
-
-    let id = state.next_notification_id();
-    let payload = build_test_notification_payload(id, locale, settings.sound);
-    dispatch_notification_payload(&app, &state, &payload)?;
-
-    Ok(SendNotificationResponse {
-        delivered: true,
-        notification_id: Some(id),
-        outcome: NotificationDispatchOutcome::Sent,
-        permission,
+        })
     })
+    .await
 }

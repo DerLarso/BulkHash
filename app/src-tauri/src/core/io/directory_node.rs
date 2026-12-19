@@ -638,6 +638,15 @@ impl DirectoryNode {
     /// bypassing `serde_json`'s 128-level recursion cap while enforcing [`MAX_DIRECTORY_TREE_DEPTH`]
     /// and validating entry keys.
     pub fn from_json_slice(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        Self::from_json_reader(std::io::Cursor::new(bytes))
+    }
+
+    /// Streams and parses a `DirectoryNode` iteratively from any [`std::io::BufRead`] without
+    /// buffering the entire JSON payload in memory and without hitting `serde_json`'s 128-level
+    /// recursion cap.
+    pub fn from_json_reader<R: std::io::BufRead>(mut reader: R) -> Result<Self, serde_json::Error> {
+        use serde::de::DeserializeOwned;
+
         enum FramePhase {
             ObjectFields { first_field: bool },
             SubdirEntries { first_entry: bool },
@@ -652,35 +661,83 @@ impl DirectoryNode {
             phase: FramePhase,
         }
 
-        fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
-            while let Some(&b) = bytes.get(pos) {
-                if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-                    pos += 1;
-                } else {
-                    break;
+        fn peek_non_ws<R: std::io::BufRead>(reader: &mut R) -> Result<Option<u8>, serde_json::Error> {
+            loop {
+                let buf = reader.fill_buf().map_err(serde_json::Error::io)?;
+                if buf.is_empty() {
+                    return Ok(None);
                 }
+                let ws_len = buf
+                    .iter()
+                    .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                    .count();
+                if ws_len > 0 {
+                    reader.consume(ws_len);
+                    continue;
+                }
+                return Ok(Some(buf[0]));
             }
-            pos
         }
 
-        fn parse_at<'de, T: Deserialize<'de>>(
-            bytes: &'de [u8],
-            pos: usize,
-        ) -> Result<(T, usize), serde_json::Error> {
-            let slice = bytes.get(pos..).unwrap_or(&[]);
-            let mut stream = serde_json::Deserializer::from_slice(slice).into_iter::<T>();
+        fn consume_one<R: std::io::BufRead>(reader: &mut R) {
+            reader.consume(1);
+        }
+
+        fn parse_delimited<R: std::io::BufRead, T: DeserializeOwned>(
+            reader: &mut R,
+        ) -> Result<T, serde_json::Error> {
+            let mut stream = serde_json::Deserializer::from_reader(reader.by_ref()).into_iter::<T>();
             match stream.next() {
-                Some(Ok(val)) => Ok((val, pos + stream.byte_offset())),
+                Some(Ok(val)) => Ok(val),
                 Some(Err(err)) => Err(err),
                 None => Err(de::Error::custom("unexpected end of JSON input")),
             }
         }
 
-        let mut pos = skip_ws(bytes, 0);
-        if bytes.get(pos) != Some(&b'{') {
-            return serde_json::from_slice(bytes);
+        fn skip_json_value<R: std::io::BufRead>(reader: &mut R) -> Result<(), serde_json::Error> {
+            match peek_non_ws(reader)? {
+                Some(b'"' | b'{' | b'[') => {
+                    let _ = parse_delimited::<R, de::IgnoredAny>(reader)?;
+                    Ok(())
+                }
+                Some(_) => {
+                    // Read primitive token (`true`/`false`/`null`/number) without consuming the
+                    // following delimiter byte (`,`, `}`, `]`, or whitespace).
+                    let mut token = Vec::with_capacity(32);
+                    loop {
+                        let buf = reader.fill_buf().map_err(serde_json::Error::io)?;
+                        if buf.is_empty() {
+                            break;
+                        }
+                        let buf_len = buf.len();
+                        let end = buf
+                            .iter()
+                            .position(|&b| {
+                                matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                            })
+                            .unwrap_or(buf_len);
+                        if end > 0 {
+                            if token.len().saturating_add(end) > 4096 {
+                                return Err(de::Error::custom("oversized primitive JSON token"));
+                            }
+                            token.extend_from_slice(&buf[..end]);
+                            reader.consume(end);
+                        }
+                        if end < buf_len {
+                            break;
+                        }
+                    }
+                    let _ = serde_json::from_slice::<de::IgnoredAny>(&token)?;
+                    Ok(())
+                }
+                None => Err(de::Error::custom("unexpected end of JSON input")),
+            }
         }
-        pos += 1;
+
+        if peek_non_ws(&mut reader)? != Some(b'{') {
+            return serde_json::from_reader(reader);
+        }
+        consume_one(&mut reader);
 
         let mut stack = vec![ParseFrame {
             key_in_parent: None,
@@ -699,9 +756,8 @@ impl DirectoryNode {
 
             match &mut top.phase {
                 FramePhase::ObjectFields { first_field } => {
-                    pos = skip_ws(bytes, pos);
-                    if bytes.get(pos) == Some(&b'}') {
-                        pos += 1;
+                    if peek_non_ws(&mut reader)? == Some(b'}') {
+                        consume_one(&mut reader);
                         let Some(finished) = stack.pop() else {
                             return Err(de::Error::custom(
                                 "internal parser error: empty stack on object close",
@@ -738,44 +794,48 @@ impl DirectoryNode {
                             continue;
                         }
 
-                        pos = skip_ws(bytes, pos);
-                        if pos != bytes.len() {
+                        if peek_non_ws(&mut reader)?.is_some() {
                             return Err(de::Error::custom("trailing characters after JSON root"));
                         }
                         return Ok(node);
                     }
 
                     if !*first_field {
-                        if bytes.get(pos) != Some(&b',') {
+                        if peek_non_ws(&mut reader)? != Some(b',') {
                             return Err(de::Error::custom("expected ',' or '}' in DirectoryNode"));
                         }
-                        pos += 1;
-                        pos = skip_ws(bytes, pos);
+                        consume_one(&mut reader);
                     }
                     *first_field = false;
 
-                    let (field_name, next_pos) = parse_at::<String>(bytes, pos)?;
-                    pos = skip_ws(bytes, next_pos);
-                    if bytes.get(pos) != Some(&b':') {
+                    if peek_non_ws(&mut reader)? != Some(b'"') {
+                        return Err(de::Error::custom("expected field name string in DirectoryNode"));
+                    }
+                    let field_name = parse_delimited::<R, String>(&mut reader)?;
+                    if peek_non_ws(&mut reader)? != Some(b':') {
                         return Err(de::Error::custom("expected ':' after field name"));
                     }
-                    pos = skip_ws(bytes, pos + 1);
+                    consume_one(&mut reader);
 
                     match field_name.as_str() {
                         "name" => {
                             if top.name.is_some() {
                                 return Err(de::Error::duplicate_field("name"));
                             }
-                            let (parsed_name, after) = parse_at::<String>(bytes, pos)?;
-                            top.name = Some(parsed_name);
-                            pos = after;
+                            if peek_non_ws(&mut reader)? != Some(b'"') {
+                                return Err(de::Error::custom("expected string for 'name'"));
+                            }
+                            top.name = Some(parse_delimited::<R, String>(&mut reader)?);
                         }
                         "files" => {
                             if top.files.is_some() {
                                 return Err(de::Error::duplicate_field("files"));
                             }
-                            let (parsed_files, after) =
-                                parse_at::<BTreeMap<String, FileEntry>>(bytes, pos)?;
+                            if peek_non_ws(&mut reader)? != Some(b'{') {
+                                return Err(de::Error::custom("expected '{' for 'files' map"));
+                            }
+                            let parsed_files =
+                                parse_delimited::<R, BTreeMap<String, FileEntry>>(&mut reader)?;
                             for key in parsed_files.keys() {
                                 if !is_valid_entry_key(key) {
                                     return Err(de::Error::custom(format!(
@@ -784,47 +844,48 @@ impl DirectoryNode {
                                 }
                             }
                             top.files = Some(parsed_files);
-                            pos = after;
                         }
                         "sub_directories" => {
                             if top.sub_directories.is_some() {
                                 return Err(de::Error::duplicate_field("sub_directories"));
                             }
-                            if bytes.get(pos) != Some(&b'{') {
+                            if peek_non_ws(&mut reader)? != Some(b'{') {
                                 return Err(de::Error::custom(
                                     "expected '{' for 'sub_directories' map",
                                 ));
                             }
-                            pos += 1;
+                            consume_one(&mut reader);
                             top.sub_directories = Some(BTreeMap::new());
                             top.phase = FramePhase::SubdirEntries { first_entry: true };
                         }
                         _ => {
-                            let (_, after) = parse_at::<de::IgnoredAny>(bytes, pos)?;
-                            pos = after;
+                            skip_json_value(&mut reader)?;
                         }
                     }
                 }
                 FramePhase::SubdirEntries { first_entry } => {
-                    pos = skip_ws(bytes, pos);
-                    if bytes.get(pos) == Some(&b'}') {
-                        pos += 1;
+                    if peek_non_ws(&mut reader)? == Some(b'}') {
+                        consume_one(&mut reader);
                         top.phase = FramePhase::ObjectFields { first_field: false };
                         continue;
                     }
 
                     if !*first_entry {
-                        if bytes.get(pos) != Some(&b',') {
+                        if peek_non_ws(&mut reader)? != Some(b',') {
                             return Err(de::Error::custom(
                                 "expected ',' or '}' in 'sub_directories' map",
                             ));
                         }
-                        pos += 1;
-                        pos = skip_ws(bytes, pos);
+                        consume_one(&mut reader);
                     }
                     *first_entry = false;
 
-                    let (child_key, after_key) = parse_at::<String>(bytes, pos)?;
+                    if peek_non_ws(&mut reader)? != Some(b'"') {
+                        return Err(de::Error::custom(
+                            "expected string key in 'sub_directories' map",
+                        ));
+                    }
+                    let child_key = parse_delimited::<R, String>(&mut reader)?;
                     if !is_valid_entry_key(&child_key) {
                         return Err(de::Error::custom(format!(
                             "invalid subdirectory key in DirectoryNode: {child_key:?}"
@@ -840,17 +901,16 @@ impl DirectoryNode {
                         )));
                     }
 
-                    pos = skip_ws(bytes, after_key);
-                    if bytes.get(pos) != Some(&b':') {
+                    if peek_non_ws(&mut reader)? != Some(b':') {
                         return Err(de::Error::custom("expected ':' after subdirectory key"));
                     }
-                    pos = skip_ws(bytes, pos + 1);
-                    if bytes.get(pos) != Some(&b'{') {
+                    consume_one(&mut reader);
+                    if peek_non_ws(&mut reader)? != Some(b'{') {
                         return Err(de::Error::custom(
                             "expected '{' for child DirectoryNode object",
                         ));
                     }
-                    pos += 1;
+                    consume_one(&mut reader);
 
                     if stack.len() >= MAX_DIRECTORY_TREE_DEPTH {
                         return Err(de::Error::custom(format!(
