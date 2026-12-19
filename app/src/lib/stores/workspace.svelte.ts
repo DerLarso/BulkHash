@@ -77,16 +77,16 @@ let nextToastSeq = 1;
  * (snapshots & diffs), active selections, and transient UI toast notifications.
  */
 export class WorkspaceStore {
-  scanProgress = $state<Record<number, ScanProgressEvent>>({});
-  activeScans = $state<ActiveScanSummary[]>([]);
-  loadedSnapshots = $state<LoadedSnapshotSummary[]>([]);
-  loadedDiffs = $state<LoadedDiffSummary[]>([]);
+  scanProgress = $state.raw<Record<number, ScanProgressEvent>>({});
+  activeScans = $state.raw<ActiveScanSummary[]>([]);
+  loadedSnapshots = $state.raw<LoadedSnapshotSummary[]>([]);
+  loadedDiffs = $state.raw<LoadedDiffSummary[]>([]);
   selectedSnapshotId = $state<number | null>(null);
   selectedDiffId = $state<number | null>(null);
   explorerViewingSnapshotId = $state<number | null>(null);
   diffViewingId = $state<number | null>(null);
-  explorerTreeStates = $state<Record<number, ExplorerTreeSnapshotState>>({});
-  diffTreeStates = $state<Record<number, DiffTreeSessionState>>({});
+  explorerTreeStates = $state.raw<Record<number, ExplorerTreeSnapshotState>>({});
+  diffTreeStates = $state.raw<Record<number, DiffTreeSessionState>>({});
   diffSelection = $state<DiffSelectionState>({
     left: null,
     rightMode: "snapshot",

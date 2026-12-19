@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import {
     formatDiffError,
     getDiffDirectory,
@@ -280,8 +280,9 @@
   const INDENT_PX = 18;
   const SEARCH_PAGE_SIZE = 500;
   const SEARCH_DEBOUNCE_MS = 140;
+  const SCROLL_PERSIST_DEBOUNCE_MS = 150;
 
-  let dirCache = $state<Record<string, DiffDirectoryView>>({});
+  let dirCache = $state.raw<Record<string, DiffDirectoryView>>({});
   let expandedPaths = $state<Set<string>>(new Set());
   let loadingPaths = $state<Set<string>>(new Set());
   let errorPaths = $state<Record<string, string>>({});
@@ -291,7 +292,7 @@
 
   let searchInput = $state("");
   let searchInputEl = $state<HTMLInputElement | null>(null);
-  let searchItems = $state<DiffFileEntry[]>([]);
+  let searchItems = $state.raw<DiffFileEntry[]>([]);
   let searchTotal = $state(0);
   let searchHasMore = $state(false);
   let searchLoading = $state(false);
@@ -1047,10 +1048,42 @@
     });
   });
 
+  let scrollPersistTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingScrollPersist: { id: number; scrollTop: number } | null = null;
+
+  function flushScrollPersist() {
+    if (scrollPersistTimer !== null) {
+      clearTimeout(scrollPersistTimer);
+      scrollPersistTimer = null;
+    }
+    if (pendingScrollPersist !== null) {
+      const { id, scrollTop: top } = pendingScrollPersist;
+      pendingScrollPersist = null;
+      persistTreeState(id, { scrollTop: top });
+    }
+  }
+
+  function scheduleScrollPersist(targetId: number, top: number) {
+    if (pendingScrollPersist !== null && pendingScrollPersist.id !== targetId) {
+      flushScrollPersist();
+    }
+    pendingScrollPersist = { id: targetId, scrollTop: top };
+    if (scrollPersistTimer !== null) {
+      clearTimeout(scrollPersistTimer);
+    }
+    scrollPersistTimer = setTimeout(() => {
+      flushScrollPersist();
+    }, SCROLL_PERSIST_DEBOUNCE_MS);
+  }
+
+  onDestroy(() => {
+    flushScrollPersist();
+  });
+
   function handleScroll(event: Event) {
     const nextScrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
     scrollTop = nextScrollTop;
-    persistTreeState(diffId, { scrollTop: nextScrollTop });
+    scheduleScrollPersist(diffId, nextScrollTop);
   }
 
   function ensureRowVisible(index: number) {
