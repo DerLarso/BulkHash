@@ -82,9 +82,7 @@
 
     prompt.submitting = true;
     prompt.error = null;
-    const targetPath = prompt.path;
-    const fileName = prompt.fileName;
-    const password = prompt.password;
+    const { path: targetPath, fileName, password, resolve } = prompt;
 
     try {
       const response = await loadSnapshot({
@@ -92,31 +90,25 @@
         password,
         include_tree: false,
       });
-      const { resolve } = prompt;
       prompt = null;
       workspace.openingSnapshotPath = null;
       await finalizeLoadedSnapshot(response.snapshot_id, fileName, Boolean(response.migration));
       resolve(true);
     } catch (err) {
-      if (isBulkHashIpcError(err) && err.kind === "DecryptionFailed") {
-        if (prompt) {
-          prompt.submitting = false;
-          prompt.error = i18n.t("snapshotOpen.passwordWrong");
-          passwordInput?.focus();
-          passwordInput?.select();
-        }
+      if (prompt && isBulkHashIpcError(err) && err.kind === "DecryptionFailed") {
+        prompt.submitting = false;
+        prompt.error = i18n.t("snapshotOpen.passwordWrong");
+        passwordInput?.focus();
+        passwordInput?.select();
         return;
       }
-      if (isBulkHashIpcError(err) && err.kind === "EmptyPassword") {
-        if (prompt) {
-          prompt.submitting = false;
-          prompt.error = i18n.t("snapshotOpen.passwordEmpty");
-          passwordInput?.focus();
-        }
+      if (prompt && isBulkHashIpcError(err) && err.kind === "EmptyPassword") {
+        prompt.submitting = false;
+        prompt.error = i18n.t("snapshotOpen.passwordEmpty");
+        passwordInput?.focus();
         return;
       }
 
-      const resolve = prompt?.resolve;
       prompt = null;
       workspace.openingSnapshotPath = null;
       workspace.notify({
@@ -124,7 +116,7 @@
         title: i18n.t("snapshotOpen.errorTitle"),
         message: formatIpcError(err),
       });
-      resolve?.(false);
+      resolve(false);
     }
   }
 

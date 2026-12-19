@@ -656,7 +656,7 @@
 
     unlockPrompt.submitting = true;
     unlockPrompt.error = null;
-    const { side, path, password } = unlockPrompt;
+    const { side, path, password, resolve } = unlockPrompt;
 
     try {
       const response = await loadSnapshot({
@@ -664,7 +664,6 @@
         password,
         include_tree: false,
       });
-      const { resolve } = unlockPrompt;
       unlockPrompt = null;
 
       const upgraded: DiffSnapshotSelection = {
@@ -681,32 +680,27 @@
       await Promise.all([app.refreshStatus(), settings.reload()]);
       resolve(response.snapshot_id);
     } catch (err) {
-      if (isBulkHashIpcError(err) && err.kind === "DecryptionFailed") {
-        if (unlockPrompt) {
-          unlockPrompt.submitting = false;
-          unlockPrompt.error = i18n.t("snapshotOpen.passwordWrong");
-          unlockPasswordInput?.focus();
-          unlockPasswordInput?.select();
-        }
+      if (unlockPrompt && isBulkHashIpcError(err) && err.kind === "DecryptionFailed") {
+        unlockPrompt.submitting = false;
+        unlockPrompt.error = i18n.t("snapshotOpen.passwordWrong");
+        unlockPasswordInput?.focus();
+        unlockPasswordInput?.select();
         return;
       }
-      if (isBulkHashIpcError(err) && err.kind === "EmptyPassword") {
-        if (unlockPrompt) {
-          unlockPrompt.submitting = false;
-          unlockPrompt.error = i18n.t("snapshotOpen.passwordEmpty");
-          unlockPasswordInput?.focus();
-        }
+      if (unlockPrompt && isBulkHashIpcError(err) && err.kind === "EmptyPassword") {
+        unlockPrompt.submitting = false;
+        unlockPrompt.error = i18n.t("snapshotOpen.passwordEmpty");
+        unlockPasswordInput?.focus();
         return;
       }
 
-      const resolve = unlockPrompt?.resolve;
       unlockPrompt = null;
       workspace.notify({
         tone: "danger",
         title: i18n.t("diff.selector.compareErrorTitle"),
         message: formatIpcError(err),
       });
-      resolve?.(null);
+      resolve(null);
     }
   }
 
