@@ -1,3 +1,4 @@
+mod common;
 pub mod csv;
 pub mod html;
 pub mod html_crypto;

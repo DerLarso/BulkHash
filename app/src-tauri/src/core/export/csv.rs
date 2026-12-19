@@ -1,18 +1,15 @@
 use crate::core::diff::{DiffFileEntry, EntryPresence, FileStatus, FileStatusDetail, TreeDiff};
+use crate::core::export::common::write_export_file_atomically;
 use crate::core::io::bulk_hash_error::BulkHashError;
 use crate::core::io::directory_node::FileEntry;
 use chrono::{DateTime, SecondsFormat, Utc};
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Canonical lowercase file extension for exported `CSV` tables.
 pub const CSV_FILE_EXTENSION: &str = "csv";
 
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
-
-static CSV_EXPORT_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Field delimiter used when serializing `CSV` rows.
 #[derive(
@@ -244,88 +241,7 @@ pub fn export_diff_csv_to_file(
     let dest = destination_path.as_ref();
     let dest_display = dest.to_string_lossy().into_owned();
     let _ = validate_csv_destination_path(&dest_display)?;
-
-    let parent_dir = match dest.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let parent_display = parent_dir.to_string_lossy().into_owned();
-    let parent_exists = parent_dir
-        .try_exists()
-        .map_err(|err| BulkHashError::from_io(err, parent_display.clone()))?;
-    if !parent_exists {
-        return Err(BulkHashError::PathNotFound(parent_display));
-    }
-    if !parent_dir.is_dir() {
-        return Err(BulkHashError::NotADirectory(parent_display));
-    }
-
-    let dest_exists = dest
-        .try_exists()
-        .map_err(|err| BulkHashError::from_io(err, dest_display.clone()))?;
-    if dest_exists && dest.is_dir() {
-        return Err(BulkHashError::NotAFile(dest_display));
-    }
-
-    let seq = CSV_EXPORT_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let file_stem = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("diff.csv");
-    let temp_path = parent_dir.join(format!(
-        ".{file_stem}.bulkhash-tmp-{}-{seq}",
-        std::process::id()
-    ));
-    let temp_display = temp_path.to_string_lossy().into_owned();
-
-    let write_result = (|| -> Result<CsvExportStats, BulkHashError> {
-        let file = File::create(&temp_path)
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        let mut buffered = BufWriter::with_capacity(64 * 1024, file);
-        let stats = write_diff_csv(diff, options, &mut buffered).map_err(|err| match err {
-            BulkHashError::Io { path: None, source } => BulkHashError::Io {
-                path: Some(temp_display.clone()),
-                source,
-            },
-            other => other,
-        })?;
-        buffered
-            .flush()
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        let inner_file = buffered
-            .into_inner()
-            .map_err(|err| BulkHashError::from_io(err.into_error(), temp_display.clone()))?;
-        inner_file
-            .sync_all()
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        Ok(stats)
-    })();
-
-    let stats = match write_result {
-        Ok(stats) => stats,
-        Err(err) => {
-            let _ = fs::remove_file(&temp_path);
-            return Err(err);
-        }
-    };
-
-    if let Err(rename_err) = fs::rename(&temp_path, dest) {
-        #[cfg(windows)]
-        let replace_result = if dest.exists() {
-            fs::remove_file(dest).and_then(|()| fs::rename(&temp_path, dest))
-        } else {
-            Err(rename_err)
-        };
-        #[cfg(not(windows))]
-        let replace_result: io::Result<()> = Err(rename_err);
-
-        if let Err(err) = replace_result {
-            let _ = fs::remove_file(&temp_path);
-            return Err(BulkHashError::from_io(err, dest_display));
-        }
-    }
-
-    Ok(stats)
+    write_export_file_atomically(dest, |buf| write_diff_csv(diff, options, buf))
 }
 
 /// Streams an `RFC 4180`-compliant `CSV` table of matching file entries from `diff` into `writer`.
@@ -554,11 +470,14 @@ fn write_csv_field<W: Write>(
     if needs_formula_prefix {
         out.write_all(b"'").map_err(io_err)?;
     }
-    for byte in raw.bytes() {
-        if byte == b'"' {
+    let mut first_part = true;
+    for part in raw.split('"') {
+        if !first_part {
             out.write_all(b"\"\"").map_err(io_err)?;
-        } else {
-            out.write_all(&[byte]).map_err(io_err)?;
+        }
+        first_part = false;
+        if !part.is_empty() {
+            out.write_all(part.as_bytes()).map_err(io_err)?;
         }
     }
     out.write_all(b"\"").map_err(io_err)?;
@@ -569,7 +488,14 @@ fn starts_with_formula_trigger(value: &str) -> bool {
     let Some(first) = value.bytes().next() else {
         return false;
     };
-    matches!(first, b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r')
+    if matches!(first, b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r' | b'\n') {
+        return true;
+    }
+    value
+        .trim_start_matches(char::is_whitespace)
+        .bytes()
+        .next()
+        .is_some_and(|b| matches!(b, b'=' | b'+' | b'-' | b'@' | b'\t' | b'\r' | b'\n'))
 }
 
 pub(crate) fn compute_size_delta(
@@ -729,6 +655,15 @@ mod tests {
     use super::*;
     use crate::core::diff::TreeComparer;
     use crate::core::io::directory_node::DirectoryNode;
+    use std::fs;
+
+    #[test]
+    fn formula_trigger_catches_leading_whitespace_and_newlines() {
+        assert!(starts_with_formula_trigger(" =CMD|' /C calc'!A0"));
+        assert!(starts_with_formula_trigger("   +1+1"));
+        assert!(starts_with_formula_trigger("\n=SUM(A1:A2)"));
+        assert!(!starts_with_formula_trigger(" normal-file.txt"));
+    }
     use chrono::TimeZone;
     use std::time::{SystemTime, UNIX_EPOCH};
 

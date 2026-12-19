@@ -2,22 +2,19 @@ use crate::core::diff::{
     ComparisonWarning, DiffFileEntry, DiffStatistics, EntryPresence, FileStatus, FileStatusDetail,
     TreeDiff, TreeSideInfo, WarningSeverity, format_bytes, format_signed_bytes,
 };
+use crate::core::export::common::write_export_file_atomically;
 use crate::core::io::bulk_hash_error::BulkHashError;
 use crate::core::io::directory_node::FileEntry;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Canonical lowercase file extension for exported Markdown changelogs.
 pub const MARKDOWN_FILE_EXTENSION: &str = "md";
 
 /// Default number of leading hash characters rendered when `full_hashes` is disabled.
 pub const DEFAULT_SHORT_HASH_LEN: usize = 12;
-
-static EXPORT_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Display language used for headings, labels, and tables inside an exported Markdown changelog.
 #[derive(
@@ -461,90 +458,7 @@ pub fn export_markdown_changelog_to_file(
     let dest = destination_path.as_ref();
     let dest_display = dest.to_string_lossy().into_owned();
     let _ = validate_markdown_destination_path(&dest_display)?;
-
-    let parent_dir = match dest.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let parent_display = parent_dir.to_string_lossy().into_owned();
-    let parent_exists = parent_dir
-        .try_exists()
-        .map_err(|err| BulkHashError::from_io(err, parent_display.clone()))?;
-    if !parent_exists {
-        return Err(BulkHashError::PathNotFound(parent_display));
-    }
-    if !parent_dir.is_dir() {
-        return Err(BulkHashError::NotADirectory(parent_display));
-    }
-
-    let dest_exists = dest
-        .try_exists()
-        .map_err(|err| BulkHashError::from_io(err, dest_display.clone()))?;
-    if dest_exists && dest.is_dir() {
-        return Err(BulkHashError::NotAFile(dest_display));
-    }
-
-    let seq = EXPORT_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let file_stem = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("changelog.md");
-    let temp_path = parent_dir.join(format!(
-        ".{file_stem}.bulkhash-tmp-{}-{seq}",
-        std::process::id()
-    ));
-    let temp_display = temp_path.to_string_lossy().into_owned();
-
-    let write_result = (|| -> Result<MarkdownExportStats, BulkHashError> {
-        let file =
-            File::create(&temp_path).map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        let mut buffered = BufWriter::with_capacity(64 * 1024, file);
-        let stats = write_markdown_changelog(diff, options, &mut buffered).map_err(|err| {
-            match err {
-                BulkHashError::Io { path: None, source } => BulkHashError::Io {
-                    path: Some(temp_display.clone()),
-                    source,
-                },
-                other => other,
-            }
-        })?;
-        buffered
-            .flush()
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        let inner_file = buffered
-            .into_inner()
-            .map_err(|err| BulkHashError::from_io(err.into_error(), temp_display.clone()))?;
-        inner_file
-            .sync_all()
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        Ok(stats)
-    })();
-
-    let stats = match write_result {
-        Ok(stats) => stats,
-        Err(err) => {
-            let _ = fs::remove_file(&temp_path);
-            return Err(err);
-        }
-    };
-
-    if let Err(rename_err) = fs::rename(&temp_path, dest) {
-        #[cfg(windows)]
-        let replace_result = if dest.exists() {
-            fs::remove_file(dest).and_then(|()| fs::rename(&temp_path, dest))
-        } else {
-            Err(rename_err)
-        };
-        #[cfg(not(windows))]
-        let replace_result: io::Result<()> = Err(rename_err);
-
-        if let Err(err) = replace_result {
-            let _ = fs::remove_file(&temp_path);
-            return Err(BulkHashError::from_io(err, dest_display));
-        }
-    }
-
-    Ok(stats)
+    write_export_file_atomically(dest, |buf| write_markdown_changelog(diff, options, buf))
 }
 
 /// Streams a formatted GitHub-Flavored Markdown changelog for `diff` into `writer`.
@@ -1283,14 +1197,38 @@ fn sanitize_inline(text: &str) -> String {
     out
 }
 
-fn escape_table_text(text: &str) -> String {
+fn escape_table_pipes(text: &str) -> String {
     let cleaned = sanitize_inline(text);
     let mut out = String::with_capacity(cleaned.len());
+    let mut backslash_run = 0usize;
     for ch in cleaned.chars() {
-        if ch == '|' {
+        if ch == '\\' {
+            backslash_run += 1;
+            out.push('\\');
+        } else if ch == '|' {
+            // Double any immediately preceding backslash run so `\|` renders as literal `\|`
+            // instead of `\\|` terminating the GFM table cell.
+            for _ in 0..backslash_run {
+                out.push('\\');
+            }
+            backslash_run = 0;
             out.push_str(r"\|");
         } else {
+            backslash_run = 0;
             out.push(ch);
+        }
+    }
+    out
+}
+
+fn escape_table_text(text: &str) -> String {
+    let pipe_escaped = escape_table_pipes(text);
+    let mut out = String::with_capacity(pipe_escaped.len());
+    for ch in pipe_escaped.chars() {
+        match ch {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
         }
     }
     out
@@ -1303,8 +1241,8 @@ fn format_inline_code(text: &str) -> String {
 
 fn format_table_code(text: &str) -> String {
     // Inside GFM tables, literal `|` characters still terminate table cells even within inline
-    // backtick spans unless escaped as `\|`.
-    let cleaned = escape_table_text(text);
+    // backtick spans unless escaped as `\|`, whereas `<`/`>` are already literal inside backticks.
+    let cleaned = escape_table_pipes(text);
     wrap_backticks(&cleaned)
 }
 
@@ -1408,7 +1346,15 @@ mod tests {
     use crate::core::diff::{ComparisonOptions, FileStatusPolicy, TreeComparer};
     use crate::core::io::directory_node::DirectoryNode;
     use chrono::TimeZone;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn escape_table_handles_backslash_before_pipe_and_raw_html() {
+        assert_eq!(escape_table_text(r"foo\|bar"), r"foo\\\|bar");
+        assert_eq!(escape_table_text("<script>alert(1)</script>"), "&lt;script&gt;alert(1)&lt;/script&gt;");
+        assert_eq!(format_table_code(r"a\|b<c>"), r"`a\\\|b<c>`");
+    }
 
     fn ts(secs: i64) -> DateTime<Utc> {
         Utc.timestamp_opt(secs, 0).single().expect("valid ts")

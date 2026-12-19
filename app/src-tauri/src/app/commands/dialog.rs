@@ -980,6 +980,8 @@ fn resolve_reveal_target(
         if !base_exists {
             return Err(BulkHashError::PathNotFound(base_validated));
         }
+        let canon_base = std::fs::canonicalize(&base)
+            .map_err(|err| BulkHashError::from_io(err, base_validated.clone()))?;
 
         let mut target = base.clone();
         for segment in rel.split('/') {
@@ -992,6 +994,13 @@ fn resolve_reveal_target(
             .try_exists()
             .map_err(|err| BulkHashError::from_io(err, target_display.clone()))?
         {
+            let canon_target = std::fs::canonicalize(&target)
+                .map_err(|err| BulkHashError::from_io(err, target_display))?;
+            if !canon_target.starts_with(&canon_base) {
+                return Err(BulkHashError::InvalidArgument(String::from(
+                    "relative_path resolves outside base path",
+                )));
+            }
             return Ok((target, false));
         }
 
@@ -999,6 +1008,14 @@ fn resolve_reveal_target(
         let mut cursor = target.parent();
         while let Some(parent) = cursor {
             if parent.try_exists().unwrap_or(false) && parent.is_dir() {
+                let canon_parent = std::fs::canonicalize(parent).map_err(|err| {
+                    BulkHashError::from_io(err, parent.to_string_lossy().into_owned())
+                })?;
+                if !canon_parent.starts_with(&canon_base) {
+                    return Err(BulkHashError::InvalidArgument(String::from(
+                        "relative_path resolves outside base path",
+                    )));
+                }
                 return Ok((parent.to_path_buf(), true));
             }
             if parent == base {

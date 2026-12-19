@@ -2,6 +2,7 @@ use crate::core::diff::{
     ComparisonWarning, DiffFileEntry, DiffStatistics, FileStatus, FileStatusDetail, TreeDiff,
     TreeSideInfo, WarningSeverity, format_bytes, format_signed_bytes,
 };
+use crate::core::export::common::write_export_file_atomically;
 use crate::core::export::html_crypto::{
     HTML_REPORT_DEFAULT_PBKDF2_ITERATIONS, HtmlEncryptedEnvelope, encrypt_html_payload,
 };
@@ -13,15 +14,11 @@ use crate::core::io::bulk_hash_error::BulkHashError;
 use crate::core::io::directory_node::FileEntry;
 use chrono::{DateTime, Utc};
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Canonical lowercase file extension for exported standalone HTML reports.
 pub const HTML_FILE_EXTENSION: &str = "html";
-
-static HTML_EXPORT_TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Initial color theme embedded into a standalone HTML report.
 ///
@@ -416,88 +413,7 @@ pub fn export_html_report_to_file(
     let dest = destination_path.as_ref();
     let dest_display = dest.to_string_lossy().into_owned();
     let _ = validate_html_destination_path(&dest_display)?;
-
-    let parent_dir = match dest.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let parent_display = parent_dir.to_string_lossy().into_owned();
-    let parent_exists = parent_dir
-        .try_exists()
-        .map_err(|err| BulkHashError::from_io(err, parent_display.clone()))?;
-    if !parent_exists {
-        return Err(BulkHashError::PathNotFound(parent_display));
-    }
-    if !parent_dir.is_dir() {
-        return Err(BulkHashError::NotADirectory(parent_display));
-    }
-
-    let dest_exists = dest
-        .try_exists()
-        .map_err(|err| BulkHashError::from_io(err, dest_display.clone()))?;
-    if dest_exists && dest.is_dir() {
-        return Err(BulkHashError::NotAFile(dest_display));
-    }
-
-    let seq = HTML_EXPORT_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let file_stem = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("report.html");
-    let temp_path = parent_dir.join(format!(
-        ".{file_stem}.bulkhash-tmp-{}-{seq}",
-        std::process::id()
-    ));
-    let temp_display = temp_path.to_string_lossy().into_owned();
-
-    let write_result = (|| -> Result<HtmlExportStats, BulkHashError> {
-        let file = File::create(&temp_path)
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        let mut buffered = BufWriter::with_capacity(64 * 1024, file);
-        let stats = write_html_report(diff, options, &mut buffered).map_err(|err| match err {
-            BulkHashError::Io { path: None, source } => BulkHashError::Io {
-                path: Some(temp_display.clone()),
-                source,
-            },
-            other => other,
-        })?;
-        buffered
-            .flush()
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        let inner_file = buffered
-            .into_inner()
-            .map_err(|err| BulkHashError::from_io(err.into_error(), temp_display.clone()))?;
-        inner_file
-            .sync_all()
-            .map_err(|err| BulkHashError::from_io(err, temp_display.clone()))?;
-        Ok(stats)
-    })();
-
-    let stats = match write_result {
-        Ok(stats) => stats,
-        Err(err) => {
-            let _ = fs::remove_file(&temp_path);
-            return Err(err);
-        }
-    };
-
-    if let Err(rename_err) = fs::rename(&temp_path, dest) {
-        #[cfg(windows)]
-        let replace_result = if dest.exists() {
-            fs::remove_file(dest).and_then(|()| fs::rename(&temp_path, dest))
-        } else {
-            Err(rename_err)
-        };
-        #[cfg(not(windows))]
-        let replace_result: io::Result<()> = Err(rename_err);
-
-        if let Err(err) = replace_result {
-            let _ = fs::remove_file(&temp_path);
-            return Err(BulkHashError::from_io(err, dest_display));
-        }
-    }
-
-    Ok(stats)
+    write_export_file_atomically(dest, |buf| write_html_report(diff, options, buf))
 }
 
 /// Streams a standalone HTML report for `diff` into `writer`.
@@ -569,6 +485,7 @@ pub fn write_html_report<W: Write>(
         "<!DOCTYPE html>\n<html lang=\"{lang}\" data-theme=\"{theme}\">\n<head>\n\
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'\">\n\
          <meta name=\"generator\" content=\"BulkHash\">\n\
          <title>{title}</title>\n\
          <style>\n{css}\n</style>\n\
@@ -1169,6 +1086,15 @@ mod tests {
     use super::*;
     use crate::core::diff::TreeComparer;
     use crate::core::export::html_crypto::decrypt_html_payload;
+    use std::fs;
+
+    #[test]
+    fn html_report_includes_strict_csp_meta_tag() {
+        let diff = sample_diff();
+        let (html, _) = render_html_report(&diff, &HtmlReportOptions::default())
+            .expect("render html");
+        assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';"));
+    }
     use crate::core::io::directory_node::DirectoryNode;
 
     fn sample_diff() -> TreeDiff {

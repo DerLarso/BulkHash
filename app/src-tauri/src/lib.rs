@@ -7,6 +7,31 @@ pub use app::{
     prepare_runtime_environment, run_app,
 };
 
+fn write_startup_error_log(message: &str) {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let log_path = std::env::temp_dir().join(format!("bulkhash-startup-error-{pid}-{nanos}.log"));
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    if let Ok(mut file) = options.open(&log_path) {
+        let _ = file.write_all(message.as_bytes());
+    }
+}
+
 /// Desktop and mobile Tauri application entry point.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> std::process::ExitCode {
@@ -17,9 +42,9 @@ pub fn run() -> std::process::ExitCode {
     prepare_runtime_environment();
 
     if let Err(err) = run_app() {
-        eprintln!("BulkHash failed to start: {err}");
-        let log_path = std::env::temp_dir().join("bulkhash-startup-error.log");
-        let _ = std::fs::write(&log_path, format!("BulkHash failed to start: {err}\n"));
+        let message = format!("BulkHash failed to start: {err}\n");
+        eprint!("{message}");
+        write_startup_error_log(&message);
         return std::process::ExitCode::FAILURE;
     }
 
