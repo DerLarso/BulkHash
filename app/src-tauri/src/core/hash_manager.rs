@@ -19,7 +19,10 @@ use std::time::{Instant, SystemTime};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 use xxhash_rust::xxh64::{Xxh64, xxh64};
 
-const HASH_BUFFER_SIZE: usize = 64 * 1024;
+const HASH_BUFFER_SIZE: usize = 256 * 1024;
+/// Batch local byte updates per worker before flushing to the shared `ScanControl` atomic to
+/// avoid cross-core cacheline bouncing during high-throughput NVMe hashing (BLAKE3 / XXH3).
+const BYTES_FLUSH_THRESHOLD: u64 = 1024 * 1024;
 const XXHASH64_SEED: u64 = 0;
 
 pub(crate) struct DiscoveredFile {
@@ -995,24 +998,44 @@ fn stream_file_into(
     mut update: impl FnMut(&[u8]),
 ) -> Result<u64, (BulkHashError, u64)> {
     let mut total_bytes = 0u64;
+    let mut pending_bytes = 0u64;
+    control.maybe_sample_current_file(path_display);
+
     loop {
         if let Err(err) = control.checkpoint() {
+            if pending_bytes > 0 {
+                control.record_bytes(pending_bytes);
+            }
             return Err((err, total_bytes));
         }
 
         match file.read(buffer) {
-            Ok(0) => return Ok(total_bytes),
+            Ok(0) => {
+                if pending_bytes > 0 {
+                    control.record_bytes(pending_bytes);
+                }
+                return Ok(total_bytes);
+            }
             Ok(read_bytes) => {
                 if let Some(chunk) = buffer.get(..read_bytes) {
                     update(chunk);
                     let chunk_len = chunk.len() as u64;
                     total_bytes = total_bytes.saturating_add(chunk_len);
-                    control.record_bytes(chunk_len);
-                    control.maybe_sample_current_file(path_display);
+                    pending_bytes = pending_bytes.saturating_add(chunk_len);
+                    if pending_bytes >= BYTES_FLUSH_THRESHOLD {
+                        control.record_bytes(pending_bytes);
+                        pending_bytes = 0;
+                        control.maybe_sample_current_file(path_display);
+                    }
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => return Err((BulkHashError::from_io(err, path_display), total_bytes)),
+            Err(err) => {
+                if pending_bytes > 0 {
+                    control.record_bytes(pending_bytes);
+                }
+                return Err((BulkHashError::from_io(err, path_display), total_bytes));
+            }
         }
     }
 }
