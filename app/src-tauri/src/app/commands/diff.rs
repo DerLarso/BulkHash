@@ -41,7 +41,7 @@ use crate::core::{
 use std::sync::Arc;
 use tauri::ipc::{InvokeResponseBody, Response};
 
-const MAX_RECLASSIFY_ATTEMPTS: usize = 8;
+use tauri::Manager;
 
 enum ResolvedSnapshotSource {
     Loaded {
@@ -707,6 +707,11 @@ pub fn get_diff_file_detail(
     })
 }
 
+/// Hard upper bound on items returned per page by `query_diff_files`.
+const MAX_DIFF_QUERY_LIMIT: usize = 5_000;
+/// Hard upper bound on entries returned by `FolderStorageQueryMode::TopChanges`.
+const MAX_TOP_STORAGE_CHANGES_LIMIT: usize = 1_000;
+
 /// Queries, filters, searches, and paginates file entries across a loaded [`TreeDiff`] in
 /// deterministic sorted tree order using zero-allocation substring/extension matching.
 ///
@@ -727,7 +732,9 @@ pub async fn query_diff_files(
     let query_lower = normalize_search_query(request.query.as_deref());
     let ext_lower = normalize_extension_filter(request.extension.as_deref());
     let offset = request.offset;
-    let limit = request.limit;
+    let requested_limit = request.limit;
+    let effective_limit =
+        requested_limit.map_or(MAX_DIFF_QUERY_LIMIT, |n| n.min(MAX_DIFF_QUERY_LIMIT));
 
     run_blocking(move || {
         let mut items = Vec::new();
@@ -757,8 +764,7 @@ pub async fn query_diff_files(
             let match_idx = total_matched;
             total_matched = total_matched.saturating_add(1);
 
-            let within_page =
-                match_idx >= offset && limit.is_none_or(|max_items| items.len() < max_items);
+            let within_page = match_idx >= offset && items.len() < effective_limit;
             if within_page {
                 items.push(entry.clone());
             }
@@ -770,7 +776,7 @@ pub async fn query_diff_files(
             diff_id,
             total_matched,
             offset,
-            limit,
+            limit: requested_limit.map(|n| n.min(MAX_DIFF_QUERY_LIMIT)),
             has_more,
             items,
         })
@@ -845,7 +851,9 @@ pub async fn get_diff_folder_storage_stats(
                 normalized,
             }
         }
-        FolderStorageQueryMode::TopChanges { limit } => ValidatedStorageQuery::TopChanges { limit },
+        FolderStorageQueryMode::TopChanges { limit } => ValidatedStorageQuery::TopChanges {
+            limit: limit.min(MAX_TOP_STORAGE_CHANGES_LIMIT),
+        },
     };
     let diff = state.get_diff(request.diff_id)?;
 
@@ -869,7 +877,8 @@ pub async fn get_diff_folder_storage_stats(
 /// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown or was closed concurrently, or
 /// [`BulkHashError::InvalidArgument`] if concurrent updates persistently conflict.
 #[tauri::command]
-pub async fn reclassify_diff(
+pub async fn reclassify_diff<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
     request: ReclassifyDiffRequest,
 ) -> Result<ReclassifyDiffResponse, BulkHashError> {
@@ -879,53 +888,18 @@ pub async fn reclassify_diff(
     let diff_id = request.diff_id;
     let policy = request.policy;
 
-    for _ in 0..MAX_RECLASSIFY_ATTEMPTS {
-        let (current, expected_revision) = state.get_diff_with_revision(diff_id)?;
+    let (summary, options, statistics) = run_blocking(move || {
+        let state = app.state::<AppState>();
+        state.reclassify_diff(diff_id, policy)
+    })
+    .await?;
 
-        // Fast path: if the diff already uses the requested status policy, skip cloning & swapping.
-        if current.options().status_policy == policy {
-            let summary = state.get_diff_summary(diff_id)?;
-            let (_, rev_check) = state.get_diff_with_revision(diff_id)?;
-            if rev_check != expected_revision {
-                continue;
-            }
-            let (options, statistics) = run_blocking(move || {
-                let options = current.options().clone();
-                let statistics = current.statistics();
-                Ok((options, statistics))
-            })
-            .await?;
-            return Ok(ReclassifyDiffResponse {
-                diff_id,
-                summary,
-                options,
-                statistics,
-            });
-        }
-
-        let (updated, options, statistics) = run_blocking(move || {
-            let mut cloned = (*current).clone();
-            drop(current);
-            cloned.reclassify_statuses(policy);
-            let options = cloned.options().clone();
-            let statistics = cloned.statistics();
-            Ok((cloned, options, statistics))
-        })
-        .await?;
-
-        if let Some(summary) = state.replace_diff_if_revision(diff_id, expected_revision, updated)? {
-            return Ok(ReclassifyDiffResponse {
-                diff_id,
-                summary,
-                options,
-                statistics,
-            });
-        }
-    }
-
-    Err(BulkHashError::InvalidArgument(format!(
-        "concurrent modification conflict while reclassifying diff {diff_id}"
-    )))
+    Ok(ReclassifyDiffResponse {
+        diff_id,
+        summary,
+        options,
+        statistics,
+    })
 }
 
 /// Removes a loaded [`TreeDiff`] from session memory by `diff_id`.

@@ -5,11 +5,31 @@ use crate::core::io::{
     meta_data::MetaData,
     migration::MigrationReport,
 };
+use std::sync::Arc;
+
+fn serialize_arc_tree<S>(tree: &Arc<DirectoryNode>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serde::Serialize::serialize(tree.as_ref(), serializer)
+}
+
+fn deserialize_arc_tree<'de, D>(deserializer: D) -> Result<Arc<DirectoryNode>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let node: DirectoryNode = serde::Deserialize::deserialize(deserializer)?;
+    Ok(Arc::new(node))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BulkHashFileStruct {
     meta: MetaData,
-    tree: DirectoryNode,
+    #[serde(
+        serialize_with = "serialize_arc_tree",
+        deserialize_with = "deserialize_arc_tree"
+    )]
+    tree: Arc<DirectoryNode>,
     hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     migration: Option<MigrationReport>,
@@ -17,10 +37,10 @@ pub struct BulkHashFileStruct {
 
 impl BulkHashFileStruct {
     #[must_use]
-    pub const fn new(meta: MetaData, tree: DirectoryNode, hash: String) -> Self {
+    pub fn new(meta: MetaData, tree: DirectoryNode, hash: String) -> Self {
         Self {
             meta,
-            tree,
+            tree: Arc::new(tree),
             hash,
             migration: None,
         }
@@ -38,7 +58,7 @@ impl BulkHashFileStruct {
     }
 
     #[must_use]
-    pub const fn get_tree(&self) -> &DirectoryNode {
+    pub fn get_tree(&self) -> &DirectoryNode {
         &self.tree
     }
 
@@ -92,6 +112,11 @@ impl BulkHashFileStruct {
 
     #[must_use]
     pub fn into_parts(self) -> (MetaData, DirectoryNode, String, Option<MigrationReport>) {
-        (self.meta, self.tree, self.hash, self.migration)
+        (
+            self.meta,
+            Arc::unwrap_or_clone(self.tree),
+            self.hash,
+            self.migration,
+        )
     }
 }

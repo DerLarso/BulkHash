@@ -398,6 +398,9 @@ pub fn get_snapshot_file(
     })
 }
 
+/// Hard upper bound on items returned per page by `search_snapshot_files`.
+const MAX_SEARCH_PAGE_LIMIT: usize = 5_000;
+
 /// Performs a stack-safe, zero-allocation-matching, paginated search over all files inside a
 /// loaded snapshot in deterministic sorted tree order.
 ///
@@ -415,7 +418,9 @@ pub async fn search_snapshot_files(
     let ext_lower = normalize_extension_filter(request.extension.as_deref());
     let errors_only = request.errors_only;
     let offset = request.offset;
-    let limit = request.limit;
+    let requested_limit = request.limit;
+    let effective_limit =
+        requested_limit.map_or(MAX_SEARCH_PAGE_LIMIT, |n| n.min(MAX_SEARCH_PAGE_LIMIT));
 
     run_blocking(move || {
         struct DirFrame<'a> {
@@ -462,8 +467,7 @@ pub async fn search_snapshot_files(
                     let match_idx = total_matched;
                     total_matched = total_matched.saturating_add(1);
 
-                    let within_page =
-                        match_idx >= offset && limit.is_none_or(|max_items| items.len() < max_items);
+                    let within_page = match_idx >= offset && items.len() < effective_limit;
                     if within_page {
                         items.push(SnapshotFileRow {
                             name: file_name.clone(),
@@ -519,7 +523,7 @@ pub async fn search_snapshot_files(
             snapshot_id,
             total_matched,
             offset,
-            limit,
+            limit: requested_limit.map(|n| n.min(MAX_SEARCH_PAGE_LIMIT)),
             has_more,
             items,
         })

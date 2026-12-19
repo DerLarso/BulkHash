@@ -512,6 +512,7 @@ pub struct AppState {
     scans: Arc<Mutex<ScanRegistry>>,
     snapshots: Mutex<SnapshotStore>,
     diffs: Mutex<DiffStore>,
+    diff_reclassify_lock: Mutex<()>,
     pending_open_files: Mutex<Vec<OpenedFileEntry>>,
     dialog_backend: RwLock<Option<Arc<dyn DialogBackend>>>,
     file_association_backend: RwLock<Option<Arc<dyn FileAssociationBackend>>>,
@@ -545,6 +546,7 @@ impl AppState {
             scans: Arc::new(Mutex::new(ScanRegistry::new())),
             snapshots: Mutex::new(SnapshotStore::new()),
             diffs: Mutex::new(DiffStore::new()),
+            diff_reclassify_lock: Mutex::new(()),
             pending_open_files: Mutex::new(Vec::new()),
             dialog_backend: RwLock::new(None),
             file_association_backend: RwLock::new(None),
@@ -1504,6 +1506,54 @@ impl AppState {
         };
         drop(evicted);
         (diff_id, returned_summary)
+    }
+
+    /// Serializes diff reclassification under `diff_reclassify_lock` so concurrent requests for
+    /// the same diff never trigger repeated full-tree CAS retries, while keeping `DiffStore`
+    /// unlocked for readers during reclassification.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown or was closed concurrently.
+    pub fn reclassify_diff(
+        &self,
+        diff_id: u64,
+        policy: crate::core::diff::FileStatusPolicy,
+    ) -> Result<
+        (
+            LoadedDiffSummary,
+            crate::core::diff::ComparisonOptions,
+            crate::core::diff::DiffStatistics,
+        ),
+        BulkHashError,
+    > {
+        let _reclassify_guard = self
+            .diff_reclassify_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let (current, expected_revision) = self.get_diff_with_revision(diff_id)?;
+        if current.options().status_policy == policy {
+            let summary = self.get_diff_summary(diff_id)?;
+            let options = current.options().clone();
+            let statistics = current.statistics();
+            return Ok((summary, options, statistics));
+        }
+
+        let mut cloned = (*current).clone();
+        drop(current);
+        cloned.reclassify_statuses(policy);
+        let options = cloned.options().clone();
+        let statistics = cloned.statistics();
+
+        let summary = self
+            .replace_diff_if_revision(diff_id, expected_revision, cloned)?
+            .ok_or_else(|| {
+                BulkHashError::InvalidArgument(format!(
+                    "concurrent modification conflict while reclassifying diff {diff_id}"
+                ))
+            })?;
+        Ok((summary, options, statistics))
     }
 
     /// Retrieves a shared reference to a loaded [`TreeDiff`] by `diff_id`.
