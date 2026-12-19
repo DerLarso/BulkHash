@@ -300,6 +300,8 @@ impl AppSettings {
 
         // Sanitize default ignore patterns (drop empty/oversized/invalid entries when loading).
         let mut cleaned_patterns = Vec::with_capacity(self.default_ignore_patterns.len());
+        let mut probe =
+            IgnoreList::new().with_case_insensitive(self.default_ignore_case_insensitive);
         for raw in self.default_ignore_patterns.drain(..) {
             let trimmed = raw.trim();
             if trimmed.is_empty()
@@ -311,7 +313,7 @@ impl AppSettings {
             if cleaned_patterns.len() >= MAX_DEFAULT_IGNORE_PATTERNS {
                 break;
             }
-            let mut probe = IgnoreList::new().with_case_insensitive(self.default_ignore_case_insensitive);
+            probe.clear();
             if probe.add_pattern(trimmed).is_ok() {
                 cleaned_patterns.push(trimmed.to_owned());
             }
@@ -325,18 +327,18 @@ impl AppSettings {
             self.notifications.sound = None;
         }
 
-        // Deduplicate, sort, and trim recent files.
+        // Deduplicate, sort, and trim recent files in O(n) using a hash index.
         let mut deduped: Vec<RecentFileEntry> = Vec::with_capacity(self.recent_files.len());
+        let mut seen: std::collections::HashMap<(String, RecentEntryKind), usize> =
+            std::collections::HashMap::with_capacity(self.recent_files.len());
         for mut entry in self.recent_files.drain(..) {
             if entry.path.trim().is_empty() || entry.path.contains('\0') {
                 continue;
             }
             entry.label = normalize_recent_label(entry.label.as_deref(), &entry.path);
-            let key = recent_path_key(&entry.path);
-            if let Some(existing) = deduped
-                .iter_mut()
-                .find(|item| recent_path_key(&item.path) == key && item.kind == entry.kind)
-            {
+            let key = (recent_path_key(&entry.path), entry.kind);
+            if let Some(&idx) = seen.get(&key) {
+                let existing = &mut deduped[idx];
                 if entry.last_opened_at_utc > existing.last_opened_at_utc {
                     let was_pinned = existing.pinned;
                     *existing = entry;
@@ -345,6 +347,7 @@ impl AppSettings {
                     existing.pinned = existing.pinned || entry.pinned;
                 }
             } else {
+                seen.insert(key, deduped.len());
                 deduped.push(entry);
             }
         }

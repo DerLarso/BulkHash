@@ -93,13 +93,59 @@ export function translate(
   return interpolate(template, params);
 }
 
+const MAX_FORMATTER_CACHE_SIZE = 64;
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function getNumberFormatter(
+  bcp47: string,
+  options?: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  const key = options ? `${bcp47}:${JSON.stringify(options)}` : bcp47;
+  let formatter = numberFormatCache.get(key);
+  if (!formatter) {
+    if (numberFormatCache.size >= MAX_FORMATTER_CACHE_SIZE) {
+      numberFormatCache.clear();
+    }
+    formatter = new Intl.NumberFormat(bcp47, options);
+    numberFormatCache.set(key, formatter);
+  }
+  return formatter;
+}
+
+function getDateTimeFormatter(
+  bcp47: string,
+  options?: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const key = options ? `${bcp47}:${JSON.stringify(options)}` : bcp47;
+  let formatter = dateTimeFormatCache.get(key);
+  if (!formatter) {
+    if (dateTimeFormatCache.size >= MAX_FORMATTER_CACHE_SIZE) {
+      dateTimeFormatCache.clear();
+    }
+    formatter = new Intl.DateTimeFormat(bcp47, options);
+    dateTimeFormatCache.set(key, formatter);
+  }
+  return formatter;
+}
+
+function getRelativeTimeFormatter(bcp47: string): Intl.RelativeTimeFormat {
+  let formatter = relativeTimeFormatCache.get(bcp47);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" });
+    relativeTimeFormatCache.set(bcp47, formatter);
+  }
+  return formatter;
+}
+
 /** Formats a number using the locale's BCP-47 formatting rules. */
 export function formatNumber(
   locale: AppLocale,
   value: number,
   options?: Intl.NumberFormatOptions,
 ): string {
-  return new Intl.NumberFormat(LOCALE_METADATA[locale].bcp47, options).format(value);
+  return getNumberFormatter(LOCALE_METADATA[locale].bcp47, options).format(value);
 }
 
 /** Formats a `Date`, timestamp, or ISO string using the locale's BCP-47 formatting rules. */
@@ -112,7 +158,7 @@ export function formatDateTime(
   if (Number.isNaN(date.getTime())) {
     return String(value);
   }
-  return new Intl.DateTimeFormat(LOCALE_METADATA[locale].bcp47, options).format(date);
+  return getDateTimeFormatter(LOCALE_METADATA[locale].bcp47, options).format(date);
 }
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
@@ -205,26 +251,19 @@ export function formatRelativeTime(
   const absSeconds = Math.abs(diffSeconds);
   const bcp47 = LOCALE_METADATA[locale].bcp47;
 
+  const rtf = getRelativeTimeFormatter(bcp47);
+
   if (absSeconds < 45) {
-    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(0, "second");
+    return rtf.format(0, "second");
   }
   if (absSeconds < 3_600) {
-    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(
-      Math.round(diffSeconds / 60),
-      "minute",
-    );
+    return rtf.format(Math.round(diffSeconds / 60), "minute");
   }
   if (absSeconds < 86_400) {
-    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(
-      Math.round(diffSeconds / 3_600),
-      "hour",
-    );
+    return rtf.format(Math.round(diffSeconds / 3_600), "hour");
   }
   if (absSeconds < 86_400 * 7) {
-    return new Intl.RelativeTimeFormat(bcp47, { numeric: "auto" }).format(
-      Math.round(diffSeconds / 86_400),
-      "day",
-    );
+    return rtf.format(Math.round(diffSeconds / 86_400), "day");
   }
 
   return formatDateTime(locale, date, {

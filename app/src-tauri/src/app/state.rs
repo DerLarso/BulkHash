@@ -1814,18 +1814,31 @@ impl AppState {
     }
 }
 
-/// Hints the OS allocator to release unused free-list pages back to the kernel so process RSS
-/// drops promptly after unloading large snapshot trees or diff sessions.
+/// Hints the OS allocator on a detached background thread to release unused free-list pages back
+/// to the kernel so process RSS drops promptly after unloading large snapshot trees or diffs
+/// without stalling the IPC/UI thread.
 pub(crate) fn reclaim_unused_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
-        unsafe extern "C" {
-            fn malloc_trim(pad: usize) -> libc::c_int;
+        static TRIM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+        if TRIM_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
         }
-        // SAFETY: `malloc_trim(0)` is a standard glibc call that trims free heap pages across
-        // arenas back to the OS without affecting any live allocations.
-        unsafe {
-            let _ = malloc_trim(0);
-        }
+        let _ = std::thread::Builder::new()
+            .name(String::from("bulkhash-heap-trim"))
+            .spawn(|| {
+                unsafe extern "C" {
+                    fn malloc_trim(pad: usize) -> libc::c_int;
+                }
+                // SAFETY: `malloc_trim(0)` is a standard glibc call that trims free heap pages
+                // across arenas back to the OS without affecting any live allocations.
+                unsafe {
+                    let _ = malloc_trim(0);
+                }
+                TRIM_IN_FLIGHT.store(false, Ordering::Release);
+            });
     }
 }

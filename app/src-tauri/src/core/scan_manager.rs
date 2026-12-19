@@ -677,6 +677,16 @@ impl ScanManager {
                 continue;
             }
 
+            // Run in-memory `ignore_list` matching BEFORE calling OS `entry.metadata()` (Windows/macOS)
+            // so ignored entries never incur unnecessary `stat()` syscalls.
+            let name_cow = has_ignore_rules.then(|| os_name.to_string_lossy());
+            if let Some(ref name) = name_cow
+                && ignore_list.matches_child(parent_rel, name.as_ref(), is_dir)
+            {
+                discovered.ignored_count = discovered.ignored_count.saturating_add(1);
+                continue;
+            }
+
             let cached_metadata = if has_hidden_filter && hidden_filter.needs_os_metadata() {
                 match Self::filter_hidden_dir_entry_meta(&entry, hidden_filter, discovered, control)
                 {
@@ -687,27 +697,11 @@ impl ScanManager {
                 None
             };
 
-            if has_ignore_rules {
-                let name_cow = os_name.to_string_lossy();
-                if ignore_list.matches_child(parent_rel, name_cow.as_ref(), is_dir) {
-                    discovered.ignored_count = discovered.ignored_count.saturating_add(1);
-                    continue;
-                }
-
-                if is_dir {
-                    dir_stack.push((
-                        entry.path(),
-                        parent_depth,
-                        name_cow.into_owned(),
-                        parent_scope.child_scope(&os_name),
-                    ));
-                    continue;
-                }
-            } else if is_dir {
+            if is_dir {
                 dir_stack.push((
                     entry.path(),
-                    0,
-                    String::new(),
+                    if has_ignore_rules { parent_depth } else { 0 },
+                    name_cow.map_or_else(String::new, Cow::into_owned),
                     parent_scope.child_scope(&os_name),
                 ));
                 continue;

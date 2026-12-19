@@ -1,6 +1,7 @@
 use crate::core::hash_manager::open_regular_file;
 use crate::core::io::bulk_hash_error::BulkHashError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::path::{Component, Path};
 use std::str::FromStr;
@@ -30,20 +31,27 @@ enum Segment {
     Glob(Vec<GlobToken>),
 }
 
-#[derive(Clone, Copy)]
-struct PathSegments<'a> {
-    prefix: &'a [String],
+struct PathSegments<'a, S> {
+    prefix: &'a [S],
     tail: &'a str,
 }
 
-impl<'a> PathSegments<'a> {
+impl<S> Clone for PathSegments<'_, S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for PathSegments<'_, S> {}
+
+impl<'a, S: AsRef<str>> PathSegments<'a, S> {
     const fn len(self) -> usize {
         self.prefix.len() + 1
     }
 
     fn get(self, index: usize) -> Option<&'a str> {
         if let Some(seg) = self.prefix.get(index) {
-            Some(seg.as_str())
+            Some(seg.as_ref())
         } else if index == self.prefix.len() {
             Some(self.tail)
         } else {
@@ -66,7 +74,12 @@ struct CompiledRule {
 }
 
 impl CompiledRule {
-    fn matches(&self, segments: PathSegments<'_>, is_dir: bool, default_case_insensitive: bool) -> bool {
+    fn matches<S: AsRef<str>>(
+        &self,
+        segments: PathSegments<'_, S>,
+        is_dir: bool,
+        default_case_insensitive: bool,
+    ) -> bool {
         if self.dir_only && !is_dir {
             return false;
         }
@@ -393,8 +406,8 @@ impl IgnoreList {
             return false;
         }
 
-        let owned_segments = path_to_segments(relative_path.as_ref());
-        let Some((last, ancestors)) = owned_segments.split_last() else {
+        let segments = path_to_segments(relative_path.as_ref());
+        let Some((last, ancestors)) = segments.split_last() else {
             return false;
         };
 
@@ -404,7 +417,7 @@ impl IgnoreList {
                 && self.matches_path_segments(
                     PathSegments {
                         prefix,
-                        tail: tail.as_str(),
+                        tail: tail.as_ref(),
                     },
                     true,
                 )
@@ -416,7 +429,7 @@ impl IgnoreList {
         self.matches_path_segments(
             PathSegments {
                 prefix: ancestors,
-                tail: last.as_str(),
+                tail: last.as_ref(),
             },
             is_dir,
         )
@@ -464,7 +477,11 @@ impl IgnoreList {
         )
     }
 
-    fn matches_path_segments(&self, segments: PathSegments<'_>, is_dir: bool) -> bool {
+    fn matches_path_segments<S: AsRef<str>>(
+        &self,
+        segments: PathSegments<'_, S>,
+        is_dir: bool,
+    ) -> bool {
         // Gitignore semantics: the last matching rule wins, so scanning in reverse order can
         // return immediately on the first match.
         for rule in self.rules.iter().rev() {
@@ -484,10 +501,10 @@ impl FromStr for IgnoreList {
     }
 }
 
-fn path_to_segments(path: &Path) -> Vec<String> {
+fn path_to_segments(path: &Path) -> Vec<Cow<'_, str>> {
     path.components()
         .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            Component::Normal(part) => Some(part.to_string_lossy()),
             _ => None,
         })
         .collect()
@@ -725,9 +742,9 @@ fn parse_char_class(
     Ok(GlobToken::CharClass { negated, items })
 }
 
-fn match_segments(
+fn match_segments<S: AsRef<str>>(
     pattern_segs: &[Segment],
-    path_segs: PathSegments<'_>,
+    path_segs: PathSegments<'_, S>,
     case_insensitive: bool,
 ) -> bool {
     let mut pattern_idx = 0usize;
