@@ -162,9 +162,9 @@ fn fill_random_bytes(dest: &mut [u8]) -> Result<(), BulkHashError> {
 /// # Errors
 ///
 /// Returns [`BulkHashError::EmptyPassword`] if `password` is empty,
-/// [`BulkHashError::InvalidEncryptionParameters`] if `iterations` is zero or exceeds
-/// [`HTML_REPORT_MAX_PBKDF2_ITERATIONS`], or [`BulkHashError::EncryptionFailed`] on CSPRNG/AEAD
-/// failure.
+/// [`BulkHashError::InvalidEncryptionParameters`] if `iterations` is outside
+/// [`HTML_REPORT_MIN_PBKDF2_ITERATIONS`]..=[`HTML_REPORT_MAX_PBKDF2_ITERATIONS`], or
+/// [`BulkHashError::EncryptionFailed`] on CSPRNG/AEAD failure.
 pub fn encrypt_html_payload(
     plaintext: &[u8],
     password: &str,
@@ -173,9 +173,11 @@ pub fn encrypt_html_payload(
     if password.is_empty() {
         return Err(BulkHashError::EmptyPassword);
     }
-    if iterations == 0 || iterations > HTML_REPORT_MAX_PBKDF2_ITERATIONS {
+    if !(HTML_REPORT_MIN_PBKDF2_ITERATIONS..=HTML_REPORT_MAX_PBKDF2_ITERATIONS)
+        .contains(&iterations)
+    {
         return Err(BulkHashError::InvalidEncryptionParameters(format!(
-            "PBKDF2 iteration count {iterations} is outside allowed range 1..={HTML_REPORT_MAX_PBKDF2_ITERATIONS}"
+            "PBKDF2 iteration count {iterations} is outside allowed range {HTML_REPORT_MIN_PBKDF2_ITERATIONS}..={HTML_REPORT_MAX_PBKDF2_ITERATIONS}"
         )));
     }
 
@@ -281,9 +283,9 @@ pub fn decrypt_html_payload(
     let salt = BASE64_STANDARD
         .decode(&envelope.salt)
         .map_err(|err| BulkHashError::InvalidEncryptionParameters(format!("invalid salt: {err}")))?;
-    if salt.len() < HTML_ENVELOPE_SALT_LEN {
-        return Err(BulkHashError::InvalidEncryptionParameters(String::from(
-            "salt is shorter than 16 bytes",
+    if salt.len() != HTML_ENVELOPE_SALT_LEN {
+        return Err(BulkHashError::InvalidEncryptionParameters(format!(
+            "salt must be exactly {HTML_ENVELOPE_SALT_LEN} bytes"
         )));
     }
 
@@ -411,13 +413,17 @@ mod tests {
     #[test]
     fn encrypt_and_decrypt_roundtrip_and_tamper_detection() {
         let secret = br#"{"title":"Confidential Release","files":[{"path":"secret/key.pem"}]}"#;
-        let envelope = encrypt_html_payload(secret, "S3cur3!Passw0rd#2026", 2_000)
-            .expect("encrypt html payload");
+        let envelope = encrypt_html_payload(
+            secret,
+            "S3cur3!Passw0rd#2026",
+            HTML_REPORT_MIN_PBKDF2_ITERATIONS,
+        )
+        .expect("encrypt html payload");
 
         assert_eq!(envelope.v, HTML_ENVELOPE_VERSION);
         assert_eq!(envelope.alg, HTML_ENVELOPE_CIPHER);
         assert_eq!(envelope.kdf, HTML_ENVELOPE_KDF);
-        assert_eq!(envelope.iter, 2_000);
+        assert_eq!(envelope.iter, HTML_REPORT_MIN_PBKDF2_ITERATIONS);
         assert!(!envelope.ct.contains("Confidential"));
         assert!(!envelope.ct.contains("key.pem"));
 
@@ -431,10 +437,18 @@ mod tests {
 
         // Tampering with iteration count (AAD binding) must fail authentication
         let mut tampered_iter = envelope.clone();
-        tampered_iter.iter = 2_001;
+        tampered_iter.iter = HTML_REPORT_MIN_PBKDF2_ITERATIONS + 1;
         assert!(matches!(
             decrypt_html_payload(&tampered_iter, "S3cur3!Passw0rd#2026"),
             Err(BulkHashError::DecryptionFailed(_))
+        ));
+
+        // Oversized salt (> 16 bytes) must be rejected before key derivation
+        let mut oversized_salt = envelope.clone();
+        oversized_salt.salt = BASE64_STANDARD.encode([0x42u8; HTML_ENVELOPE_SALT_LEN + 1]);
+        assert!(matches!(
+            decrypt_html_payload(&oversized_salt, "S3cur3!Passw0rd#2026"),
+            Err(BulkHashError::InvalidEncryptionParameters(_))
         ));
 
         // Tampering with ciphertext byte must fail authentication
@@ -451,11 +465,19 @@ mod tests {
     #[test]
     fn rejects_empty_password_and_invalid_iterations() {
         assert!(matches!(
-            encrypt_html_payload(b"hello", "", 1_000),
+            encrypt_html_payload(b"hello", "", HTML_REPORT_MIN_PBKDF2_ITERATIONS),
             Err(BulkHashError::EmptyPassword)
         ));
         assert!(matches!(
             encrypt_html_payload(b"hello", "pass", 0),
+            Err(BulkHashError::InvalidEncryptionParameters(_))
+        ));
+        assert!(matches!(
+            encrypt_html_payload(b"hello", "pass", 1),
+            Err(BulkHashError::InvalidEncryptionParameters(_))
+        ));
+        assert!(matches!(
+            encrypt_html_payload(b"hello", "pass", HTML_REPORT_MIN_PBKDF2_ITERATIONS - 1),
             Err(BulkHashError::InvalidEncryptionParameters(_))
         ));
         assert!(matches!(

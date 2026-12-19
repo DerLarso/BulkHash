@@ -1255,7 +1255,7 @@ mod tests {
             theme: HtmlReportTheme::System,
             password: Some("My$trongReportPass!".to_owned()),
             password_hint: Some("Team Release Vault".to_owned()),
-            kdf_iterations: Some(2_000),
+            kdf_iterations: Some(super::super::html_crypto::HTML_REPORT_MIN_PBKDF2_ITERATIONS),
             ..HtmlReportOptions::default()
         };
 
@@ -1283,7 +1283,10 @@ mod tests {
             .expect("encrypted envelope script tag");
         let envelope: HtmlEncryptedEnvelope =
             serde_json::from_str(env_raw).expect("parse encrypted envelope");
-        assert_eq!(envelope.iter, 2_000);
+        assert_eq!(
+            envelope.iter,
+            super::super::html_crypto::HTML_REPORT_MIN_PBKDF2_ITERATIONS
+        );
 
         let plain_bytes =
             decrypt_html_payload(&envelope, "My$trongReportPass!").expect("decrypt envelope");

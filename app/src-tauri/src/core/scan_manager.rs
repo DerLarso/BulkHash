@@ -282,8 +282,15 @@ impl ScanManager {
         self.thread_count.unwrap_or_else(rayon::current_num_threads)
     }
 
+    #[allow(clippy::needless_pass_by_value)]
     pub fn start_hash(&mut self, path: String) -> Result<(), BulkHashError> {
-        self.reset_state(&path);
+        self.start_hash_path(Path::new(&path))
+    }
+
+    pub fn start_hash_path(&mut self, path: impl AsRef<Path>) -> Result<(), BulkHashError> {
+        let root_path = path.as_ref();
+        let path_display = root_path.to_string_lossy().into_owned();
+        self.reset_state(&path_display);
         self.control.reset_progress();
         self.control
             .set_effective_algorithm(self.hasher.get_algorithm());
@@ -291,14 +298,12 @@ impl ScanManager {
         let timer = self.control.start_timer();
         self.control.checkpoint()?;
 
-        let root_path = Path::new(&path);
-
         let exists = root_path
             .try_exists()
-            .map_err(|err| BulkHashError::from_io(err, path.clone()))?;
+            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
 
         if !exists {
-            return Err(BulkHashError::PathNotFound(path));
+            return Err(BulkHashError::PathNotFound(path_display));
         }
 
         self.control.checkpoint()?;
@@ -310,8 +315,8 @@ impl ScanManager {
             return Ok(());
         }
 
-        let root_metadata =
-            fs::metadata(root_path).map_err(|err| BulkHashError::from_io(err, path.clone()))?;
+        let root_metadata = fs::metadata(root_path)
+            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
 
         if root_metadata.is_file() {
             let os_name = root_path.file_name();
@@ -335,15 +340,15 @@ impl ScanManager {
                     self.control.set_files_discovered(1);
                     self.control.set_bytes_total(root_metadata.len());
                     self.control.set_phase(ScanProgressPhase::Hashing);
-                    self.control.set_current_file(&path);
+                    self.control.set_current_file(&path_display);
                     let info = self.compute_file_info(root_path)?;
                     self.file_list.push(info);
                 }
             }
         } else if root_metadata.is_dir() {
             // Verify the root directory itself is readable so top-level access errors surface directly.
-            let initial_entries =
-                fs::read_dir(root_path).map_err(|err| BulkHashError::from_io(err, path.clone()))?;
+            let initial_entries = fs::read_dir(root_path)
+                .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
             self.control.set_phase(ScanProgressPhase::Discovering);
             let mut discovered = Self::collect_directory_iterative(
                 initial_entries,
@@ -375,7 +380,7 @@ impl ScanManager {
             self.file_list.extend(discovered.errors);
             self.file_list.extend(hashed_files);
         } else {
-            return Err(BulkHashError::NotAFile(path));
+            return Err(BulkHashError::NotAFile(path_display));
         }
 
         let (active_time, paused_time) = timer.finish(&self.control);

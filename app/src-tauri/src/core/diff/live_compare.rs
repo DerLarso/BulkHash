@@ -493,7 +493,7 @@ pub fn compare_snapshot_with_folder_with_options(
         scanner.set_control(control.clone());
     }
 
-    scanner.start_hash(target_display.clone())?;
+    scanner.start_hash_path(target_ref)?;
 
     if let Some(control) = &options.control {
         control.checkpoint()?;
