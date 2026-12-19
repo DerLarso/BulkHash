@@ -252,10 +252,16 @@ export function comboFromKeyboardEvent(
   }
 
   // Prefer digit code for top-row number keys when Shift alters `event.key` (e.g. Shift+1 -> "!").
+  // For letters, keep layout-aware `event.key` (so QWERTZ/AZERTY Y/Z/A/Q work as printed) and
+  // fall back to `event.code` only when modifiers or non-Latin layouts produce a non-ASCII letter.
   let keySource = event.key;
   if (event.code?.startsWith("Digit") && event.code.length === 6) {
     keySource = event.code.slice(5);
-  } else if (event.code?.startsWith("Key") && event.code.length === 4) {
+  } else if (
+    event.code?.startsWith("Key") &&
+    event.code.length === 4 &&
+    !/^[a-zA-Z]$/.test(event.key)
+  ) {
     keySource = event.code.slice(3);
   }
 
@@ -306,9 +312,13 @@ export function matchesKeyboardEvent(
     return true;
   }
 
-  // Fallback to physical key code for Digit/Key combos across keyboard layouts / Shift layers.
+  // Fallback to physical key code for Shift-altered digits, or for letters only when the
+  // event did not already yield a plain ASCII letter (avoids QWERTZ/AZERTY Y/Z mismatches).
   if (parsed.key.length === 1) {
-    if (event.code === `Key${parsed.key}` || event.code === `Digit${parsed.key}`) {
+    if (event.code === `Digit${parsed.key}`) {
+      return true;
+    }
+    if (!/^[a-zA-Z]$/.test(event.key) && event.code === `Key${parsed.key}`) {
       return true;
     }
   }

@@ -697,11 +697,19 @@ pub(crate) fn open_regular_file(
                 if !follow_symlinks && err.raw_os_error() == Some(libc::ELOOP) {
                     return Err(BulkHashError::NotAFile(path_display.to_owned()));
                 }
-                if (err.kind() == io::ErrorKind::PermissionDenied
-                    || err.raw_os_error() == Some(libc::EISDIR))
-                    && fs::metadata(path_ref).is_ok_and(|meta| !meta.file_type().is_file())
+                if err.kind() == io::ErrorKind::PermissionDenied
+                    || err.raw_os_error() == Some(libc::EISDIR)
                 {
-                    return Err(BulkHashError::NotAFile(path_display.to_owned()));
+                    let probe = if follow_symlinks {
+                        fs::metadata(path_ref)
+                    } else {
+                        fs::symlink_metadata(path_ref)
+                    };
+                    if probe.is_ok_and(|meta| {
+                        (!follow_symlinks && meta.is_symlink()) || !meta.file_type().is_file()
+                    }) {
+                        return Err(BulkHashError::NotAFile(path_display.to_owned()));
+                    }
                 }
                 return Err(BulkHashError::from_io(err, path_display));
             }
@@ -726,7 +734,50 @@ pub(crate) fn open_regular_file(
         Ok((file, open_meta))
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        if !follow_symlinks {
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+
+        let file = match options.open(path_ref) {
+            Ok(file) => file,
+            Err(err) => {
+                if err.kind() == io::ErrorKind::PermissionDenied {
+                    let probe = if follow_symlinks {
+                        fs::metadata(path_ref)
+                    } else {
+                        fs::symlink_metadata(path_ref)
+                    };
+                    if probe.is_ok_and(|meta| {
+                        (!follow_symlinks && meta.is_symlink()) || !meta.file_type().is_file()
+                    }) {
+                        return Err(BulkHashError::NotAFile(path_display.to_owned()));
+                    }
+                }
+                return Err(BulkHashError::from_io(err, path_display));
+            }
+        };
+
+        let open_meta = file
+            .metadata()
+            .map_err(|err| BulkHashError::from_io(err, path_display))?;
+        if (!follow_symlinks && (open_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            || !open_meta.file_type().is_file()
+        {
+            return Err(BulkHashError::NotAFile(path_display.to_owned()));
+        }
+        Ok((file, open_meta))
+    }
+
+    #[cfg(not(any(unix, windows)))]
     {
         let meta = if follow_symlinks {
             fs::metadata(path_ref)
@@ -735,7 +786,7 @@ pub(crate) fn open_regular_file(
         }
         .map_err(|err| BulkHashError::from_io(err, path_display))?;
 
-        if meta.is_symlink() || !meta.file_type().is_file() {
+        if (!follow_symlinks && meta.is_symlink()) || !meta.file_type().is_file() {
             return Err(BulkHashError::NotAFile(path_display.to_owned()));
         }
 

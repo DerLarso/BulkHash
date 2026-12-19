@@ -133,15 +133,18 @@ export function attachDesktopHardening(): () => void {
     if (isZoomShortcut(event)) {
       event.preventDefault();
       event.stopPropagation();
-      return;
-    }
-    if (isBrowserNavigationOrChromeShortcut(event)) {
-      event.preventDefault();
     }
   };
 
   const onKeyDownBubble = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey) {
+    if (event.defaultPrevented) {
+      return;
+    }
+    if (isBrowserNavigationOrChromeShortcut(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) {
       return;
     }
     const key = event.key.toLowerCase();
