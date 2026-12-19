@@ -105,6 +105,8 @@ struct IgnoreListRepr {
     patterns: Vec<String>,
     #[serde(default)]
     case_insensitive: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rule_case_insensitive_overrides: Vec<Option<bool>>,
 }
 
 impl Serialize for IgnoreList {
@@ -112,9 +114,22 @@ impl Serialize for IgnoreList {
     where
         S: Serializer,
     {
+        let has_overrides = self
+            .rules
+            .iter()
+            .any(|rule| rule.case_insensitive_override.is_some());
+        let rule_case_insensitive_overrides = if has_overrides {
+            self.rules
+                .iter()
+                .map(|rule| rule.case_insensitive_override)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let repr = IgnoreListRepr {
             patterns: self.patterns.clone(),
             case_insensitive: self.case_insensitive,
+            rule_case_insensitive_overrides,
         };
         repr.serialize(serializer)
     }
@@ -129,6 +144,22 @@ impl<'de> Deserialize<'de> for IgnoreList {
         let mut list = Self::new().with_case_insensitive(repr.case_insensitive);
         list.add_patterns(repr.patterns)
             .map_err(serde::de::Error::custom)?;
+        if !repr.rule_case_insensitive_overrides.is_empty() {
+            if repr.rule_case_insensitive_overrides.len() != list.rules.len() {
+                return Err(serde::de::Error::custom(format!(
+                    "rule_case_insensitive_overrides length ({}) does not match pattern count ({})",
+                    repr.rule_case_insensitive_overrides.len(),
+                    list.rules.len()
+                )));
+            }
+            for (rule, override_flag) in list
+                .rules
+                .iter_mut()
+                .zip(repr.rule_case_insensitive_overrides)
+            {
+                rule.case_insensitive_override = override_flag;
+            }
+        }
         Ok(list)
     }
 }
@@ -840,4 +871,43 @@ fn single_folded_char<I: Iterator<Item = char>>(mut iter: I) -> Option<char> {
         return None;
     }
     Some(first)
+}
+
+#[cfg(test)]
+mod serde_override_tests {
+    use super::IgnoreList;
+
+    #[test]
+    fn serde_roundtrip_preserves_per_rule_case_insensitive_overrides() {
+        let mut combined = IgnoreList::from_patterns(["*.Log"]).expect("case-sensitive base");
+        let ci_list = IgnoreList::from_patterns(["*.tmp"])
+            .expect("case-insensitive extension")
+            .with_case_insensitive(true);
+        combined.extend_from(&ci_list);
+
+        assert!(combined.is_ignored("app.Log", false));
+        assert!(!combined.is_ignored("app.log", false));
+        assert!(combined.is_ignored("CACHE.TMP", false));
+
+        let json = serde_json::to_string(&combined).expect("serialize combined ignore list");
+        assert!(json.contains("rule_case_insensitive_overrides"));
+
+        let restored: IgnoreList =
+            serde_json::from_str(&json).expect("deserialize combined ignore list");
+        assert_eq!(combined, restored);
+        assert!(restored.is_ignored("app.Log", false));
+        assert!(!restored.is_ignored("app.log", false));
+        assert!(restored.is_ignored("CACHE.TMP", false));
+    }
+
+    #[test]
+    fn serde_omits_overrides_field_when_unused() {
+        let list = IgnoreList::from_patterns(["*.log", "target/"]).expect("plain ignore list");
+        let json = serde_json::to_string(&list).expect("serialize plain ignore list");
+        assert!(!json.contains("rule_case_insensitive_overrides"));
+
+        let restored: IgnoreList =
+            serde_json::from_str(&json).expect("deserialize plain ignore list");
+        assert_eq!(list, restored);
+    }
 }

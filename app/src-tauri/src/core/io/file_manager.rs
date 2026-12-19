@@ -1728,6 +1728,17 @@ impl FileManager {
         Ok((effective_meta, plaintext_tree_hash))
     }
 
+    fn open_private_new_file(path: &Path) -> io::Result<File> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path)
+    }
+
     fn create_unique_temp_file(parent_dir: &Path) -> Result<(PathBuf, File), BulkHashError> {
         let pid = std::process::id();
         let nanos = SystemTime::now()
@@ -1738,11 +1749,7 @@ impl FileManager {
         for _ in 0..MAX_UNIQUE_PATH_ATTEMPTS {
             let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
             let candidate = parent_dir.join(format!(".bulkhash_staging_{pid}_{nanos}_{seq}.tmp"));
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
-            {
+            match Self::open_private_new_file(&candidate) {
                 Ok(file) => return Ok((candidate, file)),
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(err) => {
@@ -1781,11 +1788,7 @@ impl FileManager {
             let candidate = parent_dir.join(backup_name);
             let candidate_display = candidate.to_string_lossy().into_owned();
 
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
-            {
+            match Self::open_private_new_file(&candidate) {
                 Ok(mut dst_file) => {
                     let copy_res = (|| -> Result<(), BulkHashError> {
                         let mut src_file = File::open(source_path).map_err(|err| {
@@ -1829,6 +1832,15 @@ impl FileManager {
         destination: &Path,
         destination_display: &str,
     ) -> Result<(), BulkHashError> {
+        #[cfg(unix)]
+        if let Ok(existing_meta) = fs::symlink_metadata(destination)
+            && !existing_meta.file_type().is_symlink()
+        {
+            // Best-effort preserve existing permissions (e.g. `0600` or `0640`) across atomic
+            // rename; ignore errors on filesystems without POSIX chmod support (e.g. FAT/exFAT).
+            let _ = fs::set_permissions(staged_path, existing_meta.permissions());
+        }
+
         // `std::fs::rename` uses atomic `rename(2)` on Unix and `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)`
         // on Windows, never stranding `destination` at a temporary rollback path if `staged_path` is locked.
         fs::rename(staged_path, destination)
@@ -1871,5 +1883,50 @@ impl FileManager {
         }
 
         Ok(buf)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_permission_tests {
+    use super::FileManager;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn staging_backup_and_replace_protect_and_preserve_unix_permissions() {
+        let dir = std::env::temp_dir().join(format!(
+            "bulkhash-perm-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+
+        let (staged_path, staged_file) =
+            FileManager::create_unique_temp_file(&dir).expect("create staging file");
+        let staged_mode = staged_file.metadata().expect("staged metadata").permissions().mode() & 0o777;
+        assert_eq!(staged_mode, 0o600);
+        drop(staged_file);
+
+        let dest_path = dir.join("private.hashed");
+        fs::write(&dest_path, b"original").expect("write destination");
+        fs::set_permissions(&dest_path, Permissions::from_mode(0o640)).expect("chmod 0640");
+
+        let backup_path =
+            FileManager::create_backup_file(&dest_path, 1).expect("create backup file");
+        let backup_mode = fs::metadata(&backup_path).expect("backup metadata").permissions().mode() & 0o777;
+        assert_eq!(backup_mode, 0o600);
+
+        FileManager::replace_file_from_staged(
+            &staged_path,
+            &dest_path,
+            &dest_path.to_string_lossy(),
+        )
+        .expect("replace file from staged");
+        let replaced_mode = fs::metadata(&dest_path).expect("replaced metadata").permissions().mode() & 0o777;
+        assert_eq!(replaced_mode, 0o640);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
