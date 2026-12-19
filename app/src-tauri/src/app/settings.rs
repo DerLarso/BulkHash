@@ -673,7 +673,7 @@ pub fn save_settings_to_path(path: &Path, settings: &AppSettings) -> Result<(), 
         let mut file = File::create(&temp_path)?;
         file.write_all(json.as_bytes())?;
         file.flush()?;
-        let _ = file.sync_all();
+        file.sync_all()?;
         drop(file);
         fs::rename(&temp_path, path)?;
         Ok(())
@@ -696,13 +696,32 @@ fn backup_corrupted_settings_file(path: &Path) -> Option<PathBuf> {
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("settings");
-    let ts = Utc::now().timestamp();
-    let backup = parent.join(format!("{stem}.corrupted.{ts}.json"));
-    if fs::rename(path, &backup).is_ok() || fs::copy(path, &backup).is_ok() {
-        Some(backup)
-    } else {
-        None
+    let ts_ms = Utc::now().timestamp_millis();
+    for _ in 0..32 {
+        let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let backup = parent.join(format!("{stem}.corrupted.{ts_ms}.{seq}.json"));
+        if backup.exists() {
+            continue;
+        }
+        if fs::rename(path, &backup).is_ok() {
+            return Some(backup);
+        }
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let (Ok(mut src), Ok(mut dst)) = (File::open(path), opts.open(&backup)) {
+            if io::copy(&mut src, &mut dst).is_ok() && dst.sync_all().is_ok() {
+                return Some(backup);
+            }
+            drop(dst);
+            let _ = fs::remove_file(&backup);
+        }
     }
+    None
 }
 
 fn sanitize_optional_path_lossy(raw: Option<String>) -> Option<String> {

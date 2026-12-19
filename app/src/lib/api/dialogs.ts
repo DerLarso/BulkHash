@@ -334,44 +334,53 @@ export async function pickSaveExportFile(
 // ---------------------------------------------------------------------------
 
 /** Opens a strict single-folder picker for selecting a directory to scan. */
-export function pickScanFolder(defaultDirectory?: string): Promise<string | null> {
+export function pickScanFolder(defaultDirectory?: string, title?: string): Promise<string | null> {
   return pickFolder({
-    title: "Ordner zum Scannen auswählen",
+    title,
     default_directory: defaultDirectory,
     can_create_directories: false,
   });
 }
 
 /** Opens a strict single-folder picker for live folder comparison / integrity checks. */
-export function pickLiveCompareFolder(defaultDirectory?: string): Promise<string | null> {
+export function pickLiveCompareFolder(
+  defaultDirectory?: string,
+  title?: string,
+): Promise<string | null> {
   return pickFolder({
-    title: "Zielordner für Live-Vergleich auswählen",
+    title,
     default_directory: defaultDirectory,
     can_create_directories: false,
   });
 }
 
 /** Opens a strict single-folder picker for choosing where auto-named `.hashed` files are saved. */
-export function pickSnapshotOutputFolder(defaultDirectory?: string): Promise<string | null> {
+export function pickSnapshotOutputFolder(
+  defaultDirectory?: string,
+  title?: string,
+): Promise<string | null> {
   return pickFolder({
-    title: "Zielordner für Snapshot (.hashed) auswählen",
+    title,
     default_directory: defaultDirectory,
     can_create_directories: true,
   });
 }
 
 /** Opens a strict single-file picker for hashing an individual file (`hash_single_file`). */
-export function pickSingleHashFile(defaultDirectory?: string): Promise<string | null> {
+export function pickSingleHashFile(
+  defaultDirectory?: string,
+  title?: string,
+): Promise<string | null> {
   return pickFile({
-    title: "Einzeldatei zum Hashen auswählen",
+    title,
     default_directory: defaultDirectory,
   });
 }
 
 /** Opens a strict single-file picker for loading a `.gitignore` file. */
-export function pickIgnoreFile(defaultDirectory?: string): Promise<string | null> {
+export function pickIgnoreFile(defaultDirectory?: string, title?: string): Promise<string | null> {
   return pickFile({
-    title: "Ignore-Datei auswählen",
+    title,
     default_directory: defaultDirectory,
   });
 }

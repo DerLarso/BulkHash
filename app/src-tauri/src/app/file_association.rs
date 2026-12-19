@@ -804,8 +804,19 @@ pub fn unregister_linux_xdg(
     })
 }
 
+fn resolve_linux_system_tool(program: &str) -> Option<PathBuf> {
+    const SYSTEM_BIN_DIRS: [&str; 3] = ["/usr/bin", "/bin", "/usr/local/bin"];
+    SYSTEM_BIN_DIRS
+        .iter()
+        .map(|dir| Path::new(dir).join(program))
+        .find(|candidate| candidate.is_file())
+}
+
 fn run_silent_hook(program: &str, args: &[&OsStr]) {
-    let _ = std::process::Command::new(program)
+    let Some(resolved) = resolve_linux_system_tool(program) else {
+        return;
+    };
+    let _ = std::process::Command::new(resolved)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -852,7 +863,16 @@ fn system_ensure_file_association_registered() -> Result<FileAssociationActionRe
 }
 
 #[cfg(target_os = "windows")]
+fn resolve_windows_reg_exe() -> PathBuf {
+    let system_root = std::env::var_os("SystemRoot")
+        .filter(|val| !val.is_empty())
+        .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    system_root.join("System32").join("reg.exe")
+}
+
+#[cfg(target_os = "windows")]
 fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashError> {
+    let reg_exe = resolve_windows_reg_exe();
     let exe = std::env::current_exe()
         .ok()
         .map(|path| path.to_string_lossy().into_owned());
@@ -862,18 +882,18 @@ fn system_file_association_status() -> Result<FileAssociationStatus, BulkHashErr
         format!(r"HKCU\Software\Classes\{WINDOWS_SNAPSHOT_PROG_ID}\shell\open\command");
 
     // Installer-created machine-wide or per-user associations are both visible under `HKCR`.
-    let hkcr_ok = std::process::Command::new("reg")
+    let hkcr_ok = std::process::Command::new(&reg_exe)
         .args(["query", &hkcr_ext_key, "/ve"])
         .output()
         .is_ok_and(|out| out.status.success());
-    let hkcu_ok = std::process::Command::new("reg")
+    let hkcu_ok = std::process::Command::new(&reg_exe)
         .args(["query", &hkcu_ext_key, "/ve"])
         .output()
         .is_ok_and(|out| {
             out.status.success()
                 && String::from_utf8_lossy(&out.stdout).contains(WINDOWS_SNAPSHOT_PROG_ID)
         })
-        && std::process::Command::new("reg")
+        && std::process::Command::new(&reg_exe)
             .args(["query", &prog_cmd_key, "/ve"])
             .output()
             .is_ok_and(|out| out.status.success());
@@ -932,8 +952,9 @@ fn system_ensure_file_association_registered() -> Result<FileAssociationActionRe
         vec!["add", &cmd_key, "/ve", "/t", "REG_SZ", "/d", &open_cmd, "/f"],
     ];
 
+    let reg_exe = resolve_windows_reg_exe();
     for args in operations {
-        let output = std::process::Command::new("reg")
+        let output = std::process::Command::new(&reg_exe)
             .args(&args)
             .output()
             .map_err(|err| {

@@ -887,4 +887,9 @@ export const de: TranslationCatalog = {
   "shortcuts.action.openSnapshot": "Snapshot (.hashed) öffnen",
   "shortcuts.action.search": "Dateien durchsuchen",
   "shortcuts.action.cancel": "Aktuelle Aktion abbrechen / schließen",
+  "dialogs.pickScanFolder": "Ordner zum Scannen auswählen",
+  "dialogs.pickLiveCompareFolder": "Zielordner für Live-Vergleich auswählen",
+  "dialogs.pickSnapshotOutputFolder": "Zielordner für Snapshot (.hashed) auswählen",
+  "dialogs.pickSingleHashFile": "Einzeldatei zum Hashen auswählen",
+  "dialogs.pickIgnoreFile": "Ignore-Datei auswählen",
 };

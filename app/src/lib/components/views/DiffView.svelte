@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import {
     closeDiff,
     formatDiffError,
@@ -34,7 +34,11 @@
   let exportDiffId = $state<number | null>(null);
   let exportStep = $state<ExportModalStep>("choose");
   let exportFilterContext = $state<MarkdownExportFilterContext | null>(null);
-  let statsRequestSeq = 0;
+  const statsInFlight = new Set<number>();
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+  });
 
   const activeDiffId = $derived(
     workspace.selectedDiffId ?? workspace.loadedDiffs[0]?.diff_id ?? null,
@@ -81,23 +85,27 @@
     if (!isTauriRuntime()) {
       return;
     }
+    const cached = untrack(() => statsCache);
     const missingIds = workspace.loadedDiffs
       .map((diff) => diff.diff_id)
-      .filter((id) => !statsCache[id]);
+      .filter((id) => !cached[id] && !statsInFlight.has(id));
     if (missingIds.length === 0) {
       return;
     }
-    const requestId = ++statsRequestSeq;
     for (const diffId of missingIds) {
+      statsInFlight.add(diffId);
       void getDiffStatistics({ diff_id: diffId })
         .then((stats) => {
-          if (requestId !== statsRequestSeq) {
+          if (destroyed || !workspace.loadedDiffs.some((d) => d.diff_id === diffId)) {
             return;
           }
           statsCache = { ...statsCache, [diffId]: stats };
         })
         .catch(() => {
           // Non-fatal: summary badges still render accurately from LoadedDiffSummary.
+        })
+        .finally(() => {
+          statsInFlight.delete(diffId);
         });
     }
   });

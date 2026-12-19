@@ -176,7 +176,10 @@
         scanConfig.saveFolderPath.trim() ||
         settings.settings?.default_save_directory?.trim() ||
         undefined;
-      const picked = await pickSnapshotOutputFolder(defaultDir);
+      const picked = await pickSnapshotOutputFolder(
+        defaultDir,
+        i18n.t("dialogs.pickSnapshotOutputFolder"),
+      );
       if (picked) {
         scanConfig.saveFolderPath = picked;
         scanConfig.lastError = null;
@@ -256,7 +259,7 @@
         (target?.kind === "directory" ? target.path : target ? getParentDir(target.path) : "") ||
         settings.settings?.default_scan_directory?.trim() ||
         undefined;
-      const picked = await pickIgnoreFile(defaultDir);
+      const picked = await pickIgnoreFile(defaultDir, i18n.t("dialogs.pickIgnoreFile"));
       if (picked) {
         scanConfig.addIgnoreFile(picked);
       }

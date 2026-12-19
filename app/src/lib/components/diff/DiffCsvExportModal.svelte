@@ -17,6 +17,7 @@
     FileStatus,
     LoadedDiffSummary,
   } from "../../types";
+  import { copyToClipboard } from "../../utils/clipboard";
   import { getBaseName } from "../../utils/paths";
   import { Badge, Button, Card, RevealInExplorerButton } from "../ui";
   import type { MarkdownExportFilterContext } from "./DiffMarkdownExportModal.svelte";
@@ -181,26 +182,26 @@
   });
 
   async function handleCopyPreview() {
-    if (!previewCsv || typeof navigator === "undefined" || !navigator.clipboard) {
+    if (!previewCsv) {
       return;
     }
-    try {
-      await navigator.clipboard.writeText(previewCsv);
-      copiedPreview = true;
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-      }
-      copyTimer = setTimeout(() => {
-        copiedPreview = false;
-        copyTimer = null;
-      }, 1800);
-    } catch (err) {
+    const ok = await copyToClipboard(previewCsv);
+    if (!ok) {
       workspace.notify({
         tone: "danger",
         title: i18n.t("diff.export.copyErrorTitle"),
-        message: formatExportError(err),
+        message: i18n.t("diff.export.copyErrorTitle"),
       });
+      return;
     }
+    copiedPreview = true;
+    if (copyTimer !== null) {
+      clearTimeout(copyTimer);
+    }
+    copyTimer = setTimeout(() => {
+      copiedPreview = false;
+      copyTimer = null;
+    }, 1800);
   }
 
   async function handleSaveCsv() {

@@ -880,6 +880,11 @@ export const en = {
   "shortcuts.action.openSnapshot": "Open snapshot (.hashed)",
   "shortcuts.action.search": "Search files",
   "shortcuts.action.cancel": "Cancel current action / close overlay",
+  "dialogs.pickScanFolder": "Select folder to scan",
+  "dialogs.pickLiveCompareFolder": "Select target folder for live comparison",
+  "dialogs.pickSnapshotOutputFolder": "Select output folder for snapshot (.hashed)",
+  "dialogs.pickSingleHashFile": "Select single file to hash",
+  "dialogs.pickIgnoreFile": "Select ignore file",
 } as const;
 
 /** Union of all valid compile-time translation keys. */

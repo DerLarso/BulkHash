@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import {
     compareLiveFolder,
     compareSnapshots,
@@ -308,26 +308,38 @@
     return Boolean(pathA && pathB && normalizePathKey(pathA) === normalizePathKey(pathB));
   }
 
-  function ensureInspected(path: string): void {
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+  });
+
+  function ensureInspected(path: string, retryOnError = false): void {
     if (!isTauriRuntime()) {
       return;
     }
     const key = normalizePathKey(path);
-    if (!key || inspectCache[key]) {
+    const existing = untrack(() => (key ? inspectCache[key] : undefined));
+    if (!key || (existing && (!retryOnError || existing.loading || !existing.error))) {
       return;
     }
     inspectCache = {
-      ...inspectCache,
+      ...untrack(() => inspectCache),
       [key]: { loading: true, data: null, error: null },
     };
     void inspectSnapshot(path)
       .then((data) => {
+        if (destroyed) {
+          return;
+        }
         inspectCache = {
           ...inspectCache,
           [key]: { loading: false, data, error: null },
         };
       })
       .catch((err) => {
+        if (destroyed) {
+          return;
+        }
         inspectCache = {
           ...inspectCache,
           [key]: { loading: false, data: null, error: formatSnapshotError(err) },
@@ -335,13 +347,30 @@
       });
   }
 
-  // Inspect on-disk snapshot files automatically when selected.
+  // Inspect on-disk snapshot files automatically when selected, and evict stale transient error
+  // entries for deselected paths so re-selecting a path retries cleanly.
   $effect(() => {
+    const activeKeys = new Set<string>();
     if (left?.kind === "file") {
+      const k = normalizePathKey(left.path);
+      if (k) activeKeys.add(k);
       ensureInspected(left.path);
     }
     if (rightMode === "snapshot" && rightSnapshot?.kind === "file") {
+      const k = normalizePathKey(rightSnapshot.path);
+      if (k) activeKeys.add(k);
       ensureInspected(rightSnapshot.path);
+    }
+    const current = untrack(() => inspectCache);
+    const staleErrorKeys = Object.keys(current).filter(
+      (k) => !activeKeys.has(k) && Boolean(current[k]?.error),
+    );
+    if (staleErrorKeys.length > 0) {
+      const next = { ...current };
+      for (const k of staleErrorKeys) {
+        delete next[k];
+      }
+      inspectCache = next;
     }
   });
 
@@ -546,6 +575,7 @@
     try {
       const picked = await pickLiveCompareFolder(
         settings.settings?.default_scan_directory ?? undefined,
+        i18n.t("dialogs.pickLiveCompareFolder"),
       );
       if (!picked) {
         return;

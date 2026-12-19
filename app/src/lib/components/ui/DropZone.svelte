@@ -138,7 +138,10 @@
 
     pickingFolder = true;
     try {
-      const picked = await pickScanFolder(settings.settings?.default_scan_directory ?? undefined);
+      const picked = await pickScanFolder(
+        settings.settings?.default_scan_directory ?? undefined,
+        i18n.t("dialogs.pickScanFolder"),
+      );
       if (!picked) {
         return;
       }
@@ -177,6 +180,7 @@
     try {
       const picked = await pickSingleHashFile(
         settings.settings?.default_scan_directory ?? undefined,
+        i18n.t("dialogs.pickSingleHashFile"),
       );
       if (!picked) {
         return;
