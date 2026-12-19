@@ -1,3 +1,4 @@
+use crate::app::settings::MAX_DEFAULT_THREAD_COUNT;
 use crate::core::{
     hash_manager::HashAlgorithm,
     hidden_filter::HiddenFileFilter,
@@ -19,7 +20,13 @@ pub const ELEVATED_SCAN_WORKER_ARG: &str = "--internal-elevated-scan-worker";
 
 const DEFAULT_PROGRESS_INTERVAL_MS: u64 = 100;
 const CONTROL_POLL_INTERVAL: Duration = Duration::from_millis(30);
+#[cfg(target_os = "linux")]
+const CANCEL_GRACE_PERIOD: Duration = Duration::from_millis(500);
 const MAX_STDERR_CAPTURE_BYTES: usize = 4096;
+const MAX_WORKER_REQUEST_LINE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CONTROL_LINE_BYTES: usize = 256;
+#[cfg(target_os = "linux")]
+const MAX_WORKER_RESPONSE_LINE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Strictly read-only scan request sent over `stdin` to the elevated scan worker.
 ///
@@ -118,13 +125,31 @@ pub fn is_elevated_scan_supported() -> bool {
     find_pkexec_path().is_some()
 }
 
+fn read_line_limited<R: BufRead>(
+    reader: &mut R,
+    buf: &mut String,
+    max_bytes: usize,
+) -> io::Result<usize> {
+    buf.clear();
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let bytes_read = reader.by_ref().take(limit).read_line(buf)?;
+    if bytes_read > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("elevated IPC line exceeded maximum length of {max_bytes} bytes"),
+        ));
+    }
+    Ok(bytes_read)
+}
+
 fn write_worker_message(
     out: &Mutex<BufWriter<io::Stdout>>,
     msg: &WorkerMessage,
 ) -> io::Result<()> {
     let mut guard = out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    serde_json::to_writer(&mut *guard, msg)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+    serde_json::to_writer(&mut *guard, msg).map_err(io::Error::other)?;
     guard.write_all(b"\n")?;
     guard.flush()
 }
@@ -140,7 +165,7 @@ pub fn run_worker_main() -> ExitCode {
     let mut stdin_reader = BufReader::new(io::stdin());
 
     let mut request_line = String::new();
-    match stdin_reader.read_line(&mut request_line) {
+    match read_line_limited(&mut stdin_reader, &mut request_line, MAX_WORKER_REQUEST_LINE_BYTES) {
         Ok(0) => {
             let _ = write_worker_message(
                 &stdout,
@@ -178,6 +203,17 @@ pub fn run_worker_main() -> ExitCode {
         }
     };
 
+    if request.path.is_empty() || request.path.contains('\0') {
+        let _ = write_worker_message(
+            &stdout,
+            &WorkerMessage::Error {
+                kind: String::from("InvalidArgument"),
+                message: String::from("elevated scan worker received an invalid target path"),
+            },
+        );
+        return ExitCode::FAILURE;
+    }
+
     let control = ScanControl::new();
     let stop_flag = Arc::new(AtomicBool::new(false));
 
@@ -188,8 +224,7 @@ pub fn run_worker_main() -> ExitCode {
     std::thread::spawn(move || {
         let mut line = String::new();
         loop {
-            line.clear();
-            match stdin_reader.read_line(&mut line) {
+            match read_line_limited(&mut stdin_reader, &mut line, MAX_CONTROL_LINE_BYTES) {
                 Ok(0) | Err(_) => {
                     if !stop_for_stdin.load(Ordering::Acquire) {
                         control_for_stdin.cancel();
@@ -242,7 +277,7 @@ pub fn run_worker_main() -> ExitCode {
         scanner = scanner.with_ignore_list(request.ignore_list);
     }
     if let Some(threads) = request.thread_count.filter(|&n| n > 0) {
-        scanner.set_thread_count(Some(threads));
+        scanner.set_thread_count(Some(threads.min(MAX_DEFAULT_THREAD_COUNT)));
     }
 
     let scan_result = scanner.start_hash(request.path);
@@ -316,7 +351,7 @@ fn reconstruct_worker_error(kind: &str, message: String) -> BulkHashError {
         "InvalidArgument" => BulkHashError::InvalidArgument(message),
         _ => BulkHashError::Io {
             path: None,
-            source: io::Error::new(io::ErrorKind::Other, message),
+            source: io::Error::other(message),
         },
     }
 }
@@ -371,13 +406,8 @@ pub fn run_elevated_directory_scan(
     })?;
     let mut child_stderr = child.stderr.take();
 
-    // Send the strictly read-only scan request as the first JSON line.
     let mut req_payload = serde_json::to_string(request).map_err(BulkHashError::JsonError)?;
     req_payload.push('\n');
-    child_stdin
-        .write_all(req_payload.as_bytes())
-        .and_then(|()| child_stdin.flush())
-        .map_err(|source| BulkHashError::Io { path: None, source })?;
 
     // Drain stderr in a background thread so pkexec/worker diagnostics never deadlock the pipe.
     let stderr_handle = std::thread::spawn(move || -> String {
@@ -389,12 +419,27 @@ pub fn run_elevated_directory_scan(
         String::from_utf8_lossy(&buf).trim().to_owned()
     });
 
-    // Forward parent pause/resume/cancel state changes into the worker's stdin.
+    // Write the initial request and forward parent pause/resume/cancel state changes from a
+    // dedicated thread so large requests (> pipe buffer) cannot deadlock before stdout is read.
     let bridge_stop = Arc::new(AtomicBool::new(false));
     let bridge_stop_clone = Arc::clone(&bridge_stop);
     let control_clone = parent_control.clone();
     let bridge_handle = std::thread::spawn(move || {
+        if control_clone.is_cancelled() || bridge_stop_clone.load(Ordering::Acquire) {
+            drop(child_stdin);
+            return;
+        }
+        if child_stdin
+            .write_all(req_payload.as_bytes())
+            .and_then(|()| child_stdin.flush())
+            .is_err()
+        {
+            drop(child_stdin);
+            return;
+        }
+
         let mut last_state = ScanControlState::Running;
+        let mut last_gen = control_clone.progress_generation();
         while !bridge_stop_clone.load(Ordering::Acquire) {
             let current_state = control_clone.state();
             if current_state != last_state {
@@ -411,73 +456,132 @@ pub fn run_elevated_directory_scan(
                     break;
                 }
             }
-            std::thread::sleep(CONTROL_POLL_INTERVAL);
+            last_gen = control_clone.wait_for_progress_signal(
+                last_gen,
+                &bridge_stop_clone,
+                Some(CONTROL_POLL_INTERVAL),
+            );
         }
+        // Explicitly close stdin (EOF) so the worker cancels promptly on shutdown/cancellation.
+        drop(child_stdin);
     });
 
-    let mut reader = BufReader::new(child_stdout);
-    let mut line = String::new();
-    let mut result: Option<Result<ElevatedScanOutput, BulkHashError>> = None;
+    // Read stdout on a dedicated thread with bounded line lengths so cancellation never blocks
+    // indefinitely on an unkillable setuid `pkexec` dialog.
+    let reader_done = Arc::new(AtomicBool::new(false));
+    let reader_done_clone = Arc::clone(&reader_done);
+    let control_for_reader = parent_control.clone();
+    let (result_tx, result_rx) =
+        std::sync::mpsc::sync_channel::<Option<Result<ElevatedScanOutput, BulkHashError>>>(1);
+    let reader_handle = std::thread::spawn(move || {
+        let mut reader = BufReader::new(child_stdout);
+        let mut line = String::new();
+        let mut outcome: Option<Result<ElevatedScanOutput, BulkHashError>> = None;
 
-    loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let msg: WorkerMessage = match serde_json::from_str(trimmed) {
-                    Ok(parsed) => parsed,
-                    Err(err) => {
-                        result = Some(Err(BulkHashError::JsonError(err)));
-                        break;
+        loop {
+            match read_line_limited(&mut reader, &mut line, MAX_WORKER_RESPONSE_LINE_BYTES) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
                     }
-                };
-                match msg {
-                    WorkerMessage::Progress { snapshot } => {
-                        parent_control.apply_progress_snapshot(&snapshot);
-                    }
-                    WorkerMessage::Completed {
-                        tree,
-                        total_size,
-                        ignored_count,
-                        hidden_skipped_count,
-                        paused_ms,
-                        files_counted,
-                        hash_time_ms,
-                    } => {
-                        result = Some(Ok(ElevatedScanOutput {
+                    let msg: WorkerMessage = match serde_json::from_str(trimmed) {
+                        Ok(parsed) => parsed,
+                        Err(err) => {
+                            outcome = Some(Err(BulkHashError::JsonError(err)));
+                            break;
+                        }
+                    };
+                    match msg {
+                        WorkerMessage::Progress { snapshot } => {
+                            control_for_reader.apply_progress_snapshot(&snapshot);
+                        }
+                        WorkerMessage::Completed {
                             tree,
                             total_size,
                             ignored_count,
                             hidden_skipped_count,
-                            paused_time: Duration::from_millis(paused_ms),
+                            paused_ms,
                             files_counted,
-                            hash_time: Duration::from_millis(hash_time_ms),
-                        }));
-                        break;
-                    }
-                    WorkerMessage::Cancelled => {
-                        result = Some(Err(BulkHashError::ScanCancelled));
-                        break;
-                    }
-                    WorkerMessage::Error { kind, message } => {
-                        result = Some(Err(reconstruct_worker_error(&kind, message)));
-                        break;
+                            hash_time_ms,
+                        } => {
+                            outcome = Some(Ok(ElevatedScanOutput {
+                                tree,
+                                total_size,
+                                ignored_count,
+                                hidden_skipped_count,
+                                paused_time: Duration::from_millis(paused_ms),
+                                files_counted,
+                                hash_time: Duration::from_millis(hash_time_ms),
+                            }));
+                            break;
+                        }
+                        WorkerMessage::Cancelled => {
+                            outcome = Some(Err(BulkHashError::ScanCancelled));
+                            break;
+                        }
+                        WorkerMessage::Error { kind, message } => {
+                            outcome = Some(Err(reconstruct_worker_error(&kind, message)));
+                            break;
+                        }
                     }
                 }
-            }
-            Err(source) => {
-                result = Some(Err(BulkHashError::Io { path: None, source }));
-                break;
+                Err(source) => {
+                    outcome = Some(Err(BulkHashError::Io { path: None, source }));
+                    break;
+                }
             }
         }
+
+        let _ = result_tx.send(outcome);
+        reader_done_clone.store(true, Ordering::Release);
+        control_for_reader.notify_progress();
+    });
+
+    let mut wait_gen = parent_control.progress_generation();
+    while !reader_done.load(Ordering::Acquire) && !parent_control.is_cancelled() {
+        wait_gen = parent_control.wait_for_progress_signal(
+            wait_gen,
+            &reader_done,
+            Some(CONTROL_POLL_INTERVAL),
+        );
+    }
+
+    if !reader_done.load(Ordering::Acquire) && parent_control.is_cancelled() {
+        // Wake the bridge so it sends `cancel\n` and closes stdin, then give the worker a short
+        // grace period to exit cleanly before detaching cleanup.
+        parent_control.notify_progress();
+        if let Ok(outcome) = result_rx.recv_timeout(CANCEL_GRACE_PERIOD) {
+            bridge_stop.store(true, Ordering::Release);
+            parent_control.notify_progress();
+            let _ = bridge_handle.join();
+            let _ = reader_handle.join();
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_handle.join();
+            return outcome.unwrap_or(Err(BulkHashError::ScanCancelled));
+        }
+
+        bridge_stop.store(true, Ordering::Release);
+        parent_control.notify_progress();
+        let _ = child.kill();
+        // Detach final reaping so an unkillable setuid `pkexec` dialog never blocks cancellation
+        // and still never leaves a zombie process once dismissed.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            let _ = reader_handle.join();
+            let _ = bridge_handle.join();
+            let _ = stderr_handle.join();
+        });
+        return Err(BulkHashError::ScanCancelled);
     }
 
     bridge_stop.store(true, Ordering::Release);
+    parent_control.notify_progress();
     let _ = bridge_handle.join();
+    let result = result_rx.try_recv().ok().flatten();
+    let _ = reader_handle.join();
 
     if parent_control.is_cancelled() && result.is_none() {
         let _ = child.kill();
@@ -505,14 +609,11 @@ pub fn run_elevated_directory_scan(
         })),
         code => Err(BulkHashError::Io {
             path: None,
-            source: io::Error::new(
-                io::ErrorKind::Other,
-                if stderr_text.is_empty() {
-                    format!("elevated scan worker exited unexpectedly (status: {code:?})")
-                } else {
-                    format!("elevated scan worker failed ({code:?}): {stderr_text}")
-                },
-            ),
+            source: io::Error::other(if stderr_text.is_empty() {
+                format!("elevated scan worker exited unexpectedly (status: {code:?})")
+            } else {
+                format!("elevated scan worker failed ({code:?}): {stderr_text}")
+            }),
         }),
     }
 }
@@ -526,4 +627,34 @@ pub fn run_elevated_directory_scan(
     Err(BulkHashError::InvalidArgument(String::from(
         "elevated read-only scanning via pkexec is only supported on Linux",
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_line_limited;
+    use std::io::{self, Cursor};
+
+    #[test]
+    fn read_line_limited_accepts_lines_up_to_limit_and_rejects_oversized() {
+        let mut cursor = Cursor::new(b"hello\n1234567890\n".as_slice());
+        let mut buf = String::new();
+
+        let n1 = read_line_limited(&mut cursor, &mut buf, 6).expect("line within limit");
+        assert_eq!(n1, 6);
+        assert_eq!(buf, "hello\n");
+
+        let err = read_line_limited(&mut cursor, &mut buf, 8)
+            .expect_err("oversized line must fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn read_line_limited_returns_zero_on_eof() {
+        let mut cursor = Cursor::new(b"".as_slice());
+        let mut buf = String::from("stale");
+
+        let n = read_line_limited(&mut cursor, &mut buf, 16).expect("eof");
+        assert_eq!(n, 0);
+        assert!(buf.is_empty());
+    }
 }

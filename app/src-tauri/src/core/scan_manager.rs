@@ -41,6 +41,52 @@ pub struct ScanManager {
     hidden_skipped_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParentExclusionScope {
+    None,
+    #[cfg(target_os = "linux")]
+    LinuxRoot,
+    #[cfg(target_os = "linux")]
+    LinuxRun,
+}
+
+impl ParentExclusionScope {
+    fn for_root(root_path: &Path) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let canonical =
+                fs::canonicalize(root_path).unwrap_or_else(|_| ScanManager::normalize_lexical(root_path));
+            if canonical == Path::new("/") {
+                return Self::LinuxRoot;
+            }
+            if canonical == Path::new("/run") {
+                return Self::LinuxRun;
+            }
+            Self::None
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = root_path;
+            Self::None
+        }
+    }
+
+    fn child_scope(self, child_name: &OsStr) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            if self == Self::LinuxRoot && child_name.as_encoded_bytes() == b"run" {
+                return Self::LinuxRun;
+            }
+            Self::None
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (self, child_name);
+            Self::None
+        }
+    }
+}
+
 impl ScanManager {
     pub fn new(algorithm: HashAlgorithm) -> Self {
         Self {
@@ -492,13 +538,15 @@ impl ScanManager {
             ignored_count: 0,
             hidden_skipped_count: 0,
         };
-        // Each stack item stores `(dir_path, parent_depth, segment_name)`, maintaining a single
-        // reusable `rel_stack` buffer instead of cloning ancestor `Vec<String>`s on every folder.
-        let mut dir_stack: Vec<(PathBuf, usize, String)> = Vec::new();
+        // Each stack item stores `(dir_path, parent_depth, segment_name, exclusion_scope)`,
+        // maintaining a single reusable `rel_stack` buffer instead of cloning ancestor `Vec<String>`s.
+        let mut dir_stack: Vec<(PathBuf, usize, String, ParentExclusionScope)> = Vec::new();
         let mut rel_stack: Vec<String> = Vec::new();
+        let root_scope = ParentExclusionScope::for_root(root_path);
         Self::process_read_dir(
             initial_entries,
             root_path,
+            root_scope,
             &rel_stack,
             &mut dir_stack,
             &mut discovered,
@@ -507,7 +555,7 @@ impl ScanManager {
             hidden_filter,
         )?;
 
-        while let Some((current_dir, parent_depth, dir_name)) = dir_stack.pop() {
+        while let Some((current_dir, parent_depth, dir_name, current_scope)) = dir_stack.pop() {
             control.checkpoint()?;
 
             rel_stack.truncate(parent_depth);
@@ -520,6 +568,7 @@ impl ScanManager {
                     Self::process_read_dir(
                         entries,
                         &current_dir,
+                        current_scope,
                         &rel_stack,
                         &mut dir_stack,
                         &mut discovered,
@@ -546,8 +595,9 @@ impl ScanManager {
     fn process_read_dir(
         entries: fs::ReadDir,
         parent_dir: &Path,
+        parent_scope: ParentExclusionScope,
         parent_rel: &[String],
-        dir_stack: &mut Vec<(PathBuf, usize, String)>,
+        dir_stack: &mut Vec<(PathBuf, usize, String, ParentExclusionScope)>,
         discovered: &mut DiscoveredEntries,
         control: &ScanControl,
         ignore_list: &IgnoreList,
@@ -598,7 +648,7 @@ impl ScanManager {
 
             // Fast name-based filtering BEFORE allocating `entry.path()` (`PathBuf`) or `stat`ing
             let os_name = entry.file_name();
-            if Self::is_excluded_entry_under(parent_dir, &os_name) {
+            if Self::is_excluded_entry_under(parent_scope, &os_name) {
                 continue;
             }
 
@@ -625,11 +675,21 @@ impl ScanManager {
                 }
 
                 if is_dir {
-                    dir_stack.push((entry.path(), parent_depth, name_cow.into_owned()));
+                    dir_stack.push((
+                        entry.path(),
+                        parent_depth,
+                        name_cow.into_owned(),
+                        parent_scope.child_scope(&os_name),
+                    ));
                     continue;
                 }
             } else if is_dir {
-                dir_stack.push((entry.path(), 0, String::new()));
+                dir_stack.push((
+                    entry.path(),
+                    0,
+                    String::new(),
+                    parent_scope.child_scope(&os_name),
+                ));
                 continue;
             }
 
@@ -742,18 +802,23 @@ impl ScanManager {
         normalized
     }
 
-    fn is_excluded_entry_under(parent_dir: &Path, child_name: &OsStr) -> bool {
-        if cfg!(target_os = "linux") {
-            if parent_dir == Path::new("/") {
+    fn is_excluded_entry_under(parent_scope: ParentExclusionScope, child_name: &OsStr) -> bool {
+        #[cfg(target_os = "linux")]
+        match parent_scope {
+            ParentExclusionScope::LinuxRoot => {
                 let bytes = child_name.as_encoded_bytes();
                 return matches!(bytes, b"proc" | b"sys" | b"dev");
             }
-            if parent_dir == Path::new("/run") {
+            ParentExclusionScope::LinuxRun => {
                 let bytes = child_name.as_encoded_bytes();
                 // Allow removable media (`/run/media`), `/run/mnt`, and XDG portals/GVFS (`/run/user`)
                 return !matches!(bytes, b"media" | b"mnt" | b"user");
             }
+            ParentExclusionScope::None => {}
         }
+
+        #[cfg(not(target_os = "linux"))]
+        let _ = parent_scope;
 
         if cfg!(target_os = "windows")
             && let Some(name) = child_name.to_str()
@@ -768,17 +833,7 @@ impl ScanManager {
         false
     }
 
-    fn is_excluded_system_path(path: &Path) -> bool {
-        let normalized = if path
-            .components()
-            .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
-        {
-            Cow::Owned(Self::normalize_lexical(path))
-        } else {
-            Cow::Borrowed(path)
-        };
-        let check_path = normalized.as_ref();
-
+    fn is_excluded_normalized_path(check_path: &Path) -> bool {
         if cfg!(target_os = "linux") {
             if check_path.starts_with("/proc")
                 || check_path.starts_with("/sys")
@@ -802,6 +857,54 @@ impl ScanManager {
                 || name.eq_ignore_ascii_case("swapfile.sys")
                 || name.eq_ignore_ascii_case("dumpstack.log.tmp"))
         {
+            return true;
+        }
+
+        false
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_excluded_linux_pseudo_fs(path: &Path) -> bool {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut stat = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+        // SAFETY: `c_path` is a valid NUL-terminated C string and `stat` is a valid writable
+        // `libc::statfs` buffer.
+        let rc = unsafe { libc::statfs(c_path.as_ptr(), stat.as_mut_ptr()) };
+        if rc != 0 {
+            return false;
+        }
+        // SAFETY: `libc::statfs` succeeded (returned 0) and initialized `stat`.
+        let stat = unsafe { stat.assume_init() };
+        matches!(stat.f_type, libc::PROC_SUPER_MAGIC | libc::SYSFS_MAGIC)
+    }
+
+    fn is_excluded_system_path(path: &Path) -> bool {
+        let normalized = if path
+            .components()
+            .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+        {
+            Cow::Owned(Self::normalize_lexical(path))
+        } else {
+            Cow::Borrowed(path)
+        };
+
+        if Self::is_excluded_normalized_path(normalized.as_ref()) {
+            return true;
+        }
+
+        if let Ok(canonical) = fs::canonicalize(path)
+            && Self::is_excluded_normalized_path(&canonical)
+        {
+            return true;
+        }
+
+        #[cfg(target_os = "linux")]
+        if Self::is_excluded_linux_pseudo_fs(path) {
             return true;
         }
 
@@ -843,5 +946,46 @@ impl ScanManager {
 
     pub fn get_paused_time(&self) -> Duration {
         self.paused_time
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_exclusion_tests {
+    use super::{ParentExclusionScope, ScanManager};
+    use std::ffi::OsStr;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    #[test]
+    fn unnormalized_root_path_still_excludes_pseudo_fs_entries() {
+        let scope = ParentExclusionScope::for_root(Path::new("/tmp/.."));
+        assert_eq!(scope, ParentExclusionScope::LinuxRoot);
+        assert!(ScanManager::is_excluded_entry_under(scope, OsStr::new("proc")));
+        assert!(ScanManager::is_excluded_entry_under(scope, OsStr::new("sys")));
+        assert!(ScanManager::is_excluded_entry_under(scope, OsStr::new("dev")));
+        assert!(!ScanManager::is_excluded_entry_under(scope, OsStr::new("etc")));
+
+        let run_scope = scope.child_scope(OsStr::new("run"));
+        assert_eq!(run_scope, ParentExclusionScope::LinuxRun);
+        assert!(ScanManager::is_excluded_entry_under(run_scope, OsStr::new("dbus")));
+        assert!(!ScanManager::is_excluded_entry_under(run_scope, OsStr::new("media")));
+    }
+
+    #[test]
+    fn symlink_to_proc_is_excluded() {
+        let unique = format!(
+            "bulkhash-proc-link-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let link_path = std::env::temp_dir().join(unique);
+        symlink(Path::new("/proc/self/status"), &link_path).expect("create symlink to /proc");
+
+        let excluded = ScanManager::is_excluded_system_path(&link_path);
+        let _ = std::fs::remove_file(&link_path);
+
+        assert!(excluded, "symlink pointing into /proc must be excluded");
     }
 }
