@@ -331,6 +331,9 @@ pub async fn compare_snapshots(
     state: tauri::State<'_, AppState>,
     request: CompareSnapshotsRequest,
 ) -> Result<CompareSnapshotsResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let CompareSnapshotsRequest {
         left,
         right,
@@ -870,6 +873,9 @@ pub async fn reclassify_diff(
     state: tauri::State<'_, AppState>,
     request: ReclassifyDiffRequest,
 ) -> Result<ReclassifyDiffResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let diff_id = request.diff_id;
     let policy = request.policy;
 
@@ -956,6 +962,9 @@ pub async fn find_duplicates(
     state: tauri::State<'_, AppState>,
     request: FindDuplicatesRequest,
 ) -> Result<DuplicateReportResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     enum ResolvedDuplicateTarget {
         Snapshot(Arc<BulkHashFileStruct>),
         Archive {
@@ -1028,6 +1037,9 @@ pub async fn check_integrity(
     state: tauri::State<'_, AppState>,
     request: CheckIntegrityRequest,
 ) -> Result<IntegrityReportResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     enum ResolvedIntegrityTarget {
         Diff(Arc<TreeDiff>),
         Snapshots {

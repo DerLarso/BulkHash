@@ -70,6 +70,9 @@ pub async fn load_snapshot(
     state: tauri::State<'_, AppState>,
     request: LoadSnapshotRequest,
 ) -> Result<LoadSnapshotResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let LoadSnapshotRequest {
         path,
         password,
@@ -139,6 +142,9 @@ pub async fn save_snapshot(
     state: tauri::State<'_, AppState>,
     mut request: SaveSnapshotRequest,
 ) -> Result<SaveSnapshotResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     if request.compression_level.is_none() {
         request.compression_level = Some(state.settings().default_compression_level);
     }
@@ -536,8 +542,12 @@ pub fn clear_snapshots(state: tauri::State<'_, AppState>) -> usize {
 /// Propagates validation, encryption, migration, or I/O errors from [`FileManager::encrypt_file`].
 #[tauri::command]
 pub async fn encrypt_snapshot_file(
+    state: tauri::State<'_, AppState>,
     request: EncryptSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let EncryptSnapshotFileRequest {
         source_path,
         destination_path,
@@ -560,8 +570,12 @@ pub async fn encrypt_snapshot_file(
 /// Propagates validation, decryption, or I/O errors from [`FileManager::decrypt_file`].
 #[tauri::command]
 pub async fn decrypt_snapshot_file(
+    state: tauri::State<'_, AppState>,
     request: DecryptSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let DecryptSnapshotFileRequest {
         source_path,
         destination_path,
@@ -584,8 +598,12 @@ pub async fn decrypt_snapshot_file(
 /// [`FileManager::reencrypt_file`].
 #[tauri::command]
 pub async fn reencrypt_snapshot_file(
+    state: tauri::State<'_, AppState>,
     request: ReencryptSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let ReencryptSnapshotFileRequest {
         source_path,
         destination_path,
@@ -618,8 +636,12 @@ pub async fn reencrypt_snapshot_file(
 /// [`FileManager::recompress_file_with_password`].
 #[tauri::command]
 pub async fn recompress_snapshot_file(
+    state: tauri::State<'_, AppState>,
     request: RecompressSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let RecompressSnapshotFileRequest {
         source_path,
         destination_path,
@@ -650,8 +672,12 @@ pub async fn recompress_snapshot_file(
 /// propagates migration, decryption, or I/O errors from [`FileManager`].
 #[tauri::command]
 pub async fn migrate_snapshot_file(
+    state: tauri::State<'_, AppState>,
     request: MigrateSnapshotFileRequest,
 ) -> Result<MigrationReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let MigrateSnapshotFileRequest {
         source_path,
         destination_path,

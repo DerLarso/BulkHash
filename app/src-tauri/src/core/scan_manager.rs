@@ -359,7 +359,9 @@ impl ScanManager {
             )?;
 
             self.control.checkpoint()?;
-            self.control.set_files_discovered(discovered.files.len());
+            self.control.set_files_discovered(
+                discovered.files.len().saturating_add(discovered.errors.len()),
+            );
             self.control.set_phase(ScanProgressPhase::Hashing);
 
             // Schedule larger files first (LPT) so worker threads finish closer together.
@@ -408,6 +410,12 @@ impl ScanManager {
         let has_ignore_rules = !self.ignore_list.is_empty();
         let has_hidden_filter = self.hidden_filter.is_active();
 
+        let sum_regular_file_bytes = |list: &[&Path]| -> u64 {
+            list.iter()
+                .filter_map(|p| fs::metadata(p).ok().filter(fs::Metadata::is_file))
+                .fold(0u64, |acc, meta| acc.saturating_add(meta.len()))
+        };
+
         if !has_ignore_rules && !has_hidden_filter {
             let has_excluded_system = paths
                 .iter()
@@ -419,6 +427,8 @@ impl ScanManager {
                     .filter(|path| !Self::is_excluded_system_path(path))
                     .collect();
                 self.control.set_files_discovered(filtered_paths.len());
+                self.control
+                    .set_bytes_total(sum_regular_file_bytes(&filtered_paths));
                 self.control.set_phase(ScanProgressPhase::Hashing);
                 self.file_list = self.hasher.hash_files_with_threads_controlled(
                     &filtered_paths,
@@ -426,7 +436,10 @@ impl ScanManager {
                     &self.control,
                 )?;
             } else {
+                let all_refs: Vec<&Path> = paths.iter().map(AsRef::as_ref).collect();
                 self.control.set_files_discovered(paths.len());
+                self.control
+                    .set_bytes_total(sum_regular_file_bytes(&all_refs));
                 self.control.set_phase(ScanProgressPhase::Hashing);
                 self.file_list = self.hasher.hash_files_with_threads_controlled(
                     paths,
@@ -472,6 +485,8 @@ impl ScanManager {
             }
 
             self.control.set_files_discovered(filtered_paths.len());
+            self.control
+                .set_bytes_total(sum_regular_file_bytes(&filtered_paths));
             self.control.set_phase(ScanProgressPhase::Hashing);
             self.file_list = self.hasher.hash_files_with_threads_controlled(
                 &filtered_paths,
@@ -583,7 +598,7 @@ impl ScanManager {
                     )?;
                 }
                 Err(err) => {
-                    control.inc_files_failed();
+                    control.record_file_failed();
                     let dir_str = current_dir.to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
                         dir_str.clone(),
@@ -618,7 +633,7 @@ impl ScanManager {
             let entry = match entry_result {
                 Ok(entry) => entry,
                 Err(err) => {
-                    control.inc_files_failed();
+                    control.record_file_failed();
                     let parent_str = parent_dir.to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
                         parent_str.clone(),
@@ -631,7 +646,7 @@ impl ScanManager {
             let file_type = match entry.file_type() {
                 Ok(ft) => ft,
                 Err(err) => {
-                    control.inc_files_failed();
+                    control.record_file_failed();
                     let entry_str = entry.path().to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
                         entry_str.clone(),
@@ -705,7 +720,7 @@ impl ScanManager {
                 match entry.metadata() {
                     Ok(meta) => meta,
                     Err(err) => {
-                        control.inc_files_failed();
+                        control.record_file_failed();
                         let entry_str = entry_path.to_string_lossy().into_owned();
                         discovered.errors.push(FileInfo::new(
                             entry_str.clone(),
@@ -746,7 +761,7 @@ impl ScanManager {
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(err) => {
-                control.inc_files_failed();
+                control.record_file_failed();
                 let entry_str = entry.path().to_string_lossy().into_owned();
                 discovered.errors.push(FileInfo::new(
                     entry_str.clone(),

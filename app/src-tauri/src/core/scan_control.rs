@@ -283,13 +283,16 @@ impl PauseInner {
     }
 
     fn reset_all(&self) {
-        let mut guard = self.lock_state();
-        guard.paused = false;
-        guard.paused_since = None;
-        guard.accumulated_pause = Duration::ZERO;
-        self.paused.store(false, Ordering::Release);
-        drop(guard);
-        self.reset_progress();
+        {
+            let mut guard = self.lock_state();
+            guard.paused = false;
+            guard.paused_since = None;
+            guard.accumulated_pause = Duration::ZERO;
+            guard.hashing_start = None;
+            guard.hashing_end = None;
+            self.paused.store(false, Ordering::Release);
+        }
+        self.reset_progress_counters();
         self.condvar.notify_all();
         self.waiters_changed.notify_all();
         self.notify_progress();
@@ -301,6 +304,10 @@ impl PauseInner {
             guard.hashing_start = None;
             guard.hashing_end = None;
         }
+        self.reset_progress_counters();
+    }
+
+    fn reset_progress_counters(&self) {
         self.phase
             .store(ScanProgressPhase::Preparing.to_u8(), Ordering::Release);
         self.effective_algorithm
@@ -685,6 +692,11 @@ impl ScanControl {
         self.pause.files_failed.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(crate) fn record_file_failed(&self) {
+        self.pause.files_completed.fetch_add(1, Ordering::Relaxed);
+        self.pause.files_failed.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn add_bytes_hashed(&self, bytes: u64) {
         self.pause.bytes_hashed.fetch_add(bytes, Ordering::Relaxed);
     }
@@ -861,7 +873,8 @@ impl ScanControl {
     /// Mirrors a remote [`ScanProgressSnapshot`] (for example from a read-only elevated scan
     /// worker) into this controller's live counters and wakes progress listeners.
     pub fn apply_progress_snapshot(&self, snapshot: &ScanProgressSnapshot) {
-        self.set_phase(snapshot.phase);
+        // Update counters, current file, and algorithm BEFORE publishing the new phase so readers
+        // never observe a new phase (e.g. `Completed` / `Hashing`) paired with stale counters.
         self.pause
             .files_discovered
             .store(snapshot.files_discovered, Ordering::Relaxed);
@@ -889,6 +902,31 @@ impl ScanControl {
             self.pause
                 .effective_algorithm
                 .store(encode_algorithm(alg), Ordering::Release);
+        }
+
+        let new_raw = snapshot.phase.to_u8();
+        let prev = self.pause.phase.swap(new_raw, Ordering::AcqRel);
+        if prev != new_raw {
+            match snapshot.phase {
+                ScanProgressPhase::Hashing => {
+                    self.pause.mark_hashing_started();
+                    self.pause
+                        .sample_current_file
+                        .store(true, Ordering::Release);
+                }
+                ScanProgressPhase::Discovering => {
+                    self.pause
+                        .sample_current_file
+                        .store(true, Ordering::Release);
+                }
+                ScanProgressPhase::Finalizing
+                | ScanProgressPhase::Completed
+                | ScanProgressPhase::Cancelled
+                | ScanProgressPhase::Failed => {
+                    self.pause.mark_hashing_ended();
+                }
+                ScanProgressPhase::Preparing => {}
+            }
         }
         self.pause.notify_progress();
     }

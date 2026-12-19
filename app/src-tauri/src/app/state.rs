@@ -302,9 +302,19 @@ impl ScanRegistry {
     }
 }
 
+/// Maximum number of loaded snapshots kept simultaneously in session memory (oldest evicted first).
+pub const MAX_LOADED_SNAPSHOTS: usize = 64;
+/// Maximum number of loaded diff sessions kept simultaneously in session memory (oldest evicted first).
+pub const MAX_LOADED_DIFFS: usize = 32;
+/// Maximum number of pending external file-open entries queued for frontend consumption.
+pub const MAX_PENDING_OPEN_FILES: usize = 256;
+
+const MAX_SNAPSHOT_UPDATE_ATTEMPTS: usize = 8;
+
 #[derive(Debug)]
 struct LoadedSnapshotRecord {
     snapshot_id: u64,
+    revision: u64,
     source_path: Option<PathBuf>,
     opened_at_utc: DateTime<Utc>,
     snapshot: Arc<BulkHashFileStruct>,
@@ -1189,19 +1199,33 @@ impl AppState {
         let subtree_index = Arc::new(subtree_index);
         let opened_at_utc = Utc::now();
 
-        let mut store = self.lock_snapshots();
-        let snapshot_id = store.next_snapshot_id;
-        store.next_snapshot_id = store.next_snapshot_id.saturating_add(1);
+        let (snapshot_id, summary, evicted) = {
+            let mut store = self.lock_snapshots();
+            let mut evicted = Vec::new();
+            while store.entries.len() >= MAX_LOADED_SNAPSHOTS {
+                if let Some((_, oldest)) = store.entries.pop_first() {
+                    evicted.push(oldest);
+                } else {
+                    break;
+                }
+            }
 
-        let record = LoadedSnapshotRecord {
-            snapshot_id,
-            source_path,
-            opened_at_utc,
-            snapshot,
-            subtree_index,
+            let snapshot_id = store.next_snapshot_id;
+            store.next_snapshot_id = store.next_snapshot_id.saturating_add(1);
+
+            let record = LoadedSnapshotRecord {
+                snapshot_id,
+                revision: 0,
+                source_path,
+                opened_at_utc,
+                snapshot,
+                subtree_index,
+            };
+            let summary = record.summary();
+            store.entries.insert(snapshot_id, record);
+            (snapshot_id, summary, evicted)
         };
-        let summary = record.summary();
-        store.entries.insert(snapshot_id, record);
+        drop(evicted);
         (snapshot_id, summary)
     }
 
@@ -1321,38 +1345,48 @@ impl AppState {
         source_path: Option<PathBuf>,
         effective_meta: MetaData,
     ) -> Result<LoadedSnapshotSummary, BulkHashError> {
-        let shared = {
+        for _ in 0..MAX_SNAPSHOT_UPDATE_ATTEMPTS {
+            let (shared, expected_revision) = {
+                let mut store = self.lock_snapshots();
+                let entry = store
+                    .entries
+                    .get_mut(&snapshot_id)
+                    .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
+
+                if let Some(snap) = Arc::get_mut(&mut entry.snapshot) {
+                    snap.set_meta(effective_meta);
+                    entry.revision = entry.revision.saturating_add(1);
+                    if let Some(path) = source_path {
+                        entry.source_path = Some(path);
+                    }
+                    return Ok(entry.summary());
+                }
+
+                (Arc::clone(&entry.snapshot), entry.revision)
+            };
+
+            let mut cloned = (*shared).clone();
+            cloned.set_meta(effective_meta.clone());
+            let updated = Arc::new(cloned);
+
             let mut store = self.lock_snapshots();
             let entry = store
                 .entries
                 .get_mut(&snapshot_id)
                 .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
-
-            if let Some(snap) = Arc::get_mut(&mut entry.snapshot) {
-                snap.set_meta(effective_meta);
+            if entry.revision == expected_revision {
+                entry.snapshot = updated;
+                entry.revision = entry.revision.saturating_add(1);
                 if let Some(path) = source_path {
                     entry.source_path = Some(path);
                 }
                 return Ok(entry.summary());
             }
-
-            Arc::clone(&entry.snapshot)
-        };
-
-        let mut cloned = (*shared).clone();
-        cloned.set_meta(effective_meta);
-        let updated = Arc::new(cloned);
-
-        let mut store = self.lock_snapshots();
-        let entry = store
-            .entries
-            .get_mut(&snapshot_id)
-            .ok_or(BulkHashError::SnapshotNotFound(snapshot_id))?;
-        entry.snapshot = updated;
-        if let Some(path) = source_path {
-            entry.source_path = Some(path);
         }
-        Ok(entry.summary())
+
+        Err(BulkHashError::InvalidArgument(String::from(
+            "snapshot update conflicted with concurrent modifications; please retry",
+        )))
     }
 
     /// Removes a loaded snapshot from session memory by `snapshot_id`.
@@ -1442,20 +1476,33 @@ impl AppState {
         );
         let diff = Arc::new(diff);
 
-        let mut store = self.lock_diffs();
-        let diff_id = store.next_diff_id;
-        store.next_diff_id = store.next_diff_id.saturating_add(1);
-        summary.diff_id = diff_id;
-        let returned_summary = summary.clone();
+        let (diff_id, returned_summary, evicted) = {
+            let mut store = self.lock_diffs();
+            let mut evicted = Vec::new();
+            while store.entries.len() >= MAX_LOADED_DIFFS {
+                if let Some((_, oldest)) = store.entries.pop_first() {
+                    evicted.push(oldest);
+                } else {
+                    break;
+                }
+            }
 
-        store.entries.insert(
-            diff_id,
-            LoadedDiffRecord {
-                revision: 0,
-                diff,
-                summary,
-            },
-        );
+            let diff_id = store.next_diff_id;
+            store.next_diff_id = store.next_diff_id.saturating_add(1);
+            summary.diff_id = diff_id;
+            let returned_summary = summary.clone();
+
+            store.entries.insert(
+                diff_id,
+                LoadedDiffRecord {
+                    revision: 0,
+                    diff,
+                    summary,
+                },
+            );
+            (diff_id, returned_summary, evicted)
+        };
+        drop(evicted);
         (diff_id, returned_summary)
     }
 
@@ -1657,9 +1704,11 @@ impl AppState {
         I: IntoIterator<Item = PathBuf>,
     {
         let mut queue = self.lock_open_files();
+        let remaining = MAX_PENDING_OPEN_FILES.saturating_sub(queue.len());
         queue.extend(
             paths
                 .into_iter()
+                .take(remaining)
                 .map(|path| classify_opened_path(&path, FileOpenSource::StartupArgs)),
         );
     }
@@ -1670,7 +1719,8 @@ impl AppState {
         I: IntoIterator<Item = OpenedFileEntry>,
     {
         let mut queue = self.lock_open_files();
-        queue.extend(entries);
+        let remaining = MAX_PENDING_OPEN_FILES.saturating_sub(queue.len());
+        queue.extend(entries.into_iter().take(remaining));
     }
 
     /// Drains and returns all queued startup / externally opened paths as [`PathBuf`]s in FIFO
