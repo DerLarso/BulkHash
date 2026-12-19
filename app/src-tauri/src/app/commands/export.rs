@@ -193,7 +193,7 @@ fn build_html_options(
                     "'options.password' must not contain NUL bytes",
                 )));
             }
-            Some(pw.to_owned())
+            Some(zeroize::Zeroizing::new(pw.to_owned()))
         }
     };
 

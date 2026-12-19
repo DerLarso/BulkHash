@@ -16,9 +16,20 @@ use crate::core::export::markdown::MarkdownExportLocale;
 use crate::core::io::bulk_hash_error::BulkHashError;
 use crate::core::io::directory_node::FileEntry;
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
+
+fn deserialize_opt_zeroizing_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Zeroizing<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(|opt| opt.map(Zeroizing::new))
+}
 
 /// Canonical lowercase file extension for exported standalone HTML reports.
 pub const HTML_FILE_EXTENSION: &str = "html";
@@ -118,8 +129,12 @@ pub struct HtmlReportOptions {
     /// Optional password used to encrypt the entire report payload with AES-256-GCM +
     /// PBKDF2-HMAC-SHA256. When `Some`, no sensitive report metadata or file entries appear in
     /// the cleartext HTML shell.
-    #[serde(default, skip_serializing)]
-    pub password: Option<String>,
+    #[serde(
+        default,
+        skip_serializing,
+        deserialize_with = "deserialize_opt_zeroizing_string"
+    )]
+    pub password: Option<Zeroizing<String>>,
     /// Optional unencrypted public hint displayed on the password unlock screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_hint: Option<String>,
@@ -371,7 +386,7 @@ pub fn write_html_report<W: Write>(
     let payload_json = serde_json::to_string(&payload).map_err(BulkHashError::JsonError)?;
 
     let encrypted_envelope: Option<HtmlEncryptedEnvelope> = if let Some(password) =
-        options.password.as_deref()
+        options.password.as_deref().map(String::as_str)
     {
         let iterations = options
             .kdf_iterations
@@ -1057,7 +1072,7 @@ mod tests {
             right_label: Some("/vault/secret-after.hashed".to_owned()),
             locale: MarkdownExportLocale::De,
             theme: HtmlReportTheme::System,
-            password: Some("My$trongReportPass!".to_owned()),
+            password: Some(Zeroizing::new("My$trongReportPass!".to_owned())),
             password_hint: Some("Team Release Vault".to_owned()),
             kdf_iterations: Some(super::super::html_crypto::HTML_REPORT_MIN_PBKDF2_ITERATIONS),
             ..HtmlReportOptions::default()

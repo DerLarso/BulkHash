@@ -1743,9 +1743,11 @@ impl AppState {
     /// frontend to consume once ready.
     #[allow(clippy::needless_pass_by_value)]
     pub fn push_startup_path(&self, path: PathBuf) {
-        let entry = classify_opened_path(&path, FileOpenSource::StartupArgs);
         let mut queue = self.lock_open_files();
-        queue.push(entry);
+        if queue.len() >= MAX_PENDING_OPEN_FILES {
+            return;
+        }
+        queue.push(classify_opened_path(&path, FileOpenSource::StartupArgs));
     }
 
     /// Queues multiple startup paths in order.

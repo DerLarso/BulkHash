@@ -366,29 +366,31 @@ pub async fn prune_missing_recent_files<R: tauri::Runtime>(
         .map(|entry| entry.path)
         .collect();
 
-    let missing_paths: HashSet<String> = run_blocking(move || {
-        let mut missing = HashSet::new();
+    let app_for_io = app.clone();
+    let (removed_count, updated) = run_blocking(move || {
+        let mut missing_paths = HashSet::new();
         for path in paths_to_check {
             if !Path::new(&path).try_exists().unwrap_or(false) {
-                missing.insert(path);
+                missing_paths.insert(path);
             }
         }
-        Ok(missing)
+
+        let state = app_for_io.state::<AppState>();
+        let mut removed_count = 0usize;
+        let updated = state.update_settings_and_persist(|current| {
+            let before = current.recent_files.len();
+            current.recent_files.retain(|entry| {
+                if keep_pinned && entry.pinned {
+                    return true;
+                }
+                !missing_paths.contains(&entry.path)
+            });
+            removed_count = before.saturating_sub(current.recent_files.len());
+            Ok(())
+        })?;
+        Ok((removed_count, updated))
     })
     .await?;
-
-    let mut removed_count = 0usize;
-    let updated = state.update_settings_and_persist(|current| {
-        let before = current.recent_files.len();
-        current.recent_files.retain(|entry| {
-            if keep_pinned && entry.pinned {
-                return true;
-            }
-            !missing_paths.contains(&entry.path)
-        });
-        removed_count = before.saturating_sub(current.recent_files.len());
-        Ok(())
-    })?;
 
     if removed_count > 0 {
         emit_settings_changed(&app, &updated);
