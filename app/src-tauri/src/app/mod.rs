@@ -364,7 +364,7 @@ fn create_main_window<R: tauri::Runtime>(
     app: &tauri::App<R>,
     custom_titlebar_active: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(window_config) = app
+    let Some(mut window_config) = app
         .config()
         .app
         .windows
@@ -374,6 +374,10 @@ fn create_main_window<R: tauri::Runtime>(
     else {
         return Ok(());
     };
+
+    // Disable Windows WebView2 browser accelerator keys (F5, Ctrl+R/P/F, etc.) programmatically
+    // rather than in `tauri.conf.json`, because `tauri-cli`'s JSON schema rejects the key.
+    window_config.browser_accelerator_keys = false;
 
     let builder = tauri::WebviewWindowBuilder::from_config(app, &window_config)?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

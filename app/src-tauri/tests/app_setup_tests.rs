@@ -152,7 +152,8 @@ fn mock_tauri_app_setup_initializes_real_config_state_and_main_window() {
         assert_eq!(app_handle.config().app.windows[0].min_height, Some(540.0));
         assert_eq!(app_handle.config().app.windows[0].devtools, Some(false));
         assert!(!app_handle.config().app.windows[0].zoom_hotkeys_enabled);
-        assert!(!app_handle.config().app.windows[0].browser_accelerator_keys);
+        // `browser_accelerator_keys` is disabled programmatically in `create_main_window` because
+        // `tauri-cli`'s JSON schema rejects `"browserAcceleratorKeys"` in `tauri.conf.json`.
         assert!(!app_handle.config().app.windows[0].browser_extensions_enabled);
         assert!(!app_handle.config().app.windows[0].allow_link_preview);
         assert!(!app_handle.config().app.windows[0].general_autofill_enabled);
