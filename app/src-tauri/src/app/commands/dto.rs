@@ -449,6 +449,12 @@ pub struct SnapshotDirectoryRequest {
     /// Canonical relative path (`""`, `"."`, or `"/"` for root).
     #[serde(default)]
     pub relative_path: String,
+    /// Zero-based pagination offset applied to returned files and subdirectories.
+    #[serde(default)]
+    pub offset: usize,
+    /// Optional page size cap (clamped to the server hard cap).
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 /// Single file entry row inside a loaded snapshot directory view or search result.
@@ -480,6 +486,14 @@ pub struct SnapshotDirectoryView {
     pub relative_path: String,
     pub files: Vec<SnapshotFileRow>,
     pub sub_directories: Vec<SnapshotSubdirectoryRow>,
+    #[serde(default)]
+    pub total_files: usize,
+    #[serde(default)]
+    pub total_sub_directories: usize,
+    #[serde(default)]
+    pub has_more_files: bool,
+    #[serde(default)]
+    pub has_more_sub_directories: bool,
 }
 
 /// Request payload for `get_snapshot_file`.
@@ -803,6 +817,12 @@ pub struct DiffDirectoryRequest {
     /// are not provided (or intersecting with them when provided).
     #[serde(default)]
     pub changes_only: bool,
+    /// Zero-based pagination offset applied to returned files and subdirectories.
+    #[serde(default)]
+    pub offset: usize,
+    /// Optional page size cap (clamped to the server hard cap).
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 /// Lightweight subdirectory summary row returned inside a [`DiffDirectoryView`].
@@ -838,6 +858,14 @@ pub struct DiffDirectoryView {
     pub type_conflict: bool,
     pub files: Vec<DiffFileEntry>,
     pub sub_directories: Vec<DiffSubdirectoryRow>,
+    #[serde(default)]
+    pub total_files: usize,
+    #[serde(default)]
+    pub total_sub_directories: usize,
+    #[serde(default)]
+    pub has_more_files: bool,
+    #[serde(default)]
+    pub has_more_sub_directories: bool,
 }
 
 /// Request payload for `get_diff_file_detail`.
@@ -907,21 +935,38 @@ pub struct DiffStatisticsRequest {
 }
 
 /// Query mode for `get_diff_folder_storage_stats`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum FolderStorageQueryMode {
     /// Return direct and recursive storage statistics for every directory in pre-order.
-    #[default]
-    All,
+    All {
+        #[serde(default)]
+        offset: usize,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     /// Return immediate child subdirectories of `parent_relative_path`, sorted by absolute
     /// recursive delta descending.
     Children {
         #[serde(default)]
         parent_relative_path: String,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default)]
+        limit: Option<usize>,
     },
     /// Return up to `limit` directories with non-zero direct storage delta, ordered by absolute
     /// direct delta descending.
     TopChanges { limit: usize },
+}
+
+impl Default for FolderStorageQueryMode {
+    fn default() -> Self {
+        Self::All {
+            offset: 0,
+            limit: None,
+        }
+    }
 }
 
 /// Request payload for `get_diff_folder_storage_stats`.

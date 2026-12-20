@@ -614,6 +614,8 @@ pub fn get_diff_directory(
     state: tauri::State<'_, AppState>,
     request: DiffDirectoryRequest,
 ) -> Result<DiffDirectoryView, BulkHashError> {
+    const MAX_DIFF_DIRECTORY_PAGE_LIMIT: usize = 10_000;
+
     let normalized = normalize_relative_path(&request.relative_path, "relative_path")?;
     let diff = state.get_diff(request.diff_id)?;
     let dir = diff
@@ -629,31 +631,51 @@ pub fn get_diff_directory(
         folder_filter = folder_filter.exclude(crate::core::diff::FolderStatus::Unchanged);
     }
 
-    let files = dir
+    let effective_limit = request.limit.map_or(MAX_DIFF_DIRECTORY_PAGE_LIMIT, |limit| {
+        limit.min(MAX_DIFF_DIRECTORY_PAGE_LIMIT)
+    });
+
+    let mut total_files = 0usize;
+    let mut files = Vec::new();
+    for entry in dir
         .files()
         .values()
         .filter(|entry| file_filter.matches(entry.status()))
-        .cloned()
-        .collect();
+    {
+        if total_files >= request.offset && files.len() < effective_limit {
+            files.push(entry.clone());
+        }
+        total_files = total_files.saturating_add(1);
+    }
 
-    let sub_directories = dir
+    let mut total_sub_directories = 0usize;
+    let mut sub_directories = Vec::new();
+    for child in dir
         .sub_directories()
         .values()
         .filter(|child| folder_filter.matches(child.status()))
-        .map(|child| DiffSubdirectoryRow {
-            name: child.name().to_owned(),
-            left_name: child.left_name.clone(),
-            relative_path: child.relative_path().to_owned(),
-            depth: child.depth(),
-            presence: child.presence(),
-            status: child.status(),
-            status_summary: *child.status_summary(),
-            direct_file_count: child.files().len(),
-            direct_subdir_count: child.sub_directories().len(),
-            name_case_differs: child.name_case_differs(),
-            type_conflict: child.has_type_conflict(),
-        })
-        .collect();
+    {
+        if total_sub_directories >= request.offset && sub_directories.len() < effective_limit {
+            sub_directories.push(DiffSubdirectoryRow {
+                name: child.name().to_owned(),
+                left_name: child.left_name.clone(),
+                relative_path: child.relative_path().to_owned(),
+                depth: child.depth(),
+                presence: child.presence(),
+                status: child.status(),
+                status_summary: *child.status_summary(),
+                direct_file_count: child.files().len(),
+                direct_subdir_count: child.sub_directories().len(),
+                name_case_differs: child.name_case_differs(),
+                type_conflict: child.has_type_conflict(),
+            });
+        }
+        total_sub_directories = total_sub_directories.saturating_add(1);
+    }
+
+    let has_more_files = request.offset.saturating_add(files.len()) < total_files;
+    let has_more_sub_directories =
+        request.offset.saturating_add(sub_directories.len()) < total_sub_directories;
 
     Ok(DiffDirectoryView {
         diff_id: request.diff_id,
@@ -668,6 +690,10 @@ pub fn get_diff_directory(
         type_conflict: dir.has_type_conflict(),
         files,
         sub_directories,
+        total_files,
+        total_sub_directories,
+        has_more_files,
+        has_more_sub_directories,
     })
 }
 
@@ -833,22 +859,45 @@ pub async fn get_diff_folder_storage_stats(
     state: tauri::State<'_, AppState>,
     request: DiffFolderStorageRequest,
 ) -> Result<Vec<FolderStorageStats>, BulkHashError> {
+    const MAX_FOLDER_STORAGE_STATS_LIMIT: usize = 5_000;
+
     enum ValidatedStorageQuery {
-        All,
-        Children { raw: String, normalized: String },
-        TopChanges { limit: usize },
+        All {
+            offset: usize,
+            limit: usize,
+        },
+        Children {
+            raw: String,
+            normalized: String,
+            offset: usize,
+            limit: usize,
+        },
+        TopChanges {
+            limit: usize,
+        },
     }
 
     let query = match request.query {
-        FolderStorageQueryMode::All => ValidatedStorageQuery::All,
+        FolderStorageQueryMode::All { offset, limit } => ValidatedStorageQuery::All {
+            offset,
+            limit: limit.map_or(MAX_FOLDER_STORAGE_STATS_LIMIT, |val| {
+                val.min(MAX_FOLDER_STORAGE_STATS_LIMIT)
+            }),
+        },
         FolderStorageQueryMode::Children {
             parent_relative_path,
+            offset,
+            limit,
         } => {
             let normalized =
                 normalize_relative_path(&parent_relative_path, "parent_relative_path")?;
             ValidatedStorageQuery::Children {
                 raw: parent_relative_path,
                 normalized,
+                offset,
+                limit: limit.map_or(MAX_FOLDER_STORAGE_STATS_LIMIT, |val| {
+                    val.min(MAX_FOLDER_STORAGE_STATS_LIMIT)
+                }),
             }
         }
         FolderStorageQueryMode::TopChanges { limit } => ValidatedStorageQuery::TopChanges {
@@ -858,9 +907,20 @@ pub async fn get_diff_folder_storage_stats(
     let diff = state.get_diff(request.diff_id)?;
 
     run_blocking(move || match query {
-        ValidatedStorageQuery::All => Ok(diff.folder_storage_stats()),
-        ValidatedStorageQuery::Children { raw, normalized } => diff
+        ValidatedStorageQuery::All { offset, limit } => Ok(diff
+            .folder_storage_stats()
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .collect()),
+        ValidatedStorageQuery::Children {
+            raw,
+            normalized,
+            offset,
+            limit,
+        } => diff
             .child_folder_storage_stats(&normalized)
+            .map(|items| items.into_iter().skip(offset).take(limit).collect())
             .ok_or(BulkHashError::PathNotFound(raw)),
         ValidatedStorageQuery::TopChanges { limit } => Ok(diff.top_folder_storage_changes(limit)),
     })

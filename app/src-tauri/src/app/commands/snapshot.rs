@@ -312,6 +312,8 @@ pub fn get_snapshot_directory(
     state: tauri::State<'_, AppState>,
     request: SnapshotDirectoryRequest,
 ) -> Result<SnapshotDirectoryView, BulkHashError> {
+    const MAX_DIRECTORY_PAGE_LIMIT: usize = 10_000;
+
     let normalized = normalize_relative_path(&request.relative_path, "relative_path")?;
     let (snapshot, subtree_index) = state.get_snapshot_with_index(request.snapshot_id)?;
     let dir = snapshot
@@ -319,9 +321,17 @@ pub fn get_snapshot_directory(
         .find_directory(&normalized)
         .ok_or_else(|| BulkHashError::PathNotFound(request.relative_path.clone()))?;
 
-    let files = dir
+    let effective_limit = request
+        .limit
+        .map_or(MAX_DIRECTORY_PAGE_LIMIT, |limit| limit.min(MAX_DIRECTORY_PAGE_LIMIT));
+    let total_files = dir.files.len();
+    let total_sub_directories = dir.sub_directories.len();
+
+    let files: Vec<SnapshotFileRow> = dir
         .files
         .iter()
+        .skip(request.offset)
+        .take(effective_limit)
         .map(|(name, entry)| SnapshotFileRow {
             name: name.clone(),
             relative_path: join_relative_path(&normalized, name),
@@ -330,9 +340,11 @@ pub fn get_snapshot_directory(
         })
         .collect();
 
-    let sub_directories = dir
+    let sub_directories: Vec<SnapshotSubdirectoryRow> = dir
         .sub_directories
         .iter()
+        .skip(request.offset)
+        .take(effective_limit)
         .map(|(name, child)| {
             let child_rel = join_relative_path(&normalized, name);
             let counts = subtree_index
@@ -350,12 +362,20 @@ pub fn get_snapshot_directory(
         })
         .collect();
 
+    let has_more_files = request.offset.saturating_add(files.len()) < total_files;
+    let has_more_sub_directories =
+        request.offset.saturating_add(sub_directories.len()) < total_sub_directories;
+
     Ok(SnapshotDirectoryView {
         snapshot_id: request.snapshot_id,
         name: dir.name.clone(),
         relative_path: normalized,
         files,
         sub_directories,
+        total_files,
+        total_sub_directories,
+        has_more_files,
+        has_more_sub_directories,
     })
 }
 

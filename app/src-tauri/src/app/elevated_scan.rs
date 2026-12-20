@@ -92,21 +92,16 @@ pub fn is_elevated_worker_invocation() -> bool {
         .is_some_and(|arg| arg.as_os_str() == OsStr::new(ELEVATED_SCAN_WORKER_ARG))
 }
 
-/// Locates the `pkexec` binary on Linux, returning `None` on non-Linux hosts or if unavailable.
+/// Locates the `pkexec` binary in trusted absolute Linux system directories, returning `None` on
+/// non-Linux hosts or if unavailable. Does not consult `PATH`.
 #[must_use]
 pub fn find_pkexec_path() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
-        let standard = PathBuf::from("/usr/bin/pkexec");
-        if standard.is_file() {
-            return Some(standard);
-        }
-        if let Some(path_var) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&path_var) {
-                let candidate = dir.join("pkexec");
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
+        for candidate in ["/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"] {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
             }
         }
         None

@@ -238,6 +238,8 @@ export interface SaveSnapshotResponse {
 export interface SnapshotDirectoryRequest {
   snapshot_id: number;
   relative_path?: string;
+  offset?: number;
+  limit?: number | null;
 }
 
 /** Single file row inside a loaded snapshot directory view or search result. */
@@ -266,6 +268,10 @@ export interface SnapshotDirectoryView {
   relative_path: string;
   files: SnapshotFileRow[];
   sub_directories: SnapshotSubdirectoryRow[];
+  total_files?: number;
+  total_sub_directories?: number;
+  has_more_files?: boolean;
+  has_more_sub_directories?: boolean;
 }
 
 /** Request payload for `get_snapshot_file`. */

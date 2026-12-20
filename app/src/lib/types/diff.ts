@@ -510,6 +510,8 @@ export interface DiffDirectoryRequest {
   file_status_filter?: FileStatusFilter | null;
   folder_status_filter?: FolderStatusFilter | null;
   changes_only?: boolean;
+  offset?: number;
+  limit?: number | null;
 }
 
 /** Lightweight subdirectory summary row inside `DiffDirectoryView`. */
@@ -541,6 +543,10 @@ export interface DiffDirectoryView {
   type_conflict: boolean;
   files: DiffFileEntry[];
   sub_directories: DiffSubdirectoryRow[];
+  total_files?: number;
+  total_sub_directories?: number;
+  has_more_files?: boolean;
+  has_more_sub_directories?: boolean;
 }
 
 /** Request payload for `get_diff_file_detail`. */
@@ -588,8 +594,8 @@ export interface DiffStatisticsRequest {
 
 /** Query mode for `get_diff_folder_storage_stats` (`FolderStorageQueryMode`). */
 export type FolderStorageQueryMode =
-  | { mode: "all" }
-  | { mode: "children"; parent_relative_path?: string }
+  | { mode: "all"; offset?: number; limit?: number | null }
+  | { mode: "children"; parent_relative_path?: string; offset?: number; limit?: number | null }
   | { mode: "top_changes"; limit: number };
 
 /** Request payload for `get_diff_folder_storage_stats` (flattened `FolderStorageQueryMode`). */
