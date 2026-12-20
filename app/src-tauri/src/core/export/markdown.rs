@@ -611,7 +611,7 @@ fn write_header_section<W: Write>(
     query_lower: Option<&str>,
     ext_lower: Option<&str>,
 ) -> Result<(), BulkHashError> {
-    writeln!(out, "# {}\n", sanitize_inline(title)).map_err(io_err)?;
+    writeln!(out, "# {}\n", escape_inline_html(title)).map_err(io_err)?;
     writeln!(
         out,
         "- **{}:** {}",
@@ -675,7 +675,7 @@ fn format_side_line(display_name: &str, info: &TreeSideInfo, labels: &Labels) ->
         meta_parts.push(format!("{}: `{algo}`", labels.snapshot_meta_algo));
     }
     if let Some(os) = info.os.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        meta_parts.push(format!("{}: {}", labels.snapshot_meta_os, sanitize_inline(os)));
+        meta_parts.push(format!("{}: {}", labels.snapshot_meta_os, escape_inline_html(os)));
     }
     if let Some(date) = info.date_utc {
         meta_parts.push(format!("{}: {}", labels.snapshot_meta_date, format_utc(date)));
@@ -796,7 +796,7 @@ fn write_warnings_section<W: Write>(
             WarningSeverity::Warning => labels.severity_warning,
             WarningSeverity::Info => labels.severity_info,
         };
-        writeln!(out, "- **[{}]** {}", sev, sanitize_inline(&warning.message)).map_err(io_err)?;
+        writeln!(out, "- **[{}]** {}", sev, escape_inline_html(&warning.message)).map_err(io_err)?;
     }
     writeln!(out).map_err(io_err)?;
     Ok(())
@@ -1140,6 +1140,19 @@ fn sanitize_inline(text: &str) -> String {
             out.push(' ');
         } else {
             out.push(ch);
+        }
+    }
+    out
+}
+
+fn escape_inline_html(text: &str) -> String {
+    let cleaned = sanitize_inline(text);
+    let mut out = String::with_capacity(cleaned.len());
+    for ch in cleaned.chars() {
+        match ch {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
         }
     }
     out

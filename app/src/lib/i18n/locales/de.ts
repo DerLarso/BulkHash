@@ -696,6 +696,7 @@ export const de: TranslationCatalog = {
   "diff.export.copyPreview": "Kopieren",
   "diff.export.copiedPreview": "Kopiert",
   "diff.export.copyErrorTitle": "Kopieren fehlgeschlagen",
+  "diff.export.copyErrorMessage": "Der Inhalt konnte nicht in die Zwischenablage kopiert werden.",
   "diff.export.saveAction": "Als .md speichern…",
   "diff.export.saving": "Exportiere…",
   "diff.export.saveDialogTitle": "Markdown-Changelog speichern",

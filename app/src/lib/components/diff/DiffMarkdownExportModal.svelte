@@ -74,12 +74,14 @@
   }
 
   let customTitle = $state("");
-  let exportLocale = $state<MarkdownExportLocale>(i18n.locale === "de" ? "de" : "en");
-  let includeAdded = $state(initialStatusIncluded("added", true));
-  let includeModified = $state(initialStatusIncluded("modified", true));
-  let includeRemoved = $state(initialStatusIncluded("removed", true));
-  let includeErrors = $state(initialStatusIncluded("error", true));
-  let includeUnchanged = $state(initialStatusIncluded("unchanged", false));
+  let exportLocale = $state<MarkdownExportLocale>(
+    untrack(() => (i18n.locale === "de" ? "de" : "en")),
+  );
+  let includeAdded = $state(untrack(() => initialStatusIncluded("added", true)));
+  let includeModified = $state(untrack(() => initialStatusIncluded("modified", true)));
+  let includeRemoved = $state(untrack(() => initialStatusIncluded("removed", true)));
+  let includeErrors = $state(untrack(() => initialStatusIncluded("error", true)));
+  let includeUnchanged = $state(untrack(() => initialStatusIncluded("unchanged", false)));
   let includeStorageSummary = $state(true);
   let includeWarnings = $state(untrack(() => diff.warning_count > 0));
   let includeSizes = $state(true);
@@ -204,7 +206,7 @@
       workspace.notify({
         tone: "danger",
         title: i18n.t("diff.export.copyErrorTitle"),
-        message: i18n.t("diff.export.copyErrorTitle"),
+        message: i18n.t("diff.export.copyErrorMessage"),
       });
       return;
     }

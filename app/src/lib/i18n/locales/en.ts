@@ -690,6 +690,7 @@ export const en = {
   "diff.export.copyPreview": "Copy",
   "diff.export.copiedPreview": "Copied",
   "diff.export.copyErrorTitle": "Copy failed",
+  "diff.export.copyErrorMessage": "Could not copy the content to the clipboard.",
   "diff.export.saveAction": "Save as .md…",
   "diff.export.saving": "Exporting…",
   "diff.export.saveDialogTitle": "Save Markdown Changelog",

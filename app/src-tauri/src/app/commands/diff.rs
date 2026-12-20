@@ -288,6 +288,9 @@ pub async fn precheck_diff(
     state: tauri::State<'_, AppState>,
     request: PrecheckDiffRequest,
 ) -> Result<PrecheckReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let PrecheckDiffRequest { left, right } = request;
     let left = ResolvedSnapshotSource::from_input_passwordless(&state, left, "left.path")?;
     let right = ResolvedSnapshotSource::from_input_passwordless(&state, right, "right.path")?;
@@ -387,6 +390,9 @@ pub async fn precheck_live_compare(
     state: tauri::State<'_, AppState>,
     request: PrecheckLiveCompareRequest,
 ) -> Result<PrecheckReport, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let PrecheckLiveCompareRequest {
         baseline,
         target_path,

@@ -647,15 +647,6 @@ pub fn encrypt_tree_payload(
     )
 }
 
-/// Encrypts `plaintext_tree_json` using AES-256-GCM with an Argon2id-derived key and AAD,
-/// applying `compression` to the pre-encryption DEFLATE stream when
-/// `metadata.payload_compression` is [`PayloadCompression::Deflate`].
-///
-/// Intermediate plaintext compression buffers and the derived key are zeroized on drop.
-///
-/// # Errors
-///
-/// Returns an error if `options` or `metadata` are invalid, compression fails, key derivation
 struct ZeroizingVecWriter(Zeroizing<Vec<u8>>);
 
 impl ZeroizingVecWriter {
@@ -728,6 +719,15 @@ impl<W: Write> Drop for ZeroizingBufWriter<W> {
     }
 }
 
+/// Encrypts `plaintext_tree_json` using AES-256-GCM with an Argon2id-derived key and AAD,
+/// applying `compression` to the pre-encryption DEFLATE stream when
+/// `metadata.payload_compression` is [`PayloadCompression::Deflate`].
+///
+/// Intermediate plaintext compression buffers and the derived key are zeroized on drop.
+///
+/// # Errors
+///
+/// Returns an error if `options` or `metadata` are invalid, compression fails, key derivation
 /// fails, or AES-256-GCM encryption fails.
 pub fn encrypt_tree_payload_with_compression(
     plaintext_tree_json: &[u8],

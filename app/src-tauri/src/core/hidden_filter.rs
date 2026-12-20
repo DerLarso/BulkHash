@@ -33,10 +33,6 @@ const KNOWN_SYSTEM_NAMES_ASCII_LOWER: &[&str] = &[
     "ehthumbs_vista.db",
     "$recycle.bin",
     "system volume information",
-    "pagefile.sys",
-    "hiberfil.sys",
-    "swapfile.sys",
-    "dumpstack.log.tmp",
     "ntuser.dat",
     // macOS Finder and volume metadata
     ".ds_store",
@@ -395,9 +391,10 @@ pub fn is_known_system_name(name: &OsStr) -> bool {
         return false;
     };
 
-    KNOWN_SYSTEM_NAMES_ASCII_LOWER
-        .iter()
-        .any(|known| name_str.eq_ignore_ascii_case(known))
+    is_windows_excluded_system_file(name_str)
+        || KNOWN_SYSTEM_NAMES_ASCII_LOWER
+            .iter()
+            .any(|known| name_str.eq_ignore_ascii_case(known))
         || is_freedesktop_trash_dir(name_str)
 }
 

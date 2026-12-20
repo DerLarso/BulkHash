@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, SecondsFormat, Utc};
 use serde_json::{Map, Value};
 
 use crate::core::io::{
@@ -629,18 +628,7 @@ impl FormatMigration for V1ToV2Migration {
             .ok_or_else(|| v1_to_v2_err("metadata must be a JSON object"))?;
 
         // Ensure `local_time` exists if an older/minimal v1 file omitted it.
-        let needs_local_time = meta_obj
-            .get("local_time")
-            .is_none_or(|val| val.is_null() || val.as_str().is_some_and(str::is_empty));
-        if needs_local_time
-            && let Some(date_str) = meta_obj.get("date_utc").and_then(Value::as_str)
-            && let Ok(parsed) = DateTime::parse_from_rfc3339(date_str)
-        {
-            let derived = parsed
-                .with_timezone(&Utc)
-                .with_timezone(&Local)
-                .to_rfc3339_opts(SecondsFormat::Secs, true);
-            meta_obj.insert(String::from("local_time"), Value::String(derived));
+        if crate::core::io::file_manager::FileManager::normalize_missing_local_time_obj(meta_obj) {
             notes.push(String::from("Derived missing 'local_time' from 'date_utc'"));
         }
 

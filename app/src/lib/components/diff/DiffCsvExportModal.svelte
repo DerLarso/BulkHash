@@ -37,7 +37,7 @@
 
   let { diff, filterContext = null, onChangeFormat, onClose }: Props = $props();
 
-  const { i18n, settings, shortcuts, workspace } = getAppStores();
+  const { i18n, settings, workspace } = getAppStores();
 
   const leftName = $derived(
     getBaseName(diff.left_label?.trim() || diff.left_root_name) || diff.left_root_name,
@@ -192,7 +192,7 @@
       workspace.notify({
         tone: "danger",
         title: i18n.t("diff.export.copyErrorTitle"),
-        message: i18n.t("diff.export.copyErrorTitle"),
+        message: i18n.t("diff.export.copyErrorMessage"),
       });
       return;
     }

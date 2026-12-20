@@ -354,12 +354,12 @@
     if (left?.kind === "file") {
       const k = normalizePathKey(left.path);
       if (k) activeKeys.add(k);
-      ensureInspected(left.path);
+      ensureInspected(left.path, true);
     }
     if (rightMode === "snapshot" && rightSnapshot?.kind === "file") {
       const k = normalizePathKey(rightSnapshot.path);
       if (k) activeKeys.add(k);
-      ensureInspected(rightSnapshot.path);
+      ensureInspected(rightSnapshot.path, true);
     }
     const current = untrack(() => inspectCache);
     const staleErrorKeys = Object.keys(current).filter(

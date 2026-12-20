@@ -669,21 +669,29 @@ impl FileManager {
         Ok(())
     }
 
+    pub(crate) fn normalize_missing_local_time_obj(
+        meta_obj: &mut serde_json::Map<String, Value>,
+    ) -> bool {
+        let needs_local_time = meta_obj
+            .get("local_time")
+            .is_none_or(|val| val.is_null() || val.as_str().is_some_and(str::is_empty));
+        if needs_local_time
+            && let Some(date_str) = meta_obj.get("date_utc").and_then(Value::as_str)
+            && let Ok(parsed) = DateTime::parse_from_rfc3339(date_str)
+        {
+            let derived = parsed
+                .with_timezone(&Utc)
+                .with_timezone(&Local)
+                .to_rfc3339_opts(SecondsFormat::Secs, true);
+            meta_obj.insert(String::from("local_time"), Value::String(derived));
+            return true;
+        }
+        false
+    }
+
     fn normalize_missing_local_time(meta_value: &mut Value) {
         if let Some(meta_obj) = meta_value.as_object_mut() {
-            let needs_local_time = meta_obj
-                .get("local_time")
-                .is_none_or(|val| val.is_null() || val.as_str().is_some_and(str::is_empty));
-            if needs_local_time
-                && let Some(date_str) = meta_obj.get("date_utc").and_then(Value::as_str)
-                && let Ok(parsed) = DateTime::parse_from_rfc3339(date_str)
-            {
-                let derived = parsed
-                    .with_timezone(&Utc)
-                    .with_timezone(&Local)
-                    .to_rfc3339_opts(SecondsFormat::Secs, true);
-                meta_obj.insert(String::from("local_time"), Value::String(derived));
-            }
+            let _ = Self::normalize_missing_local_time_obj(meta_obj);
         }
     }
 

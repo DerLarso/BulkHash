@@ -598,6 +598,7 @@ impl ScanManager {
                     )?;
                 }
                 Err(err) => {
+                    control.record_file_discovered(0);
                     control.record_file_failed();
                     let dir_str = current_dir.to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
@@ -633,6 +634,7 @@ impl ScanManager {
             let entry = match entry_result {
                 Ok(entry) => entry,
                 Err(err) => {
+                    control.record_file_discovered(0);
                     control.record_file_failed();
                     let parent_str = parent_dir.to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
@@ -646,6 +648,7 @@ impl ScanManager {
             let file_type = match entry.file_type() {
                 Ok(ft) => ft,
                 Err(err) => {
+                    control.record_file_discovered(0);
                     control.record_file_failed();
                     let entry_str = entry.path().to_string_lossy().into_owned();
                     discovered.errors.push(FileInfo::new(
@@ -698,8 +701,13 @@ impl ScanManager {
             };
 
             if is_dir {
+                let dir_path = entry.path();
+                #[cfg(target_os = "linux")]
+                if Self::is_excluded_linux_pseudo_fs(&dir_path) {
+                    continue;
+                }
                 dir_stack.push((
-                    entry.path(),
+                    dir_path,
                     if has_ignore_rules { parent_depth } else { 0 },
                     name_cow.map_or_else(String::new, Cow::into_owned),
                     parent_scope.child_scope(&os_name),
@@ -714,6 +722,7 @@ impl ScanManager {
                 match entry.metadata() {
                     Ok(meta) => meta,
                     Err(err) => {
+                        control.record_file_discovered(0);
                         control.record_file_failed();
                         let entry_str = entry_path.to_string_lossy().into_owned();
                         discovered.errors.push(FileInfo::new(
@@ -755,6 +764,7 @@ impl ScanManager {
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(err) => {
+                control.record_file_discovered(0);
                 control.record_file_failed();
                 let entry_str = entry.path().to_string_lossy().into_owned();
                 discovered.errors.push(FileInfo::new(

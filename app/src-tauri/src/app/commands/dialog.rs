@@ -993,7 +993,7 @@ fn resolve_reveal_target(
                     "relative_path resolves outside base path",
                 )));
             }
-            return Ok((target, false));
+            return Ok((canon_target, false));
         }
 
         // Fall back to the nearest existing parent directory within `base`.
@@ -1008,7 +1008,7 @@ fn resolve_reveal_target(
                         "relative_path resolves outside base path",
                     )));
                 }
-                return Ok((parent.to_path_buf(), true));
+                return Ok((canon_parent, true));
             }
             if parent == base {
                 break;
@@ -1016,8 +1016,8 @@ fn resolve_reveal_target(
             cursor = parent.parent();
         }
 
-        if base.is_dir() {
-            return Ok((base, true));
+        if canon_base.is_dir() {
+            return Ok((canon_base, true));
         }
         return Err(BulkHashError::PathNotFound(target_display));
     }
@@ -1028,7 +1028,9 @@ fn resolve_reveal_target(
     if !exists {
         return Err(BulkHashError::PathNotFound(base_validated));
     }
-    Ok((base, false))
+    let canon_base = std::fs::canonicalize(&base)
+        .map_err(|err| BulkHashError::from_io(err, base_validated))?;
+    Ok((canon_base, false))
 }
 
 /// Reveals a saved file or directory in the operating system's native file manager
@@ -1328,24 +1330,27 @@ mod tests {
         let root_str = dir.path().to_string_lossy().into_owned();
         let file_str = file.to_string_lossy().into_owned();
 
+        let canon_file = fs::canonicalize(&file).expect("canonicalize file");
+        let canon_sub_dir = fs::canonicalize(&sub_dir).expect("canonicalize sub_dir");
+
         // Direct existing file
         let (direct_path, direct_fallback) =
             resolve_reveal_target(&file_str, None).expect("resolve direct file");
-        assert_eq!(direct_path, file);
+        assert_eq!(direct_path, canon_file);
         assert!(!direct_fallback);
 
         // Existing nested relative path
         let (nested_path, nested_fallback) =
             resolve_reveal_target(&root_str, Some("src/nested/engine.dll"))
                 .expect("resolve nested file");
-        assert_eq!(nested_path, file);
+        assert_eq!(nested_path, canon_file);
         assert!(!nested_fallback);
 
         // Missing file inside existing nested directory falls back to nearest parent dir
         let (fallback_path, used_fallback) =
             resolve_reveal_target(&root_str, Some("src/nested/deleted.dll"))
                 .expect("fallback to existing parent");
-        assert_eq!(fallback_path, sub_dir);
+        assert_eq!(fallback_path, canon_sub_dir);
         assert!(used_fallback);
 
         // Path traversal in relative_path is rejected

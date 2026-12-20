@@ -37,7 +37,13 @@ use tauri::ipc::{InvokeResponseBody, Response};
 /// Returns [`BulkHashError`] if the path is invalid, missing, not a `.hashed` ZIP archive, or
 /// has corrupted `meta.json` / compression metadata.
 #[tauri::command]
-pub async fn inspect_snapshot(path: String) -> Result<SnapshotInspectionResponse, BulkHashError> {
+pub async fn inspect_snapshot(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<SnapshotInspectionResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
     let _ = validate_non_empty_path(&path, "path")?;
     let target_path = path;
 

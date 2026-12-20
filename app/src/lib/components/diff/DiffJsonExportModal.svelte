@@ -190,7 +190,7 @@
       workspace.notify({
         tone: "danger",
         title: i18n.t("diff.export.copyErrorTitle"),
-        message: i18n.t("diff.export.copyErrorTitle"),
+        message: i18n.t("diff.export.copyErrorMessage"),
       });
       return;
     }

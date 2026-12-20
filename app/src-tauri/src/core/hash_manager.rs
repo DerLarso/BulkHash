@@ -593,7 +593,7 @@ where
     let next_idx = AtomicUsize::new(0);
 
     // Spawn one stealable worker task per pool thread; each worker lazily allocates a single
-    // reusable 64 KiB read buffer and pulls the next available index dynamically so LPT
+    // reusable 256 KiB read buffer and pulls the next available index dynamically so LPT
     // largest-first scheduling actually keeps every core busy on mixed file sizes.
     let worker_chunks: Vec<Vec<(usize, FileInfo)>> = (0..worker_count)
         .into_par_iter()
@@ -865,6 +865,11 @@ fn hash_file_info_with_buffer(
     let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, true) {
         Ok(opened) => opened,
         Err(err) => {
+            if let Ok(meta) = fs::symlink_metadata(path_ref)
+                && meta.is_file()
+            {
+                control.record_bytes_skipped(meta.len());
+            }
             control.record_file_failed();
             return Ok(FileInfo::new(path_display, Err(err)));
         }

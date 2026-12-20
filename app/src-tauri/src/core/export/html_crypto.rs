@@ -299,6 +299,11 @@ pub fn decrypt_html_payload(
     let ciphertext = BASE64_STANDARD.decode(&envelope.ct).map_err(|err| {
         BulkHashError::DecryptionFailed(format!("invalid base64 ciphertext: {err}"))
     })?;
+    if ciphertext.len() < 16 {
+        return Err(BulkHashError::DecryptionFailed(String::from(
+            "ciphertext is shorter than the 16-byte AES-GCM authentication tag",
+        )));
+    }
 
     let key = derive_pbkdf2_hmac_sha256_key(password.as_bytes(), &salt, envelope.iter)?;
     let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|err| {
