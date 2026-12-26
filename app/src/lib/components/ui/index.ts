@@ -11,5 +11,6 @@ export { default as RevealInExplorerButton } from "./RevealInExplorerButton.svel
 export { default as SectionHeader } from "./SectionHeader.svelte";
 export { default as SnapshotMetadataCard } from "./SnapshotMetadataCard.svelte";
 export { default as SnapshotOpenHost } from "./SnapshotOpenHost.svelte";
+export { default as ThemeSelector } from "./ThemeSelector.svelte";
 export { default as ThemeSwitcher } from "./ThemeSwitcher.svelte";
 export { default as ToastHost } from "./ToastHost.svelte";

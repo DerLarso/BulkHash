@@ -16,6 +16,7 @@
     LanguageSwitcher,
     RevealInExplorerButton,
     SectionHeader,
+    ThemeSelector,
     ThemeSwitcher,
   } from "../ui";
 
@@ -393,6 +394,14 @@
           <div class="setting-control">
             <ThemeSwitcher />
           </div>
+        </div>
+
+        <div class="setting-row is-stacked">
+          <div class="setting-copy">
+            <span class="setting-label">{i18n.t("settings.appearanceCard.themePresetsLabel")}</span>
+            <p class="setting-hint">{i18n.t("settings.appearanceCard.themePresetsHint")}</p>
+          </div>
+          <ThemeSelector />
         </div>
 
         <div class="setting-row">
@@ -1340,7 +1349,7 @@
   }
 
   .toggle-switch.is-on .toggle-thumb {
-    background-color: #ffffff;
+    background-color: var(--text-inverse);
     transform: translateX(18px);
   }
 

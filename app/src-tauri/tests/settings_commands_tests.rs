@@ -123,6 +123,8 @@ fn settings_update_persists_and_reloads_across_restarts() {
             Some(settings_file.to_string_lossy().as_ref())
         );
         assert_eq!(info.settings.default_algorithm, HashAlgorithm::Blake3);
+        assert_eq!(info.settings.light_theme, "default-light");
+        assert_eq!(info.settings.dark_theme, "catppuccin-mocha");
 
         let updated: AppSettings = invoke_ipc(
             &app,
@@ -141,6 +143,8 @@ fn settings_update_persists_and_reloads_across_restarts() {
                     "default_ignore_case_insensitive": true,
                     "default_save_directory": tmp.path().to_string_lossy(),
                     "theme": "dark",
+                    "light_theme": "catppuccin-latte",
+                    "dark_theme": "nord-dark",
                     "locale": "de",
                     "custom_titlebar_enabled": false,
                     "sound_effects_enabled": true,
@@ -164,6 +168,8 @@ fn settings_update_persists_and_reloads_across_restarts() {
         );
         assert_eq!(updated.default_thread_count, Some(4));
         assert_eq!(updated.theme, ThemeMode::Dark);
+        assert_eq!(updated.light_theme, "catppuccin-latte");
+        assert_eq!(updated.dark_theme, "nord-dark");
         assert_eq!(updated.locale, AppLocale::De);
         assert!(!updated.custom_titlebar_enabled);
         assert!(updated.sound_effects_enabled);
@@ -231,6 +237,8 @@ fn settings_update_persists_and_reloads_across_restarts() {
             );
             assert_eq!(reloaded.default_thread_count, None);
             assert_eq!(reloaded.theme, ThemeMode::Dark);
+            assert_eq!(reloaded.light_theme, "catppuccin-latte");
+            assert_eq!(reloaded.dark_theme, "nord-dark");
             assert_eq!(reloaded.locale, AppLocale::De);
             assert_eq!(
                 reloaded.default_ignore_patterns,
@@ -275,6 +283,18 @@ fn settings_validation_rejects_invalid_paths_and_ignore_patterns() {
     )
     .expect_err("invalid ignore pattern must fail");
     assert_eq!(pattern_err["kind"], "InvalidIgnorePattern");
+
+    let theme_err = invoke_ipc::<AppSettings>(
+        &app,
+        "update_settings",
+        json!({
+            "request": {
+                "dark_theme": "../invalid theme!"
+            }
+        }),
+    )
+    .expect_err("invalid theme id must fail");
+    assert_eq!(theme_err["kind"], "InvalidArgument");
 }
 
 #[test]
@@ -289,7 +309,9 @@ fn reset_and_reload_settings_commands_work() {
         json!({
             "request": {
                 "default_algorithm": "Md5",
-                "theme": "light"
+                "theme": "light",
+                "light_theme": "rose-pine-dawn",
+                "dark_theme": "midnight-slate"
             }
         }),
     )
@@ -319,6 +341,8 @@ fn reset_and_reload_settings_commands_work() {
     .expect("reset_settings preserve_recent_files");
     assert_eq!(reset_keep.default_algorithm, HashAlgorithm::Blake3);
     assert_eq!(reset_keep.theme, ThemeMode::System);
+    assert_eq!(reset_keep.light_theme, "default-light");
+    assert_eq!(reset_keep.dark_theme, "catppuccin-mocha");
     assert_eq!(reset_keep.recent_files.len(), 1);
 
     // Edit settings.json externally and reload

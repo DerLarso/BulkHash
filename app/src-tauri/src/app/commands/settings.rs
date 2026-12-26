@@ -12,6 +12,7 @@ use crate::app::{
     settings::{
         AppSettings, RecentFileEntry, SETTINGS_CHANGED_EVENT, clamp_max_recent_files,
         normalize_thread_count, validate_default_ignore_patterns, validate_optional_settings_path,
+        validate_theme_id,
     },
     state::AppState,
 };
@@ -98,6 +99,12 @@ pub async fn update_settings<R: tauri::Runtime>(
             }
             if let Some(theme) = request.theme {
                 current.theme = theme;
+            }
+            if let Some(light_theme) = request.light_theme {
+                current.light_theme = validate_theme_id(&light_theme, "light_theme")?;
+            }
+            if let Some(dark_theme) = request.dark_theme {
+                current.dark_theme = validate_theme_id(&dark_theme, "dark_theme")?;
             }
             if let Some(locale) = request.locale {
                 current.locale = locale;

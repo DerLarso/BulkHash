@@ -1422,13 +1422,14 @@
     width: 16px;
     height: 16px;
     border-radius: var(--radius-full);
-    background-color: #ffffff;
+    background-color: var(--bg-surface);
     box-shadow: var(--shadow-xs);
     transform: translateX(0);
     transition: transform var(--transition-fast);
   }
 
   .switch.is-on .switch-thumb {
+    background-color: var(--text-inverse);
     transform: translateX(16px);
   }
 

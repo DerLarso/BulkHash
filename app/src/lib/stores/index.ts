@@ -34,6 +34,7 @@ export {
   ThemeStore,
   isThemeMode,
   resolveThemeMode,
+  type ThemeSettingsSyncPayload,
 } from "./theme.svelte";
 export {
   WorkspaceStore,

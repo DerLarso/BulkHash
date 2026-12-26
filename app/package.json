@@ -10,6 +10,7 @@
     "#lib/i18n": "./src/lib/i18n/index.ts",
     "#lib/shortcuts": "./src/lib/shortcuts/index.ts",
     "#lib/stores": "./src/lib/stores/index.ts",
+    "#lib/themes": "./src/lib/themes/index.ts",
     "#lib/types": "./src/lib/types/index.ts",
     "#lib/*": "./src/lib/*"
   },

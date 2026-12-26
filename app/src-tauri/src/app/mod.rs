@@ -41,12 +41,13 @@ pub use notifications::{
     is_app_in_background, notify_scan_outcome,
 };
 pub use settings::{
-    AppLocale, AppSettings, CURRENT_SETTINGS_SCHEMA_VERSION, DEFAULT_MAX_RECENT_FILES,
-    DiffViewMode, MAX_DEFAULT_IGNORE_PATTERNS, MAX_DEFAULT_THREAD_COUNT, MAX_IGNORE_PATTERN_LEN,
-    MAX_RECENT_FILES_LIMIT, MAX_RECENT_LABEL_LEN, RecentEntryKind, RecentFileEntry,
-    SETTINGS_CHANGED_EVENT, SETTINGS_FILE_NAME, SettingsLoadOutcome, ThemeMode,
-    clamp_max_recent_files, load_settings_from_path, normalize_thread_count, save_settings_to_path,
-    validate_default_ignore_patterns, validate_optional_settings_path,
+    AppLocale, AppSettings, CURRENT_SETTINGS_SCHEMA_VERSION, DEFAULT_DARK_THEME_ID,
+    DEFAULT_LIGHT_THEME_ID, DEFAULT_MAX_RECENT_FILES, DiffViewMode, MAX_DEFAULT_IGNORE_PATTERNS,
+    MAX_DEFAULT_THREAD_COUNT, MAX_IGNORE_PATTERN_LEN, MAX_RECENT_FILES_LIMIT, MAX_RECENT_LABEL_LEN,
+    MAX_THEME_ID_LEN, RecentEntryKind, RecentFileEntry, SETTINGS_CHANGED_EVENT, SETTINGS_FILE_NAME,
+    SettingsLoadOutcome, ThemeMode, clamp_max_recent_files, load_settings_from_path,
+    normalize_thread_count, save_settings_to_path, validate_default_ignore_patterns,
+    validate_optional_settings_path, validate_theme_id,
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,
@@ -361,17 +362,32 @@ pub fn run_app() -> Result<(), BulkHashError> {
 /// Setting `decorations` at builder time (with `"create": false` in `tauri.conf.json`) avoids
 /// calling `set_decorations(...)` on an already-realized GTK3 window, which otherwise triggers
 /// `gtk_window_set_titlebar() called on a realized window` and breaks native titlebars on Linux.
-fn startup_window_background(theme: ThemeMode) -> tauri::window::Color {
-    match theme {
-        ThemeMode::Light => tauri::window::Color(0xf6, 0xf7, 0xf9, 0xff),
-        ThemeMode::Dark | ThemeMode::System => tauri::window::Color(0x0f, 0x12, 0x17, 0xff),
+fn startup_canvas_color(theme_id: &str, dark_fallback: bool) -> tauri::window::Color {
+    match theme_id {
+        "default-light" => tauri::window::Color(0xf6, 0xf7, 0xf9, 0xff),
+        "catppuccin-latte" => tauri::window::Color(0xe6, 0xe9, 0xef, 0xff),
+        "nord-light" => tauri::window::Color(0xe5, 0xe9, 0xf0, 0xff),
+        "rose-pine-dawn" => tauri::window::Color(0xfa, 0xf4, 0xed, 0xff),
+        "catppuccin-mocha" => tauri::window::Color(0x18, 0x18, 0x25, 0xff),
+        "catppuccin-macchiato" => tauri::window::Color(0x1e, 0x20, 0x30, 0xff),
+        "midnight-slate" => tauri::window::Color(0x0f, 0x12, 0x17, 0xff),
+        "nord-dark" => tauri::window::Color(0x24, 0x29, 0x33, 0xff),
+        _ if dark_fallback => tauri::window::Color(0x18, 0x18, 0x25, 0xff),
+        _ => tauri::window::Color(0xf6, 0xf7, 0xf9, 0xff),
+    }
+}
+
+fn startup_window_background(settings: &AppSettings) -> tauri::window::Color {
+    match settings.theme {
+        ThemeMode::Light => startup_canvas_color(&settings.light_theme, false),
+        ThemeMode::Dark | ThemeMode::System => startup_canvas_color(&settings.dark_theme, true),
     }
 }
 
 fn create_main_window<R: tauri::Runtime>(
     app: &tauri::App<R>,
     custom_titlebar_active: bool,
-    theme: ThemeMode,
+    settings: &AppSettings,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let Some(mut window_config) = app
         .config()
@@ -389,7 +405,7 @@ fn create_main_window<R: tauri::Runtime>(
     window_config.browser_accelerator_keys = false;
 
     let builder = tauri::WebviewWindowBuilder::from_config(app, &window_config)?
-        .background_color(startup_window_background(theme));
+        .background_color(startup_window_background(settings));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.decorations(!custom_titlebar_active).visible(false);
     let window = builder.build()?;
@@ -452,7 +468,7 @@ fn setup_app<R: tauri::Runtime>(
     state.set_custom_titlebar_active(custom_titlebar_active);
     state.mark_initialized(identity, directories);
     if options.ensure_base_directories && app.get_webview_window(MAIN_WINDOW_LABEL).is_none() {
-        create_main_window(app, custom_titlebar_active, loaded_settings.theme)?;
+        create_main_window(app, custom_titlebar_active, &loaded_settings)?;
     }
     notifications::register_notification_action_handler(app);
 

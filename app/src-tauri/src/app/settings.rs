@@ -41,6 +41,15 @@ pub const MAX_IGNORE_PATTERN_LEN: usize = 512;
 /// Maximum character length of a recent entry label.
 pub const MAX_RECENT_LABEL_LEN: usize = 256;
 
+/// Default light mode theme preset identifier.
+pub const DEFAULT_LIGHT_THEME_ID: &str = "default-light";
+
+/// Default dark mode theme preset identifier (Catppuccin Mocha).
+pub const DEFAULT_DARK_THEME_ID: &str = "catppuccin-mocha";
+
+/// Maximum character length of a theme preset identifier.
+pub const MAX_THEME_ID_LEN: usize = 64;
+
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 const fn default_schema_version() -> u32 {
@@ -53,6 +62,14 @@ const fn default_max_recent_files() -> usize {
 
 const fn default_custom_titlebar_enabled() -> bool {
     true
+}
+
+fn default_light_theme() -> String {
+    String::from(DEFAULT_LIGHT_THEME_ID)
+}
+
+fn default_dark_theme() -> String {
+    String::from(DEFAULT_DARK_THEME_ID)
 }
 
 /// Preferred UI color theme persisted in user settings.
@@ -226,6 +243,12 @@ pub struct AppSettings {
     /// Preferred UI color theme (`system`, `light`, `dark`).
     #[serde(default)]
     pub theme: ThemeMode,
+    /// Selected light-mode theme preset identifier (e.g. `"default-light"`, `"catppuccin-latte"`).
+    #[serde(default = "default_light_theme")]
+    pub light_theme: String,
+    /// Selected dark-mode theme preset identifier (e.g. `"catppuccin-mocha"`, `"nord-dark"`).
+    #[serde(default = "default_dark_theme")]
+    pub dark_theme: String,
     /// Preferred UI language (`en`, `de`).
     #[serde(default)]
     pub locale: AppLocale,
@@ -269,6 +292,8 @@ impl Default for AppSettings {
             default_save_directory: None,
             default_scan_directory: None,
             theme: ThemeMode::System,
+            light_theme: default_light_theme(),
+            dark_theme: default_dark_theme(),
             locale: AppLocale::En,
             custom_titlebar_enabled: default_custom_titlebar_enabled(),
             sound_effects_enabled: false,
@@ -291,6 +316,8 @@ impl AppSettings {
         self.schema_version = CURRENT_SETTINGS_SCHEMA_VERSION;
         self.default_thread_count = normalize_thread_count(self.default_thread_count);
         self.max_recent_files = clamp_max_recent_files(self.max_recent_files);
+        self.light_theme = sanitize_theme_id_lossy(&self.light_theme, DEFAULT_LIGHT_THEME_ID);
+        self.dark_theme = sanitize_theme_id_lossy(&self.dark_theme, DEFAULT_DARK_THEME_ID);
         self.notifications.min_duration_ms =
             clamp_notification_min_duration_ms(self.notifications.min_duration_ms);
 
@@ -520,6 +547,42 @@ pub const fn clamp_max_recent_files(limit: usize) -> usize {
     }
 }
 
+/// Validates and normalizes a theme preset identifier (`a-z`, `0-9`, `-`, `_`, max
+/// [`MAX_THEME_ID_LEN`] characters, starting with an ASCII letter or digit).
+///
+/// # Errors
+///
+/// Returns [`BulkHashError::InvalidArgument`] if the identifier is empty, too long, or contains
+/// disallowed characters.
+pub fn validate_theme_id(raw: &str, field_name: &str) -> Result<String, BulkHashError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' must not be empty"
+        )));
+    }
+    if trimmed.len() > MAX_THEME_ID_LEN {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' exceeds maximum length of {MAX_THEME_ID_LEN} characters"
+        )));
+    }
+    let normalized = trimmed.to_ascii_lowercase();
+    let mut bytes = normalized.bytes();
+    let Some(first) = bytes.next() else {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' must not be empty"
+        )));
+    };
+    let valid_first = first.is_ascii_lowercase() || first.is_ascii_digit();
+    let valid_rest = bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if !valid_first || !valid_rest {
+        return Err(BulkHashError::InvalidArgument(format!(
+            "'{field_name}' must start with an ASCII letter or digit and only contain lowercase letters, digits, '-' or '_'"
+        )));
+    }
+    Ok(normalized)
+}
+
 /// Validates and normalizes an optional directory path for settings (`None` or empty/whitespace
 /// clears the setting; rejects NUL bytes and `..` traversal segments).
 ///
@@ -734,6 +797,11 @@ fn sanitize_optional_path_lossy(raw: Option<String>) -> Option<String> {
         .flatten()
 }
 
+fn sanitize_theme_id_lossy(raw: &str, fallback: &str) -> String {
+    validate_theme_id(raw, "theme")
+        .unwrap_or_else(|_| String::from(fallback))
+}
+
 fn infer_label_from_path(path: &str) -> Option<String> {
     let name = Path::new(path)
         .file_name()
@@ -818,6 +886,8 @@ mod tests {
             default_save_directory: Some(String::from("/tmp/snapshots")),
             default_scan_directory: Some(String::from("/tmp/projects")),
             theme: ThemeMode::Dark,
+            light_theme: String::from("catppuccin-latte"),
+            dark_theme: String::from("nord-dark"),
             locale: AppLocale::De,
             sound_effects_enabled: true,
             onboarding_completed: true,
@@ -916,7 +986,21 @@ mod tests {
         parsed.normalize();
         assert_eq!(parsed.default_algorithm, HashAlgorithm::Sha512);
         assert_eq!(parsed.theme, ThemeMode::Dark);
+        assert_eq!(parsed.light_theme, DEFAULT_LIGHT_THEME_ID);
+        assert_eq!(parsed.dark_theme, DEFAULT_DARK_THEME_ID);
         assert_eq!(parsed.schema_version, CURRENT_SETTINGS_SCHEMA_VERSION);
         assert_eq!(parsed.max_recent_files, DEFAULT_MAX_RECENT_FILES);
+    }
+
+    #[test]
+    fn invalid_theme_ids_fall_back_to_defaults_on_normalize() {
+        let mut settings = AppSettings {
+            light_theme: String::from("   "),
+            dark_theme: String::from("../escape"),
+            ..AppSettings::default()
+        };
+        settings.normalize();
+        assert_eq!(settings.light_theme, DEFAULT_LIGHT_THEME_ID);
+        assert_eq!(settings.dark_theme, DEFAULT_DARK_THEME_ID);
     }
 }

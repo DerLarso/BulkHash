@@ -29,6 +29,8 @@
   const { app, i18n, settings, shortcuts, theme } = stores;
 
   let lastSyncedSettingsTheme: ThemeMode | null = null;
+  let lastSyncedLightTheme: string | null = null;
+  let lastSyncedDarkTheme: string | null = null;
   let lastSyncedSettingsLocale: AppLocale | null = null;
 
   const activeSection = $derived(resolveSectionFromPath(page.url.pathname));
@@ -43,10 +45,22 @@
   });
 
   $effect(() => {
-    const remoteTheme = settings.settings?.theme;
-    if (remoteTheme && remoteTheme !== lastSyncedSettingsTheme) {
-      lastSyncedSettingsTheme = remoteTheme;
-      theme.syncFromSettings(remoteTheme);
+    const remoteSettings = settings.settings;
+    if (!remoteSettings) {
+      return;
+    }
+    const themeChanged = remoteSettings.theme !== lastSyncedSettingsTheme;
+    const lightChanged = remoteSettings.light_theme !== lastSyncedLightTheme;
+    const darkChanged = remoteSettings.dark_theme !== lastSyncedDarkTheme;
+    if (themeChanged || lightChanged || darkChanged) {
+      lastSyncedSettingsTheme = remoteSettings.theme;
+      lastSyncedLightTheme = remoteSettings.light_theme;
+      lastSyncedDarkTheme = remoteSettings.dark_theme;
+      theme.syncFromSettings({
+        theme: remoteSettings.theme,
+        light_theme: remoteSettings.light_theme,
+        dark_theme: remoteSettings.dark_theme,
+      });
     }
   });
 

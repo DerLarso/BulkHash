@@ -110,6 +110,12 @@ export class SettingsStore {
       if (changes.theme !== undefined) {
         next.theme = changes.theme;
       }
+      if (changes.light_theme !== undefined) {
+        next.light_theme = changes.light_theme;
+      }
+      if (changes.dark_theme !== undefined) {
+        next.dark_theme = changes.dark_theme;
+      }
       if (changes.locale !== undefined) {
         next.locale = changes.locale;
       }

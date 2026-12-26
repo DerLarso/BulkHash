@@ -49,6 +49,28 @@ export const en = {
   "theme.compactTitle": "Theme: {mode} – Click to switch",
   "theme.compactSystemTitle": "Theme: System ({resolved}) – Click to switch",
   "theme.saveErrorTitle": "Could not save theme",
+  "theme.lightGroupLabel": "Light mode theme",
+  "theme.darkGroupLabel": "Dark mode theme",
+  "theme.activeNowBadge": "Active",
+  "theme.defaultBadge": "Default",
+  "theme.switchToLight": "Switch to Light",
+  "theme.switchToDark": "Switch to Dark",
+  "theme.presets.defaultLight.name": "BulkHash Light",
+  "theme.presets.defaultLight.description": "Crisp neutral surfaces with classic cobalt blue accents",
+  "theme.presets.catppuccinLatte.name": "Catppuccin Latte",
+  "theme.presets.catppuccinLatte.description": "Soothing pastel daylight palette with Mauve accents",
+  "theme.presets.nordLight.name": "Nord Light",
+  "theme.presets.nordLight.description": "Cool arctic Snow Storm surfaces with Frost accents",
+  "theme.presets.rosePineDawn.name": "Rosé Pine Dawn",
+  "theme.presets.rosePineDawn.description": "Warm cream surfaces with muted pine and plum accents",
+  "theme.presets.catppuccinMocha.name": "Catppuccin Mocha",
+  "theme.presets.catppuccinMocha.description": "Rich dark pastel palette with Catppuccin Mauve accents",
+  "theme.presets.catppuccinMacchiato.name": "Catppuccin Macchiato",
+  "theme.presets.catppuccinMacchiato.description": "Medium-dark Catppuccin surfaces with soft Blue accents",
+  "theme.presets.midnightSlate.name": "Midnight Slate",
+  "theme.presets.midnightSlate.description": "Deep obsidian slate surfaces with classic blue accents",
+  "theme.presets.nordDark.name": "Nord Polar",
+  "theme.presets.nordDark.description": "Arctic Polar Night surfaces with calm cyan Frost accents",
 
   // Language switcher
   "language.label": "Language",
@@ -864,6 +886,9 @@ export const en = {
   "settings.appearanceCard.themeLabel": "Color theme",
   "settings.appearanceCard.themeHint":
     "Follow your operating system preference or pick Light / Dark manually.",
+  "settings.appearanceCard.themePresetsLabel": "Theme presets",
+  "settings.appearanceCard.themePresetsHint":
+    "Choose separate themes for Light and Dark mode. Only colors and typography change while layout stays identical.",
   "settings.appearanceCard.languageLabel": "Interface language",
   "settings.appearanceCard.languageHint":
     "Applies to the desktop UI as well as OS desktop notifications.",

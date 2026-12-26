@@ -49,6 +49,8 @@ export interface AppSettings {
   default_save_directory?: string | null;
   default_scan_directory?: string | null;
   theme: ThemeMode;
+  light_theme: string;
+  dark_theme: string;
   locale: AppLocale;
   custom_titlebar_enabled: boolean;
   sound_effects_enabled: boolean;
@@ -81,6 +83,8 @@ export interface UpdateSettingsRequest {
   /** Pass `null` or `""` to clear; omit to leave unchanged. */
   default_scan_directory?: string | null;
   theme?: ThemeMode;
+  light_theme?: string;
+  dark_theme?: string;
   locale?: AppLocale;
   custom_titlebar_enabled?: boolean;
   sound_effects_enabled?: boolean;
@@ -189,6 +193,12 @@ export async function updateSettings(patch: UpdateSettingsRequest): Promise<AppS
   }
   if (patch.theme !== undefined) {
     request.theme = patch.theme;
+  }
+  if (patch.light_theme !== undefined) {
+    request.light_theme = patch.light_theme;
+  }
+  if (patch.dark_theme !== undefined) {
+    request.dark_theme = patch.dark_theme;
   }
   if (patch.locale !== undefined) {
     request.locale = patch.locale;

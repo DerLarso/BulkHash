@@ -51,6 +51,28 @@ export const de: TranslationCatalog = {
   "theme.compactTitle": "Design: {mode} – Klicken zum Wechseln",
   "theme.compactSystemTitle": "Design: System ({resolved}) – Klicken zum Wechseln",
   "theme.saveErrorTitle": "Design konnte nicht gespeichert werden",
+  "theme.lightGroupLabel": "Helles Theme (Light Mode)",
+  "theme.darkGroupLabel": "Dunkles Theme (Dark Mode)",
+  "theme.activeNowBadge": "Aktiv",
+  "theme.defaultBadge": "Standard",
+  "theme.switchToLight": "Hell aktivieren",
+  "theme.switchToDark": "Dunkel aktivieren",
+  "theme.presets.defaultLight.name": "BulkHash Light",
+  "theme.presets.defaultLight.description": "Klare neutrale Flächen mit klassischem Kobaltblau",
+  "theme.presets.catppuccinLatte.name": "Catppuccin Latte",
+  "theme.presets.catppuccinLatte.description": "Sanfte helle Pastelltöne mit Catppuccin-Mauve-Akzent",
+  "theme.presets.nordLight.name": "Nord Light",
+  "theme.presets.nordLight.description": "Kühle arktische Snow-Storm-Flächen mit Frost-Akzenten",
+  "theme.presets.rosePineDawn.name": "Rosé Pine Dawn",
+  "theme.presets.rosePineDawn.description": "Warme Pergamenttöne mit gedämpften Pine-Akzenten",
+  "theme.presets.catppuccinMocha.name": "Catppuccin Mocha",
+  "theme.presets.catppuccinMocha.description": "Dunkle Pastell-Palette mit Catppuccin-Mauve-Akzent",
+  "theme.presets.catppuccinMacchiato.name": "Catppuccin Macchiato",
+  "theme.presets.catppuccinMacchiato.description": "Mittel-dunkle Catppuccin-Flächen mit sanftem Blau-Akzent",
+  "theme.presets.midnightSlate.name": "Midnight Slate",
+  "theme.presets.midnightSlate.description": "Tiefes dunkles Schiefergrau mit klassischem Blau-Akzent",
+  "theme.presets.nordDark.name": "Nord Polar",
+  "theme.presets.nordDark.description": "Arktisches Polar Night mit ruhigen Cyan-Frost-Akzenten",
 
   // Language switcher
   "language.label": "Sprache",
@@ -870,6 +892,9 @@ export const de: TranslationCatalog = {
   "settings.appearanceCard.themeLabel": "Farbschema",
   "settings.appearanceCard.themeHint":
     "Automatisch am System orientieren oder Hell / Dunkel fest auswählen.",
+  "settings.appearanceCard.themePresetsLabel": "Theme-Auswahl",
+  "settings.appearanceCard.themePresetsHint":
+    "Wähle jeweils ein eigenes Theme für den hellen und dunklen Modus. Nur Farben und Schriftarten ändern sich, das Layout bleibt unverändert.",
   "settings.appearanceCard.languageLabel": "Oberflächensprache",
   "settings.appearanceCard.languageHint":
     "Gilt sowohl für die Benutzeroberfläche als auch für OS-Benachrichtigungen.",
