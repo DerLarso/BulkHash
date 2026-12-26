@@ -77,6 +77,57 @@ export class SettingsStore {
 
   /** Applies a partial patch to `settings.json` and updates reactive state. */
   async patch(changes: UpdateSettingsRequest): Promise<AppSettings | null> {
+    const previous = this.info;
+    if (this.info) {
+      const next: AppSettings = { ...this.info.settings };
+      if (changes.default_algorithm !== undefined) {
+        next.default_algorithm = changes.default_algorithm;
+      }
+      if (typeof changes.default_compression_level === "number") {
+        next.default_compression_level = changes.default_compression_level;
+      }
+      if ("default_thread_count" in changes && changes.default_thread_count !== undefined) {
+        next.default_thread_count =
+          changes.default_thread_count === null || changes.default_thread_count <= 0
+            ? null
+            : Math.round(changes.default_thread_count);
+      }
+      if (changes.default_hidden_filter !== undefined) {
+        next.default_hidden_filter = { ...changes.default_hidden_filter };
+      }
+      if (changes.default_ignore_patterns !== undefined) {
+        next.default_ignore_patterns = [...changes.default_ignore_patterns];
+      }
+      if (changes.default_ignore_case_insensitive !== undefined) {
+        next.default_ignore_case_insensitive = changes.default_ignore_case_insensitive;
+      }
+      if ("default_save_directory" in changes && changes.default_save_directory !== undefined) {
+        next.default_save_directory = changes.default_save_directory || null;
+      }
+      if ("default_scan_directory" in changes && changes.default_scan_directory !== undefined) {
+        next.default_scan_directory = changes.default_scan_directory || null;
+      }
+      if (changes.theme !== undefined) {
+        next.theme = changes.theme;
+      }
+      if (changes.locale !== undefined) {
+        next.locale = changes.locale;
+      }
+      if (changes.custom_titlebar_enabled !== undefined) {
+        next.custom_titlebar_enabled = changes.custom_titlebar_enabled;
+      }
+      if (changes.diff_view_mode !== undefined) {
+        next.diff_view_mode = changes.diff_view_mode;
+      }
+      if (changes.diff_hide_unchanged !== undefined) {
+        next.diff_hide_unchanged = changes.diff_hide_unchanged;
+      }
+      if (changes.max_recent_files !== undefined) {
+        next.max_recent_files = Math.max(0, Math.round(changes.max_recent_files));
+      }
+      this.info = { ...this.info, settings: next };
+    }
+
     this.saving = true;
     this.error = null;
     try {
@@ -84,6 +135,9 @@ export class SettingsStore {
       this.applyExternalUpdate(updated);
       return updated;
     } catch (err) {
+      if (previous) {
+        this.info = previous;
+      }
       this.error = formatIpcError(err);
       return null;
     } finally {
@@ -95,6 +149,20 @@ export class SettingsStore {
   async patchNotifications(
     changes: UpdateNotificationSettingsRequest,
   ): Promise<NotificationSettings | null> {
+    const previous = this.info;
+    if (this.info) {
+      this.info = {
+        ...this.info,
+        settings: {
+          ...this.info.settings,
+          notifications: {
+            ...this.info.settings.notifications,
+            ...changes,
+          },
+        },
+      };
+    }
+
     this.saving = true;
     this.error = null;
     try {
@@ -110,6 +178,9 @@ export class SettingsStore {
       }
       return updatedNotif;
     } catch (err) {
+      if (previous) {
+        this.info = previous;
+      }
       this.error = formatIpcError(err);
       return null;
     } finally {

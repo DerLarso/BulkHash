@@ -842,10 +842,20 @@ export const de: TranslationCatalog = {
   // Settings page
   "settings.title": "Einstellungen",
   "settings.description":
-    "Erscheinungsbild, Oberflächensprache und lokalen Konfigurationsstatus verwalten.",
+    "Erscheinungsbild, Scanner-Standards, Filter, Diff-Verhalten und Desktop-Benachrichtigungen konfigurieren.",
+  "settings.resetAction": "Zurücksetzen",
+  "settings.resetSuccessTitle": "Standardwerte wiederhergestellt",
+  "settings.resetSuccessMessage": "Alle Einstellungen wurden auf die Standardwerte zurückgesetzt.",
+  "settings.saveErrorTitle": "Einstellung konnte nicht gespeichert werden",
+  "settings.categories.ariaLabel": "Einstellungskategorien",
+  "settings.categories.all": "Alle",
+  "settings.categories.appearance": "Design",
+  "settings.categories.scanner": "Scanner",
+  "settings.categories.filters": "Filter",
+  "settings.categories.diff": "Diff & Verlauf",
+  "settings.categories.notifications": "Benachrichtigungen",
   "settings.appearanceCard.title": "Design & Sprache",
-  "settings.appearanceCard.subtitle":
-    "Änderungen werden sofort übernommen und in settings.json gespeichert",
+  "settings.appearanceCard.subtitle": "Änderungen werden sofort übernommen",
   "settings.appearanceCard.themeLabel": "Farbschema",
   "settings.appearanceCard.themeHint":
     "Automatisch am System orientieren oder Hell / Dunkel fest auswählen.",
@@ -862,15 +872,88 @@ export const de: TranslationCatalog = {
   "titlebar.maximize": "Fenster maximieren",
   "titlebar.restore": "Fenster wiederherstellen",
   "titlebar.close": "Fenster schließen",
-  "settings.storageCard.title": "Konfigurationsdatei",
-  "settings.storageCard.subtitle": "Lokale JSON-Persistenz verwaltet durch das Rust-Backend",
-  "settings.storageCard.status": "Speichermodus",
-  "settings.storageCard.persisted": "settings.json aktiv",
-  "settings.storageCard.inMemory": "In-Memory",
-  "settings.storageCard.path": "Dateipfad",
-  "settings.storageCard.pathUnavailable": "Nicht auf Festplatte gespeichert",
-  "settings.storageCard.defaultCompression": "Standard-Komprimierung",
-  "settings.storageCard.recentCount": "Zuletzt verwendet",
+  "settings.scannerCard.title": "Scanner-Standards",
+  "settings.scannerCard.subtitle": "Standard-Algorithmus, Komprimierung, Threads und Ordner für neue Scans",
+  "settings.scannerCard.algorithmLabel": "Standard-Hash-Algorithmus",
+  "settings.scannerCard.algorithmHint":
+    "Vorausgewählter Algorithmus für Ordner-Scans, Einzeldatei-Hashes und Live-Vergleiche.",
+  "settings.scannerCard.compressionLabel": "Standard-Komprimierungsstufe",
+  "settings.scannerCard.compressionHint":
+    "ZIP-Komprimierung (0 = aus, 9 = maximal) beim Speichern von .hashed-Snapshots.",
+  "settings.scannerCard.compressionOff": "Aus (0)",
+  "settings.scannerCard.compressionFast": "Schnell (1)",
+  "settings.scannerCard.compressionBalanced": "Ausgewogen (6)",
+  "settings.scannerCard.compressionMax": "Maximal (9)",
+  "settings.scannerCard.threadsLabel": "Standard-Worker-Threads",
+  "settings.scannerCard.threadsHint":
+    "Automatisch alle verfügbaren CPU-Threads nutzen oder ein festes Standardlimit setzen.",
+  "settings.scannerCard.threadsAuto": "Auto ({count})",
+  "settings.scannerCard.threadsCustom": "Manuell",
+  "settings.scannerCard.scanDirLabel": "Standard-Scan-Ordner",
+  "settings.scannerCard.scanDirHint":
+    "Startverzeichnis beim Öffnen der Ordnerauswahl für neue Scans.",
+  "settings.scannerCard.saveDirLabel": "Standard-Speicherordner",
+  "settings.scannerCard.saveDirHint":
+    "Standard-Zielordner für neu erstellte .hashed-Snapshot-Archive.",
+  "settings.scannerCard.dirNotSet": "Nicht festgelegt",
+  "settings.scannerCard.browse": "Auswählen…",
+  "settings.scannerCard.clear": "Leeren",
+  "settings.filtersCard.title": "Standard-Scan-Filter",
+  "settings.filtersCard.subtitle": "Versteckte Dateien und gitignore-Ausschlüsse für neue Scans",
+  "settings.filtersCard.dotfilesLabel": "Dotfiles ausschließen",
+  "settings.filtersCard.dotfilesHint":
+    "Dateien und Ordner mit führendem Punkt überspringen (.git, .env, …).",
+  "settings.filtersCard.osHiddenLabel": "OS-versteckte Einträge ausschließen",
+  "settings.filtersCard.osHiddenHint":
+    "Von Windows oder macOS als versteckt markierte Einträge überspringen.",
+  "settings.filtersCard.systemFilesLabel": "System- & Metadaten-Dateien ausschließen",
+  "settings.filtersCard.systemFilesHint":
+    "Thumbs.db, desktop.ini, .DS_Store und ähnliche Metadaten überspringen.",
+  "settings.filtersCard.ignorePatternsLabel": "Standard-Ignoriermuster",
+  "settings.filtersCard.ignorePatternsHint":
+    "Muster im gitignore-Format, die bei neuen Ordner-Scans automatisch gelten.",
+  "settings.filtersCard.ignorePlaceholder": "z. B. *.tmp, node_modules/, dist/",
+  "settings.filtersCard.ignoreAdd": "Hinzufügen",
+  "settings.filtersCard.ignoreEmpty": "Keine Standard-Ignoriermuster festgelegt.",
+  "settings.filtersCard.caseInsensitiveLabel": "Groß-/Kleinschreibung ignorieren",
+  "settings.filtersCard.caseInsensitiveHint":
+    "Standard-Ignoriermuster unabhängig von Groß- und Kleinschreibung anwenden.",
+  "settings.diffCard.title": "Diff & Verlauf",
+  "settings.diffCard.subtitle": "Standardansicht für Vergleiche und Verlauf der letzten Einträge",
+  "settings.diffCard.viewModeLabel": "Standard-Diff-Ansicht",
+  "settings.diffCard.viewModeHint": "Legt fest, wie Snapshot-Vergleiche standardmäßig geöffnet werden.",
+  "settings.diffCard.modeUnified": "Einheitlich",
+  "settings.diffCard.modeSideBySide": "Nebeneinander",
+  "settings.diffCard.hideUnchangedLabel": "Unveränderte Dateien standardmäßig ausblenden",
+  "settings.diffCard.hideUnchangedHint":
+    "Zeigt im Diff-Baum zunächst nur hinzugefügte, geänderte, entfernte und fehlerhafte Einträge.",
+  "settings.diffCard.maxRecentLabel": "Verlaufslimit",
+  "settings.diffCard.maxRecentHint":
+    "Maximale Anzahl nicht angehefteter Einträge unter „Zuletzt verwendet“.",
+  "settings.notificationsCard.title": "Desktop-Benachrichtigungen",
+  "settings.notificationsCard.subtitle": "OS-Benachrichtigungen für abgeschlossene oder fehlgeschlagene Scans",
+  "settings.notificationsCard.enabledLabel": "Desktop-Benachrichtigungen aktivieren",
+  "settings.notificationsCard.enabledHint":
+    "Benachrichtigen, wenn längere Scans oder Vergleiche abgeschlossen sind.",
+  "settings.notificationsCard.onlyUnfocusedLabel": "Nur wenn Fenster im Hintergrund",
+  "settings.notificationsCard.onlyUnfocusedHint":
+    "Keine OS-Benachrichtigungen senden, solange BulkHash bereits im Vordergrund ist.",
+  "settings.notificationsCard.onErrorLabel": "Bei Scan-Fehlern benachrichtigen",
+  "settings.notificationsCard.onErrorHint":
+    "Eine OS-Benachrichtigung senden, falls ein Hintergrund-Scan fehlschlägt.",
+  "settings.notificationsCard.minDurationLabel": "Mindestdauer für Benachrichtigung",
+  "settings.notificationsCard.minDurationHint":
+    "Nur benachrichtigen, wenn ein Scan mindestens so lange lief (in Sekunden).",
+  "settings.notificationsCard.permissionGranted": "Erlaubt",
+  "settings.notificationsCard.permissionDenied": "Vom System blockiert",
+  "settings.notificationsCard.permissionPrompt": "Berechtigung erforderlich",
+  "settings.notificationsCard.requestPermission": "Erlauben",
+  "settings.notificationsCard.testAction": "Test senden",
+  "settings.notificationsCard.testSentTitle": "Testbenachrichtigung gesendet",
+  "settings.notificationsCard.testSentMessage": "Prüfe den Benachrichtigungsbereich deines Systems.",
+  "settings.notificationsCard.testSuppressedTitle": "Benachrichtigung nicht zugestellt",
+  "settings.notificationsCard.testSuppressedMessage":
+    "Das System hat die Testbenachrichtigung unterdrückt ({outcome}).",
 
   // Keyboard shortcuts catalog
   "shortcuts.category.navigation": "Navigation",
