@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import {
     formatNotificationError,
     pickFolder,
@@ -36,22 +35,15 @@
 
   const DURATION_PRESETS_SEC = [0, 5, 15, 30] as const;
 
-  const SETTINGS_CATEGORIES = [
-    "appearance",
-    "scanner",
-    "filters",
-    "diff",
-    "notifications",
-  ] as const;
+  type SettingsCategory =
+    | "all"
+    | "appearance"
+    | "scanner"
+    | "filters"
+    | "diff"
+    | "notifications";
 
-  type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
-
-  let activeCategory = $state<SettingsCategory>("appearance");
-  let isScrolled = $state(false);
-  let stickyHeaderEl = $state<HTMLDivElement | null>(null);
-  let sectionEls: Partial<Record<SettingsCategory, HTMLElement>> = {};
-  let scrollLockTimer: ReturnType<typeof setTimeout> | null = null;
-
+  let activeCategory = $state<SettingsCategory>("all");
   let ignoreInput = $state("");
   let sendingTestNotification = $state(false);
   let pickingDir = $state<"scan" | "save" | null>(null);
@@ -63,103 +55,9 @@
   let draftMaxRecent = $state<number | null>(null);
   let draftMinDurationSec = $state<number | null>(null);
 
-  function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
-    let current = node?.parentElement ?? null;
-    while (current) {
-      const style = getComputedStyle(current);
-      if (
-        style.overflowY === "auto" ||
-        style.overflowY === "scroll" ||
-        style.overflowY === "overlay"
-      ) {
-        return current;
-      }
-      current = current.parentElement;
-    }
-    return null;
+  function showCategory(category: Exclude<SettingsCategory, "all">): boolean {
+    return activeCategory === "all" || activeCategory === category;
   }
-
-  function scrollToCategory(category: SettingsCategory) {
-    activeCategory = category;
-
-    const container = findScrollContainer(stickyHeaderEl);
-    const target = sectionEls[category];
-    if (!container || !target) {
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
-      return;
-    }
-
-    if (scrollLockTimer !== null) {
-      clearTimeout(scrollLockTimer);
-    }
-    scrollLockTimer = setTimeout(() => {
-      scrollLockTimer = null;
-    }, 550);
-
-    if (category === SETTINGS_CATEGORIES[0]) {
-      container.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-
-    const headerHeight = stickyHeaderEl?.getBoundingClientRect().height ?? 0;
-    const containerRect = container.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const top = Math.max(
-      0,
-      targetRect.top - containerRect.top + container.scrollTop - headerHeight - 16,
-    );
-    container.scrollTo({ top, behavior: "smooth" });
-  }
-
-  onMount(() => {
-    const container = findScrollContainer(stickyHeaderEl);
-    if (!container) {
-      return;
-    }
-
-    const updateScrollState = () => {
-      isScrolled = container.scrollTop > 4;
-
-      if (scrollLockTimer !== null) {
-        return;
-      }
-
-      const nearBottom =
-        container.scrollTop + container.clientHeight >= container.scrollHeight - 8;
-      if (nearBottom) {
-        activeCategory = SETTINGS_CATEGORIES[SETTINGS_CATEGORIES.length - 1];
-        return;
-      }
-
-      const headerHeight = stickyHeaderEl?.getBoundingClientRect().height ?? 0;
-      const containerTop = container.getBoundingClientRect().top;
-      const threshold = containerTop + headerHeight + 36;
-
-      let current: SettingsCategory = SETTINGS_CATEGORIES[0];
-      for (const cat of SETTINGS_CATEGORIES) {
-        const el = sectionEls[cat];
-        if (!el) {
-          continue;
-        }
-        if (el.getBoundingClientRect().top <= threshold) {
-          current = cat;
-        } else {
-          break;
-        }
-      }
-      activeCategory = current;
-    };
-
-    updateScrollState();
-    container.addEventListener("scroll", updateScrollState, { passive: true });
-    return () => {
-      container.removeEventListener("scroll", updateScrollState);
-      if (scrollLockTimer !== null) {
-        clearTimeout(scrollLockTimer);
-        scrollLockTimer = null;
-      }
-    };
-  });
 
   const algorithms = $derived(
     app.info?.capabilities.supported_algorithms.length
@@ -397,78 +295,90 @@
   }
 </script>
 
-<div
-  class={["settings-sticky-header", isScrolled && "is-scrolled"]}
-  bind:this={stickyHeaderEl}
->
-  <SectionHeader title={i18n.t("settings.title")} description={i18n.t("settings.description")}>
-    {#snippet actions()}
-      <Button
-        variant="ghost"
-        size="sm"
-        loading={resetting}
-        disabled={resetting}
-        onclick={() => void handleResetDefaults()}
-      >
-        {i18n.t("settings.resetAction")}
-      </Button>
-    {/snippet}
-  </SectionHeader>
+<SectionHeader title={i18n.t("settings.title")} description={i18n.t("settings.description")}>
+  {#snippet actions()}
+    <Button
+      variant="ghost"
+      size="sm"
+      loading={resetting}
+      disabled={resetting}
+      onclick={() => void handleResetDefaults()}
+    >
+      {i18n.t("settings.resetAction")}
+    </Button>
+  {/snippet}
+</SectionHeader>
 
-  <nav
-    class="category-bar"
-    aria-label={i18n.t("settings.categories.ariaLabel")}
+<div
+  class="category-bar"
+  role="tablist"
+  aria-label={i18n.t("settings.categories.ariaLabel")}
+>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeCategory === "all"}
+    class="category-tab"
+    class:is-active={activeCategory === "all"}
+    onclick={() => (activeCategory = "all")}
   >
-    <button
-      type="button"
-      aria-current={activeCategory === "appearance" ? "location" : undefined}
-      class={["category-tab", activeCategory === "appearance" && "is-active"]}
-      onclick={() => scrollToCategory("appearance")}
-    >
-      {i18n.t("settings.categories.appearance")}
-    </button>
-    <button
-      type="button"
-      aria-current={activeCategory === "scanner" ? "location" : undefined}
-      class={["category-tab", activeCategory === "scanner" && "is-active"]}
-      onclick={() => scrollToCategory("scanner")}
-    >
-      {i18n.t("settings.categories.scanner")}
-    </button>
-    <button
-      type="button"
-      aria-current={activeCategory === "filters" ? "location" : undefined}
-      class={["category-tab", activeCategory === "filters" && "is-active"]}
-      onclick={() => scrollToCategory("filters")}
-    >
-      {i18n.t("settings.categories.filters")}
-    </button>
-    <button
-      type="button"
-      aria-current={activeCategory === "diff" ? "location" : undefined}
-      class={["category-tab", activeCategory === "diff" && "is-active"]}
-      onclick={() => scrollToCategory("diff")}
-    >
-      {i18n.t("settings.categories.diff")}
-    </button>
-    <button
-      type="button"
-      aria-current={activeCategory === "notifications" ? "location" : undefined}
-      class={["category-tab", activeCategory === "notifications" && "is-active"]}
-      onclick={() => scrollToCategory("notifications")}
-    >
-      {i18n.t("settings.categories.notifications")}
-    </button>
-  </nav>
+    {i18n.t("settings.categories.all")}
+  </button>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeCategory === "appearance"}
+    class="category-tab"
+    class:is-active={activeCategory === "appearance"}
+    onclick={() => (activeCategory = "appearance")}
+  >
+    {i18n.t("settings.categories.appearance")}
+  </button>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeCategory === "scanner"}
+    class="category-tab"
+    class:is-active={activeCategory === "scanner"}
+    onclick={() => (activeCategory = "scanner")}
+  >
+    {i18n.t("settings.categories.scanner")}
+  </button>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeCategory === "filters"}
+    class="category-tab"
+    class:is-active={activeCategory === "filters"}
+    onclick={() => (activeCategory = "filters")}
+  >
+    {i18n.t("settings.categories.filters")}
+  </button>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeCategory === "diff"}
+    class="category-tab"
+    class:is-active={activeCategory === "diff"}
+    onclick={() => (activeCategory = "diff")}
+  >
+    {i18n.t("settings.categories.diff")}
+  </button>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeCategory === "notifications"}
+    class="category-tab"
+    class:is-active={activeCategory === "notifications"}
+    onclick={() => (activeCategory = "notifications")}
+  >
+    {i18n.t("settings.categories.notifications")}
+  </button>
 </div>
 
 <div class="settings-stack">
-  <section
-    id="settings-appearance"
-    class="category-section"
-    aria-label={i18n.t("settings.categories.appearance")}
-    bind:this={sectionEls.appearance}
-  >
+  {#if showCategory("appearance")}
+    <section class="category-section" aria-label={i18n.t("settings.categories.appearance")}>
       <div class="category-eyebrow">
         <span class="category-tag">{i18n.t("settings.categories.appearance")}</span>
       </div>
@@ -546,14 +456,11 @@
         {/if}
       </div>
     </Card>
-  </section>
+    </section>
+  {/if}
 
-  <section
-    id="settings-scanner"
-    class="category-section"
-    aria-label={i18n.t("settings.categories.scanner")}
-    bind:this={sectionEls.scanner}
-  >
+  {#if showCategory("scanner")}
+    <section class="category-section" aria-label={i18n.t("settings.categories.scanner")}>
       <div class="category-eyebrow">
         <span class="category-tag">{i18n.t("settings.categories.scanner")}</span>
       </div>
@@ -828,14 +735,11 @@
           </div>
         </div>
       </Card>
-  </section>
+    </section>
+  {/if}
 
-  <section
-    id="settings-filters"
-    class="category-section"
-    aria-label={i18n.t("settings.categories.filters")}
-    bind:this={sectionEls.filters}
-  >
+  {#if showCategory("filters")}
+    <section class="category-section" aria-label={i18n.t("settings.categories.filters")}>
       <div class="category-eyebrow">
         <span class="category-tag">{i18n.t("settings.categories.filters")}</span>
       </div>
@@ -1005,14 +909,11 @@
           </div>
         </div>
       </Card>
-  </section>
+    </section>
+  {/if}
 
-  <section
-    id="settings-diff"
-    class="category-section"
-    aria-label={i18n.t("settings.categories.diff")}
-    bind:this={sectionEls.diff}
-  >
+  {#if showCategory("diff")}
+    <section class="category-section" aria-label={i18n.t("settings.categories.diff")}>
       <div class="category-eyebrow">
         <span class="category-tag">{i18n.t("settings.categories.diff")}</span>
       </div>
@@ -1115,14 +1016,11 @@
         </div>
       </div>
     </Card>
-  </section>
+    </section>
+  {/if}
 
-  <section
-    id="settings-notifications"
-    class="category-section"
-    aria-label={i18n.t("settings.categories.notifications")}
-    bind:this={sectionEls.notifications}
-  >
+  {#if showCategory("notifications")}
+    <section class="category-section" aria-label={i18n.t("settings.categories.notifications")}>
       <div class="category-eyebrow">
         <span class="category-tag">{i18n.t("settings.categories.notifications")}</span>
       </div>
@@ -1279,42 +1177,19 @@
         </div>
       </div>
     </Card>
-  </section>
+    </section>
+  {/if}
 </div>
 
 <style>
-  .settings-sticky-header {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    margin: calc(var(--space-5) * -1) calc(clamp(var(--space-5), 2vw, var(--space-8)) * -1)
-      var(--space-5);
-    padding: var(--space-5) clamp(var(--space-5), 2vw, var(--space-8)) var(--space-3);
-    background-color: var(--bg-canvas);
-    border-bottom: 1px solid var(--border-subtle);
-    transition:
-      background-color var(--transition-fast),
-      border-color var(--transition-fast),
-      box-shadow var(--transition-fast);
-  }
-
-  .settings-sticky-header.is-scrolled {
-    background-color: var(--bg-glass);
-    backdrop-filter: var(--blur-glass);
-    -webkit-backdrop-filter: var(--blur-glass);
-    border-bottom-color: var(--border-glass);
-    box-shadow: var(--shadow-sm);
-  }
-
-  .settings-sticky-header :global(.section-header) {
-    margin-bottom: var(--space-3);
-  }
-
   .category-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+    margin-bottom: var(--space-5);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .category-tab {
@@ -1344,23 +1219,20 @@
   }
 
   .settings-stack {
-    display: block;
-    width: 100%;
-    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
   }
 
   .category-section {
-    display: block;
-  }
-
-  .category-section + .category-section {
-    margin-top: var(--space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
 
   .category-eyebrow {
     display: flex;
     align-items: center;
-    margin-bottom: var(--space-2);
   }
 
   .category-tag {
@@ -1373,7 +1245,8 @@
   }
 
   .setting-rows {
-    display: block;
+    display: flex;
+    flex-direction: column;
   }
 
   .setting-row {
@@ -1387,14 +1260,13 @@
   }
 
   .setting-row.is-stacked {
-    display: block;
-  }
-
-  .setting-row.is-stacked > :global(* + *) {
-    margin-top: var(--space-2);
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
   }
 
   .setting-row.is-stacked > .setting-copy {
+    flex: 0 0 auto;
     min-width: 0;
   }
 

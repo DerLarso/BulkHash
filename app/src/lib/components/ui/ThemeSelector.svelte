@@ -282,15 +282,15 @@
 
 <style>
   .theme-selector {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
   }
 
   .theme-group {
-    display: block;
-  }
-
-  .theme-group + .theme-group {
-    margin-top: var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
   }
 
   .group-header {
@@ -299,7 +299,6 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin-bottom: var(--space-2);
   }
 
   .group-title-row {
@@ -354,8 +353,6 @@
   .preset-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    grid-auto-rows: max-content;
-    align-content: start;
     gap: var(--space-3);
   }
 
