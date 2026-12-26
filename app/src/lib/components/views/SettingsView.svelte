@@ -47,6 +47,12 @@
   let pickingDir = $state<"scan" | "save" | null>(null);
   let resetting = $state(false);
 
+  // Live slider draft values for instant readout while dragging; persisted once on release.
+  let draftCompression = $state<number | null>(null);
+  let draftThreads = $state<number | null>(null);
+  let draftMaxRecent = $state<number | null>(null);
+  let draftMinDurationSec = $state<number | null>(null);
+
   function showCategory(category: Exclude<SettingsCategory, "all">): boolean {
     return activeCategory === "all" || activeCategory === category;
   }
@@ -123,6 +129,11 @@
   );
   const minDurationSeconds = $derived(Math.round(notif.min_duration_ms / 1000));
   const notifPermission = $derived(settings.notificationPermission);
+
+  const displayCompression = $derived(draftCompression ?? defaultCompression);
+  const displayCustomThreads = $derived(draftThreads ?? effectiveCustomThreads);
+  const displayMaxRecent = $derived(draftMaxRecent ?? maxRecentFiles);
+  const displayMinDurationSec = $derived(draftMinDurationSec ?? minDurationSeconds);
 
   async function savePatch(
     changes: UpdateSettingsRequest,
@@ -442,20 +453,33 @@
               <p class="setting-hint">{i18n.t("settings.scannerCard.algorithmHint")}</p>
             </div>
             <div class="setting-control">
-              <select
-                id="settings-default-algorithm"
-                class="select-input mono"
-                
-                value={defaultAlgorithm}
-                onchange={(event) => {
-                  const algo = (event.currentTarget as HTMLSelectElement).value as HashAlgorithm;
-                  void savePatch({ default_algorithm: algo });
-                }}
-              >
-                {#each algorithms as algo (algo.id)}
-                  <option value={algo.id}>{algo.name}</option>
-                {/each}
-              </select>
+              <div class="select-wrap">
+                <select
+                  id="settings-default-algorithm"
+                  class="select-input mono"
+                  value={defaultAlgorithm}
+                  onchange={(event) => {
+                    const algo = (event.currentTarget as HTMLSelectElement).value as HashAlgorithm;
+                    void savePatch({ default_algorithm: algo });
+                  }}
+                >
+                  {#each algorithms as algo (algo.id)}
+                    <option value={algo.id}>{algo.name}</option>
+                  {/each}
+                </select>
+                <svg
+                  class="select-chevron"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </div>
             </div>
           </div>
 
@@ -469,36 +493,44 @@
                 <button
                   type="button"
                   class="pill-btn"
-                  class:is-active={defaultCompression === 0}
-                  
-                  onclick={() => void savePatch({ default_compression_level: 0 })}
+                  class:is-active={displayCompression === 0}
+                  onclick={() => {
+                    draftCompression = null;
+                    void savePatch({ default_compression_level: 0 });
+                  }}
                 >
                   {i18n.t("settings.scannerCard.compressionOff")}
                 </button>
                 <button
                   type="button"
                   class="pill-btn"
-                  class:is-active={defaultCompression === 1}
-                  
-                  onclick={() => void savePatch({ default_compression_level: 1 })}
+                  class:is-active={displayCompression === 1}
+                  onclick={() => {
+                    draftCompression = null;
+                    void savePatch({ default_compression_level: 1 });
+                  }}
                 >
                   {i18n.t("settings.scannerCard.compressionFast")}
                 </button>
                 <button
                   type="button"
                   class="pill-btn"
-                  class:is-active={defaultCompression === 6}
-                  
-                  onclick={() => void savePatch({ default_compression_level: 6 })}
+                  class:is-active={displayCompression === 6}
+                  onclick={() => {
+                    draftCompression = null;
+                    void savePatch({ default_compression_level: 6 });
+                  }}
                 >
                   {i18n.t("settings.scannerCard.compressionBalanced")}
                 </button>
                 <button
                   type="button"
                   class="pill-btn"
-                  class:is-active={defaultCompression === 9}
-                  
-                  onclick={() => void savePatch({ default_compression_level: 9 })}
+                  class:is-active={displayCompression === 9}
+                  onclick={() => {
+                    draftCompression = null;
+                    void savePatch({ default_compression_level: 9 });
+                  }}
                 >
                   {i18n.t("settings.scannerCard.compressionMax")}
                 </button>
@@ -512,17 +544,23 @@
                 max="9"
                 step="1"
                 aria-label={i18n.t("settings.scannerCard.compressionLabel")}
-                
-                value={defaultCompression}
+                value={displayCompression}
+                oninput={(event) => {
+                  draftCompression = Math.max(
+                    0,
+                    Math.min(9, Number((event.currentTarget as HTMLInputElement).value)),
+                  );
+                }}
                 onchange={(event) => {
                   const level = Math.max(
                     0,
                     Math.min(9, Number((event.currentTarget as HTMLInputElement).value)),
                   );
+                  draftCompression = null;
                   void savePatch({ default_compression_level: level });
                 }}
               />
-              <span class="value-pill mono">{defaultCompression} / 9</span>
+              <span class="value-pill mono">{displayCompression} / 9</span>
             </div>
           </div>
 
@@ -573,18 +611,24 @@
                   max={maxThreads}
                   step="1"
                   aria-label={i18n.t("settings.scannerCard.threadsLabel")}
-                  
-                  value={effectiveCustomThreads}
+                  value={displayCustomThreads}
+                  oninput={(event) => {
+                    draftThreads = Math.max(
+                      1,
+                      Math.min(maxThreads, Number((event.currentTarget as HTMLInputElement).value)),
+                    );
+                  }}
                   onchange={(event) => {
                     const count = Math.max(
                       1,
-                      Number((event.currentTarget as HTMLInputElement).value),
+                      Math.min(maxThreads, Number((event.currentTarget as HTMLInputElement).value)),
                     );
+                    draftThreads = null;
                     void savePatch({ default_thread_count: count });
                   }}
                 />
                 <span class="value-pill mono">
-                  {i18n.formatNumber(effectiveCustomThreads)} / {i18n.formatNumber(maxThreads)}
+                  {i18n.formatNumber(displayCustomThreads)} / {i18n.formatNumber(maxThreads)}
                 </span>
               </div>
             {/if}
@@ -920,7 +964,7 @@
               <span class="setting-label">{i18n.t("settings.diffCard.maxRecentLabel")}</span>
               <p class="setting-hint">{i18n.t("settings.diffCard.maxRecentHint")}</p>
             </div>
-            <span class="value-pill mono">{i18n.formatNumber(maxRecentFiles)}</span>
+            <span class="value-pill mono">{i18n.formatNumber(displayMaxRecent)}</span>
           </div>
           <input
             type="range"
@@ -929,13 +973,19 @@
             max="100"
             step="1"
             aria-label={i18n.t("settings.diffCard.maxRecentLabel")}
-            
-            value={maxRecentFiles}
+            value={displayMaxRecent}
+            oninput={(event) => {
+              draftMaxRecent = Math.max(
+                0,
+                Math.min(100, Number((event.currentTarget as HTMLInputElement).value)),
+              );
+            }}
             onchange={(event) => {
               const next = Math.max(
                 0,
                 Math.min(100, Number((event.currentTarget as HTMLInputElement).value)),
               );
+              draftMaxRecent = null;
               void savePatch({ max_recent_files: next });
             }}
           />
@@ -1063,9 +1113,12 @@
                 <button
                   type="button"
                   class="pill-btn mono"
-                  class:is-active={minDurationSeconds === sec}
+                  class:is-active={displayMinDurationSec === sec}
                   disabled={!notif.enabled}
-                  onclick={() => void saveNotifPatch({ min_duration_ms: sec * 1000 })}
+                  onclick={() => {
+                    draftMinDurationSec = null;
+                    void saveNotifPatch({ min_duration_ms: sec * 1000 });
+                  }}
                 >
                   {sec}s
                 </button>
@@ -1081,16 +1134,23 @@
               step="1"
               aria-label={i18n.t("settings.notificationsCard.minDurationLabel")}
               disabled={!notif.enabled}
-              value={Math.min(120, minDurationSeconds)}
+              value={Math.min(120, displayMinDurationSec)}
+              oninput={(event) => {
+                draftMinDurationSec = Math.max(
+                  0,
+                  Number((event.currentTarget as HTMLInputElement).value),
+                );
+              }}
               onchange={(event) => {
                 const sec = Math.max(
                   0,
                   Number((event.currentTarget as HTMLInputElement).value),
                 );
+                draftMinDurationSec = null;
                 void saveNotifPatch({ min_duration_ms: sec * 1000 });
               }}
             />
-            <span class="value-pill mono">{minDurationSeconds}s</span>
+            <span class="value-pill mono">{displayMinDurationSec}s</span>
           </div>
         </div>
       </div>
@@ -1313,9 +1373,17 @@
     cursor: not-allowed;
   }
 
+  .select-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
   .select-input {
+    appearance: none;
+    -webkit-appearance: none;
     height: 34px;
-    padding: 0 var(--space-3);
+    padding: 0 32px 0 var(--space-3);
     border-radius: var(--radius-md);
     border: 1px solid var(--border-default);
     background-color: var(--bg-subtle);
@@ -1323,12 +1391,34 @@
     font-size: var(--text-xs);
     font-weight: 500;
     cursor: pointer;
+    transition:
+      border-color var(--transition-fast),
+      background-color var(--transition-fast);
+  }
+
+  .select-input:hover {
+    border-color: var(--border-strong);
+    background-color: var(--bg-hover);
   }
 
   .select-input:focus {
     outline: none;
     border-color: var(--accent);
     box-shadow: var(--focus-ring);
+  }
+
+  .select-input option {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+  }
+
+  .select-chevron {
+    position: absolute;
+    right: 10px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-secondary);
+    pointer-events: none;
   }
 
   .preset-pills {
