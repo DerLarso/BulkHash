@@ -46,10 +46,6 @@
     destroyed = true;
   });
 
-  const activeDiffId = $derived(
-    workspace.selectedDiffId ?? workspace.loadedDiffs[0]?.diff_id ?? null,
-  );
-
   const viewingDiffId = $derived(workspace.diffViewingId);
 
   const viewingDiff = $derived(
@@ -63,13 +59,6 @@
       ? (workspace.loadedDiffs.find((diff) => diff.diff_id === exportDiffId) ?? null)
       : null,
   );
-
-  // Keep a loaded diff selected whenever at least one diff session exists.
-  $effect(() => {
-    if (workspace.selectedDiffId === null && workspace.loadedDiffs.length > 0) {
-      workspace.selectDiff(workspace.loadedDiffs[0].diff_id);
-    }
-  });
 
   // Clean up cached statistics when diffs are closed.
   $effect(() => {
@@ -288,7 +277,6 @@
     >
       <ul class="item-list">
         {#each workspace.loadedDiffs as diff (diff.diff_id)}
-          {@const selected = activeDiffId === diff.diff_id}
           {@const leftName = formatSideLabel(diff.left_label, diff.left_root_name)}
           {@const rightName = formatSideLabel(diff.right_label, diff.right_root_name)}
           {@const stats = statsCache[diff.diff_id] ?? null}
@@ -299,47 +287,41 @@
             counts.added + counts.modified + counts.removed + counts.error}
           {@const netDelta = stats?.storage.net_delta_bytes ?? null}
           {@const formattedDelta = formatNetDelta(netDelta)}
-          <li class="item-row" class:is-selected={selected}>
+          <li class="item-row">
             <div class="item-top">
-              <button
-                type="button"
-                class="item-select"
-                onclick={() => workspace.selectDiff(diff.diff_id)}
-              >
-                <span class="item-main">
-                  <strong
-                    class="diff-title"
-                    title={`${diff.left_label ?? diff.left_root_name} → ${diff.right_label ?? diff.right_root_name}`}
-                  >
-                    {leftName} → {rightName}
-                  </strong>
-                  <span class="item-meta">
-                    <span>
-                      {i18n.t("diff.summary.totalFiles", {
-                        count: i18n.formatNumber(totalFiles),
-                      })}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {totalChanges > 0
-                        ? i18n.t("diff.summary.totalChanges", {
-                            count: i18n.formatNumber(totalChanges),
-                          })
-                        : i18n.t("diff.summary.noChanges")}
-                    </span>
-                    {#if formattedDelta}
-                      <span aria-hidden="true">·</span>
-                      <span
-                        class="delta-chip mono"
-                        class:is-positive={netDelta !== null && netDelta > 0}
-                        class:is-negative={netDelta !== null && netDelta < 0}
-                      >
-                        {formattedDelta}
-                      </span>
-                    {/if}
+              <div class="item-main">
+                <strong
+                  class="diff-title"
+                  title={`${diff.left_label ?? diff.left_root_name} → ${diff.right_label ?? diff.right_root_name}`}
+                >
+                  {leftName} → {rightName}
+                </strong>
+                <span class="item-meta">
+                  <span>
+                    {i18n.t("diff.summary.totalFiles", {
+                      count: i18n.formatNumber(totalFiles),
+                    })}
                   </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {totalChanges > 0
+                      ? i18n.t("diff.summary.totalChanges", {
+                          count: i18n.formatNumber(totalChanges),
+                        })
+                      : i18n.t("diff.summary.noChanges")}
+                  </span>
+                  {#if formattedDelta}
+                    <span aria-hidden="true">·</span>
+                    <span
+                      class="delta-chip mono"
+                      class:is-positive={netDelta !== null && netDelta > 0}
+                      class:is-negative={netDelta !== null && netDelta < 0}
+                    >
+                      {formattedDelta}
+                    </span>
+                  {/if}
                 </span>
-              </button>
+              </div>
 
               <div class="row-actions">
                 <div class="badges">
@@ -609,18 +591,6 @@
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
     background-color: var(--bg-subtle);
-    transition:
-      background-color var(--transition-fast),
-      border-color var(--transition-fast);
-  }
-
-  .item-row:hover {
-    background-color: var(--bg-hover);
-  }
-
-  .item-row.is-selected {
-    background-color: var(--accent-soft);
-    border-color: var(--accent-border);
   }
 
   .item-top {
@@ -630,20 +600,8 @@
     gap: var(--space-3);
   }
 
-  .item-select {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 0;
-    border: none;
-    background: transparent;
-    text-align: left;
-  }
-
-  .item-select:focus-visible {
-    box-shadow: none;
-  }
-
   .item-main {
+    flex: 1 1 auto;
     min-width: 0;
     display: flex;
     flex-direction: column;
