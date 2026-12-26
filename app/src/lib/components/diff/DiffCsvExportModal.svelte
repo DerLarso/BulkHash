@@ -295,8 +295,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={delimiter === "semicolon"}
+          class={["seg-btn", { "is-active": delimiter === "semicolon" }]}
           aria-checked={delimiter === "semicolon"}
           onclick={() => (delimiter = "semicolon")}
         >
@@ -305,8 +304,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={delimiter === "comma"}
+          class={["seg-btn", { "is-active": delimiter === "comma" }]}
           aria-checked={delimiter === "comma"}
           onclick={() => (delimiter = "comma")}
         >
@@ -315,8 +313,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={delimiter === "tab"}
+          class={["seg-btn", { "is-active": delimiter === "tab" }]}
           aria-checked={delimiter === "tab"}
           onclick={() => (delimiter = "tab")}
         >
@@ -412,7 +409,7 @@
     {:else if previewError}
       <div class="preview-state is-error" role="alert">{previewError}</div>
     {:else}
-      <div class="preview-box" class:is-loading={previewLoading}>
+      <div class={["preview-box", { "is-loading": previewLoading }]}>
         <pre class="preview-code mono">{previewCsv || i18n.t("diff.export.previewLoading")}</pre>
       </div>
       {#if previewTruncated && previewStats}

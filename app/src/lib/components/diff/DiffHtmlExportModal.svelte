@@ -361,8 +361,7 @@
                 <button
                   type="button"
                   role="radio"
-                  class="seg-btn"
-                  class:is-active={exportLocale === "de"}
+                  class={["seg-btn", { "is-active": exportLocale === "de" }]}
                   aria-checked={exportLocale === "de"}
                   onclick={() => (exportLocale = "de")}
                 >
@@ -371,8 +370,7 @@
                 <button
                   type="button"
                   role="radio"
-                  class="seg-btn"
-                  class:is-active={exportLocale === "en"}
+                  class={["seg-btn", { "is-active": exportLocale === "en" }]}
                   aria-checked={exportLocale === "en"}
                   onclick={() => (exportLocale = "en")}
                 >
@@ -391,8 +389,7 @@
                 <button
                   type="button"
                   role="radio"
-                  class="seg-btn"
-                  class:is-active={reportTheme === "system"}
+                  class={["seg-btn", { "is-active": reportTheme === "system" }]}
                   aria-checked={reportTheme === "system"}
                   onclick={() => (reportTheme = "system")}
                 >
@@ -401,8 +398,7 @@
                 <button
                   type="button"
                   role="radio"
-                  class="seg-btn"
-                  class:is-active={reportTheme === "light"}
+                  class={["seg-btn", { "is-active": reportTheme === "light" }]}
                   aria-checked={reportTheme === "light"}
                   onclick={() => (reportTheme = "light")}
                 >
@@ -411,8 +407,7 @@
                 <button
                   type="button"
                   role="radio"
-                  class="seg-btn"
-                  class:is-active={reportTheme === "dark"}
+                  class={["seg-btn", { "is-active": reportTheme === "dark" }]}
                   aria-checked={reportTheme === "dark"}
                   onclick={() => (reportTheme = "dark")}
                 >
@@ -458,7 +453,7 @@
                 <input type="checkbox" bind:checked={includeStorageSummary} />
                 <span>{i18n.t("diff.export.optStorageSummary")}</span>
               </label>
-              <label class="check-row" class:is-disabled={diff.warning_count === 0}>
+              <label class={["check-row", { "is-disabled": diff.warning_count === 0 }]}>
                 <input
                   type="checkbox"
                   bind:checked={includeWarnings}
@@ -478,7 +473,7 @@
                 <input type="checkbox" bind:checked={includeHashes} />
                 <span>{i18n.t("diff.export.optHashes")}</span>
               </label>
-              <label class="check-row is-indented" class:is-disabled={!includeHashes}>
+              <label class={["check-row is-indented", { "is-disabled": !includeHashes }]}>
                 <input type="checkbox" bind:checked={fullHashes} disabled={!includeHashes} />
                 <span>{i18n.t("diff.export.optFullHashes")}</span>
               </label>
@@ -493,7 +488,7 @@
             </div>
           </div>
 
-          <div class="encryption-box" class:is-enabled={encryptReport}>
+          <div class={["encryption-box", { "is-enabled": encryptReport }]}>
             <div class="encryption-header">
               <label class="check-row">
                 <input type="checkbox" bind:checked={encryptReport} />
@@ -622,7 +617,7 @@
           {:else if previewError}
             <div class="preview-state is-error" role="alert">{previewError}</div>
           {:else}
-            <div class="preview-frame-wrap" class:is-loading={previewLoading}>
+            <div class={["preview-frame-wrap", { "is-loading": previewLoading }]}>
               {#if previewHtml}
                 <iframe
                   class="preview-frame"

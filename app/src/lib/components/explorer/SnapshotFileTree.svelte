@@ -532,8 +532,7 @@
       {#if computedRootErrorCount > 0}
         <button
           type="button"
-          class="filter-chip"
-          class:is-active={onlyErrors}
+          class={["filter-chip", { "is-active": onlyErrors }]}
           aria-pressed={onlyErrors}
           onclick={toggleErrorsOnly}
         >
@@ -611,7 +610,7 @@
       <div class="tree-spacer" style:height="{totalHeight}px">
         <div class="tree-window" style:transform="translateY({offsetY}px)">
           {#each windowedRows as row (row.key)}
-            {@const isSelected = selectedKey === row.key}
+            {const isSelected = $derived(selectedKey === row.key)}
             {#if row.kind === "dir"}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
@@ -620,10 +619,7 @@
                 aria-expanded={row.expanded}
                 aria-level={row.depth + 1}
                 aria-selected={isSelected}
-                class="tree-row is-dir"
-                class:is-selected={isSelected}
-                class:has-errors-partial={row.errorTone === "warning"}
-                class:has-errors-all={row.errorTone === "danger"}
+                class={["tree-row is-dir", { "is-selected": isSelected, "has-errors-partial": row.errorTone === "warning", "has-errors-all": row.errorTone === "danger" }]}
                 style:height="{ROW_HEIGHT}px"
                 style:padding-left="{10 + row.depth * INDENT_PX}px"
                 onclick={() => {
@@ -631,7 +627,7 @@
                   toggleDirectory(row.subdir.relative_path);
                 }}
               >
-                <span class="chevron" class:is-open={row.expanded} aria-hidden="true">
+                <span class={["chevron", { "is-open": row.expanded }]} aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="9 18 15 12 9 6" />
                   </svg>
@@ -695,9 +691,7 @@
                 tabindex="-1"
                 aria-level={row.depth + 1}
                 aria-selected={isSelected}
-                class="tree-row is-file"
-                class:is-selected={isSelected}
-                class:is-errored={row.errored}
+                class={["tree-row is-file", { "is-selected": isSelected, "is-errored": row.errored }]}
                 style:height="{ROW_HEIGHT}px"
                 style:padding-left="{10 + row.depth * INDENT_PX}px"
                 onclick={() => {
@@ -799,7 +793,7 @@
     </div>
 
     {#if selectedRow && (selectedRow.kind === "file" || selectedRow.kind === "dir")}
-      <div class="inspector-bar" class:is-danger={selectedRow.kind === "file" && selectedRow.errored}>
+      <div class={["inspector-bar", { "is-danger": selectedRow.kind === "file" && selectedRow.errored }]}>
         {#if selectedRow.kind === "file"}
           <div class="inspector-head">
             <code class="inspector-path selectable" title={selectedRow.file.relative_path}>

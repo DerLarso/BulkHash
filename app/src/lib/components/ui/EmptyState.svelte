@@ -14,9 +14,7 @@
 </script>
 
 <div
-  class="empty-state"
-  class:is-error={tone === "error"}
-  class:is-compact={compact}
+  class={["empty-state", { "is-error": tone === "error", "is-compact": compact }]}
   role={tone === "error" ? "alert" : undefined}
 >
   {#if icon}

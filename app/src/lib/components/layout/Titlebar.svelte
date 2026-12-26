@@ -112,9 +112,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <header
-  class="titlebar"
-  class:is-unfocused={!isFocused}
-  class:is-mac={isMac}
+  class={["titlebar", { "is-unfocused": !isFocused, "is-mac": isMac }]}
   onmousedown={handleMouseDown}
 >
   <div class="titlebar-left">

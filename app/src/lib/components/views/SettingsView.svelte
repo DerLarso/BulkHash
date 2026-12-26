@@ -318,8 +318,7 @@
     type="button"
     role="tab"
     aria-selected={activeCategory === "all"}
-    class="category-tab"
-    class:is-active={activeCategory === "all"}
+    class={["category-tab", { "is-active": activeCategory === "all" }]}
     onclick={() => (activeCategory = "all")}
   >
     {i18n.t("settings.categories.all")}
@@ -328,8 +327,7 @@
     type="button"
     role="tab"
     aria-selected={activeCategory === "appearance"}
-    class="category-tab"
-    class:is-active={activeCategory === "appearance"}
+    class={["category-tab", { "is-active": activeCategory === "appearance" }]}
     onclick={() => (activeCategory = "appearance")}
   >
     {i18n.t("settings.categories.appearance")}
@@ -338,8 +336,7 @@
     type="button"
     role="tab"
     aria-selected={activeCategory === "scanner"}
-    class="category-tab"
-    class:is-active={activeCategory === "scanner"}
+    class={["category-tab", { "is-active": activeCategory === "scanner" }]}
     onclick={() => (activeCategory = "scanner")}
   >
     {i18n.t("settings.categories.scanner")}
@@ -348,8 +345,7 @@
     type="button"
     role="tab"
     aria-selected={activeCategory === "filters"}
-    class="category-tab"
-    class:is-active={activeCategory === "filters"}
+    class={["category-tab", { "is-active": activeCategory === "filters" }]}
     onclick={() => (activeCategory = "filters")}
   >
     {i18n.t("settings.categories.filters")}
@@ -358,8 +354,7 @@
     type="button"
     role="tab"
     aria-selected={activeCategory === "diff"}
-    class="category-tab"
-    class:is-active={activeCategory === "diff"}
+    class={["category-tab", { "is-active": activeCategory === "diff" }]}
     onclick={() => (activeCategory = "diff")}
   >
     {i18n.t("settings.categories.diff")}
@@ -368,8 +363,7 @@
     type="button"
     role="tab"
     aria-selected={activeCategory === "notifications"}
-    class="category-tab"
-    class:is-active={activeCategory === "notifications"}
+    class={["category-tab", { "is-active": activeCategory === "notifications" }]}
     onclick={() => (activeCategory = "notifications")}
   >
     {i18n.t("settings.categories.notifications")}
@@ -444,8 +438,7 @@
                 role="switch"
                 aria-checked={customTitlebarEnabled}
                 aria-labelledby="custom-titlebar-label"
-                class="toggle-switch"
-                class:is-on={customTitlebarEnabled}
+                class={["toggle-switch", { "is-on": customTitlebarEnabled }]}
                 
                 onclick={() => void toggleCustomTitlebar()}
               >
@@ -516,8 +509,7 @@
               <div class="preset-pills">
                 <button
                   type="button"
-                  class="pill-btn"
-                  class:is-active={displayCompression === 0}
+                  class={["pill-btn", { "is-active": displayCompression === 0 }]}
                   onclick={() => {
                     draftCompression = null;
                     void savePatch({ default_compression_level: 0 });
@@ -527,8 +519,7 @@
                 </button>
                 <button
                   type="button"
-                  class="pill-btn"
-                  class:is-active={displayCompression === 1}
+                  class={["pill-btn", { "is-active": displayCompression === 1 }]}
                   onclick={() => {
                     draftCompression = null;
                     void savePatch({ default_compression_level: 1 });
@@ -538,8 +529,7 @@
                 </button>
                 <button
                   type="button"
-                  class="pill-btn"
-                  class:is-active={displayCompression === 6}
+                  class={["pill-btn", { "is-active": displayCompression === 6 }]}
                   onclick={() => {
                     draftCompression = null;
                     void savePatch({ default_compression_level: 6 });
@@ -549,8 +539,7 @@
                 </button>
                 <button
                   type="button"
-                  class="pill-btn"
-                  class:is-active={displayCompression === 9}
+                  class={["pill-btn", { "is-active": displayCompression === 9 }]}
                   onclick={() => {
                     draftCompression = null;
                     void savePatch({ default_compression_level: 9 });
@@ -603,8 +592,7 @@
                   type="button"
                   role="radio"
                   aria-checked={threadMode === "auto"}
-                  class="segment-btn"
-                  class:is-active={threadMode === "auto"}
+                  class={["segment-btn", { "is-active": threadMode === "auto" }]}
                   
                   onclick={() => void savePatch({ default_thread_count: null })}
                 >
@@ -616,8 +604,7 @@
                   type="button"
                   role="radio"
                   aria-checked={threadMode === "custom"}
-                  class="segment-btn"
-                  class:is-active={threadMode === "custom"}
+                  class={["segment-btn", { "is-active": threadMode === "custom" }]}
                   
                   onclick={() => void savePatch({ default_thread_count: effectiveCustomThreads })}
                 >
@@ -761,8 +748,7 @@
                 role="switch"
                 aria-checked={hiddenFilter.exclude_dotfiles}
                 aria-labelledby="filter-dotfiles-label"
-                class="toggle-switch"
-                class:is-on={hiddenFilter.exclude_dotfiles}
+                class={["toggle-switch", { "is-on": hiddenFilter.exclude_dotfiles }]}
                 
                 onclick={() =>
                   void savePatch({
@@ -790,8 +776,7 @@
                 role="switch"
                 aria-checked={hiddenFilter.exclude_os_hidden}
                 aria-labelledby="filter-os-hidden-label"
-                class="toggle-switch"
-                class:is-on={hiddenFilter.exclude_os_hidden}
+                class={["toggle-switch", { "is-on": hiddenFilter.exclude_os_hidden }]}
                 
                 onclick={() =>
                   void savePatch({
@@ -819,8 +804,7 @@
                 role="switch"
                 aria-checked={hiddenFilter.exclude_system_files}
                 aria-labelledby="filter-system-label"
-                class="toggle-switch"
-                class:is-on={hiddenFilter.exclude_system_files}
+                class={["toggle-switch", { "is-on": hiddenFilter.exclude_system_files }]}
                 
                 onclick={() =>
                   void savePatch({
@@ -895,8 +879,7 @@
                 role="switch"
                 aria-checked={defaultIgnoreCaseInsensitive}
                 aria-labelledby="filter-case-label"
-                class="toggle-switch"
-                class:is-on={defaultIgnoreCaseInsensitive}
+                class={["toggle-switch", { "is-on": defaultIgnoreCaseInsensitive }]}
                 
                 onclick={() =>
                   void savePatch({
@@ -937,8 +920,7 @@
                 type="button"
                 role="radio"
                 aria-checked={diffViewMode === "unified"}
-                class="segment-btn"
-                class:is-active={diffViewMode === "unified"}
+                class={["segment-btn", { "is-active": diffViewMode === "unified" }]}
                 
                 onclick={() => void savePatch({ diff_view_mode: "unified" })}
               >
@@ -948,8 +930,7 @@
                 type="button"
                 role="radio"
                 aria-checked={diffViewMode === "side_by_side"}
-                class="segment-btn"
-                class:is-active={diffViewMode === "side_by_side"}
+                class={["segment-btn", { "is-active": diffViewMode === "side_by_side" }]}
                 
                 onclick={() => void savePatch({ diff_view_mode: "side_by_side" })}
               >
@@ -972,8 +953,7 @@
               role="switch"
               aria-checked={diffHideUnchanged}
               aria-labelledby="diff-hide-unchanged-label"
-              class="toggle-switch"
-              class:is-on={diffHideUnchanged}
+              class={["toggle-switch", { "is-on": diffHideUnchanged }]}
               
               onclick={() => void savePatch({ diff_hide_unchanged: !diffHideUnchanged })}
             >
@@ -1067,8 +1047,7 @@
               role="switch"
               aria-checked={notif.enabled}
               aria-labelledby="notif-enabled-label"
-              class="toggle-switch"
-              class:is-on={notif.enabled}
+              class={["toggle-switch", { "is-on": notif.enabled }]}
               
               onclick={() => void saveNotifPatch({ enabled: !notif.enabled })}
             >
@@ -1090,8 +1069,7 @@
               role="switch"
               aria-checked={notif.only_when_unfocused}
               aria-labelledby="notif-unfocused-label"
-              class="toggle-switch"
-              class:is-on={notif.only_when_unfocused}
+              class={["toggle-switch", { "is-on": notif.only_when_unfocused }]}
               disabled={!notif.enabled}
               onclick={() =>
                 void saveNotifPatch({ only_when_unfocused: !notif.only_when_unfocused })}
@@ -1114,8 +1092,7 @@
               role="switch"
               aria-checked={notif.notify_on_error}
               aria-labelledby="notif-error-label"
-              class="toggle-switch"
-              class:is-on={notif.notify_on_error}
+              class={["toggle-switch", { "is-on": notif.notify_on_error }]}
               disabled={!notif.enabled}
               onclick={() => void saveNotifPatch({ notify_on_error: !notif.notify_on_error })}
             >
@@ -1134,8 +1111,7 @@
               {#each DURATION_PRESETS_SEC as sec (sec)}
                 <button
                   type="button"
-                  class="pill-btn mono"
-                  class:is-active={displayMinDurationSec === sec}
+                  class={["pill-btn mono", { "is-active": displayMinDurationSec === sec }]}
                   disabled={!notif.enabled}
                   onclick={() => {
                     draftMinDurationSec = null;
@@ -1219,20 +1195,23 @@
   }
 
   .settings-stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
+    display: block;
+    width: 100%;
+    flex: 0 0 auto;
   }
 
   .category-section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
+    display: block;
+  }
+
+  .category-section + .category-section {
+    margin-top: var(--space-5);
   }
 
   .category-eyebrow {
     display: flex;
     align-items: center;
+    margin-bottom: var(--space-2);
   }
 
   .category-tag {
@@ -1245,8 +1224,7 @@
   }
 
   .setting-rows {
-    display: flex;
-    flex-direction: column;
+    display: block;
   }
 
   .setting-row {
@@ -1260,13 +1238,14 @@
   }
 
   .setting-row.is-stacked {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-2);
+    display: block;
+  }
+
+  .setting-row.is-stacked > :global(* + *) {
+    margin-top: var(--space-2);
   }
 
   .setting-row.is-stacked > .setting-copy {
-    flex: 0 0 auto;
     min-width: 0;
   }
 

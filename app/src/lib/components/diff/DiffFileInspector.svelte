@@ -364,7 +364,7 @@
 
       <div class="compare-stack">
         <!-- Before / Old Hash -->
-        <div class="side-card is-before" class:is-absent={!leftEntry}>
+        <div class={["side-card is-before", { "is-absent": !leftEntry }]}>
           <div class="side-card-head">
             <span class="side-tag">
               <span class="side-dot is-before" aria-hidden="true"></span>
@@ -405,7 +405,7 @@
         </div>
 
         <!-- After / New Hash -->
-        <div class="side-card is-after" class:is-absent={!rightEntry}>
+        <div class={["side-card is-after", { "is-absent": !rightEntry }]}>
           <div class="side-card-head">
             <span class="side-tag">
               <span class="side-dot is-after" aria-hidden="true"></span>
@@ -455,9 +455,7 @@
         </h4>
         {#if sizeDelta !== null}
           <span
-            class="delta-pill mono"
-            class:is-positive={sizeDelta > 0}
-            class:is-negative={sizeDelta < 0}
+            class={["delta-pill mono", { "is-positive": sizeDelta > 0, "is-negative": sizeDelta < 0 }]}
             title={i18n.t("diff.inspector.bytesExact", {
               bytes: i18n.formatNumber(sizeDelta),
             })}
@@ -517,8 +515,7 @@
         </h4>
         {#if timestampDeltaText}
           <span
-            class="delta-pill mono"
-            class:is-changed={modifiedChanged === true}
+            class={["delta-pill mono", { "is-changed": modifiedChanged === true }]}
           >
             {timestampDeltaText}
           </span>

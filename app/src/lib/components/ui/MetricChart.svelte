@@ -495,8 +495,7 @@
 
       {#if frame.endDotY !== null}
         <span
-          class="point-dot is-live"
-          class:is-hidden={Boolean(hovered)}
+          class={["point-dot is-live", { "is-hidden": Boolean(hovered) }]}
           bind:this={liveDotEl}
           style:left="100%"
           style:top="0"

@@ -260,11 +260,11 @@
     >
       <ul class="item-list">
         {#each workspace.loadedSnapshots as snap (snap.snapshot_id)}
-          {@const selected = activeSnapshotId === snap.snapshot_id}
-          {@const displayName = snap.source_path
+          {const selected = $derived(activeSnapshotId === snap.snapshot_id)}
+          {const displayName = $derived(snap.source_path
             ? getBaseName(snap.source_path)
-            : (detailsCache[snap.snapshot_id]?.root_name ?? `#${snap.snapshot_id}`)}
-          <li class="item-row" class:is-selected={selected}>
+            : (detailsCache[snap.snapshot_id]?.root_name ?? `#${snap.snapshot_id}`))}
+          <li class={["item-row", { "is-selected": selected }]}>
             <button
               type="button"
               class="item-select"

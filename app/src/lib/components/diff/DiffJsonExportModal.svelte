@@ -293,8 +293,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={pretty}
+          class={["seg-btn", { "is-active": pretty }]}
           aria-checked={pretty}
           onclick={() => (pretty = true)}
         >
@@ -303,8 +302,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={!pretty}
+          class={["seg-btn", { "is-active": !pretty }]}
           aria-checked={!pretty}
           onclick={() => (pretty = false)}
         >
@@ -353,7 +351,7 @@
           <input type="checkbox" bind:checked={includeSummary} />
           <span>{i18n.t("diff.jsonExport.optSummary")}</span>
         </label>
-        <label class="check-row" class:is-disabled={diff.warning_count === 0}>
+        <label class={["check-row", { "is-disabled": diff.warning_count === 0 }]}>
           <input
             type="checkbox"
             bind:checked={includeWarnings}
@@ -408,7 +406,7 @@
     {:else if previewError}
       <div class="preview-state is-error" role="alert">{previewError}</div>
     {:else}
-      <div class="preview-box" class:is-loading={previewLoading}>
+      <div class={["preview-box", { "is-loading": previewLoading }]}>
         <pre class="preview-code mono">{previewJson || i18n.t("diff.export.previewLoading")}</pre>
       </div>
       {#if previewTruncated && previewStats}

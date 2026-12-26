@@ -130,16 +130,14 @@
 {:else}
   <div class="segmented" role="radiogroup" aria-label={i18n.t("theme.selectorLabel")}>
     {#each OPTIONS as option, index (option.value)}
-      {@const active = theme.mode === option.value}
-      {@const optionLabel = i18n.t(option.labelKey)}
+      {const active = $derived(theme.mode === option.value)}
+      {const optionLabel = $derived(i18n.t(option.labelKey))}
       <button
         type="button"
         role="radio"
         aria-checked={active}
         tabindex={active ? 0 : -1}
-        class="segment"
-        class:is-active={active}
-        class:icon-only={!showLabels}
+        class={["segment", { "is-active": active, "icon-only": !showLabels }]}
         title={i18n.t(option.titleKey)}
         aria-label={optionLabel}
         onclick={() => void selectMode(option.value)}

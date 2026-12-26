@@ -322,8 +322,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={exportLocale === "de"}
+          class={["seg-btn", { "is-active": exportLocale === "de" }]}
           aria-checked={exportLocale === "de"}
           onclick={() => (exportLocale = "de")}
         >
@@ -332,8 +331,7 @@
         <button
           type="button"
           role="radio"
-          class="seg-btn"
-          class:is-active={exportLocale === "en"}
+          class={["seg-btn", { "is-active": exportLocale === "en" }]}
           aria-checked={exportLocale === "en"}
           onclick={() => (exportLocale = "en")}
         >
@@ -378,7 +376,7 @@
           <input type="checkbox" bind:checked={includeStorageSummary} />
           <span>{i18n.t("diff.export.optStorageSummary")}</span>
         </label>
-        <label class="check-row" class:is-disabled={diff.warning_count === 0}>
+        <label class={["check-row", { "is-disabled": diff.warning_count === 0 }]}>
           <input
             type="checkbox"
             bind:checked={includeWarnings}
@@ -398,7 +396,7 @@
           <input type="checkbox" bind:checked={includeHashes} />
           <span>{i18n.t("diff.export.optHashes")}</span>
         </label>
-        <label class="check-row is-indented" class:is-disabled={!includeHashes}>
+        <label class={["check-row is-indented", { "is-disabled": !includeHashes }]}>
           <input type="checkbox" bind:checked={fullHashes} disabled={!includeHashes} />
           <span>{i18n.t("diff.export.optFullHashes")}</span>
         </label>
@@ -441,7 +439,7 @@
     {:else if previewError}
       <div class="preview-state is-error" role="alert">{previewError}</div>
     {:else}
-      <div class="preview-box" class:is-loading={previewLoading}>
+      <div class={["preview-box", { "is-loading": previewLoading }]}>
         <pre class="preview-code mono">{previewMarkdown || i18n.t("diff.export.previewLoading")}</pre>
       </div>
       {#if previewTruncated && previewStats}

@@ -103,15 +103,14 @@
       {@render globeIcon()}
     </span>
     {#each SUPPORTED_LOCALES as localeCode, index (localeCode)}
-      {@const meta = LOCALE_METADATA[localeCode]}
-      {@const active = i18n.locale === localeCode}
+      {const meta = $derived(LOCALE_METADATA[localeCode])}
+      {const active = $derived(i18n.locale === localeCode)}
       <button
         type="button"
         role="radio"
         aria-checked={active}
         tabindex={active ? 0 : -1}
-        class="segment"
-        class:is-active={active}
+        class={["segment", { "is-active": active }]}
         title={i18n.t("language.switchTo", { language: meta.nativeName })}
         aria-label={meta.nativeName}
         onclick={() => void selectLocale(localeCode)}

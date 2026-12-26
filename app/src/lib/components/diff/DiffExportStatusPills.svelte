@@ -26,8 +26,7 @@
 <div class="status-pill-grid">
   <button
     type="button"
-    class="status-pill tone-added"
-    class:is-active={includeAdded}
+    class={["status-pill tone-added", { "is-active": includeAdded }]}
     aria-pressed={includeAdded}
     onclick={() => (includeAdded = !includeAdded)}
   >
@@ -36,8 +35,7 @@
   </button>
   <button
     type="button"
-    class="status-pill tone-modified"
-    class:is-active={includeModified}
+    class={["status-pill tone-modified", { "is-active": includeModified }]}
     aria-pressed={includeModified}
     onclick={() => (includeModified = !includeModified)}
   >
@@ -46,8 +44,7 @@
   </button>
   <button
     type="button"
-    class="status-pill tone-removed"
-    class:is-active={includeRemoved}
+    class={["status-pill tone-removed", { "is-active": includeRemoved }]}
     aria-pressed={includeRemoved}
     onclick={() => (includeRemoved = !includeRemoved)}
   >
@@ -56,8 +53,7 @@
   </button>
   <button
     type="button"
-    class="status-pill tone-error"
-    class:is-active={includeErrors}
+    class={["status-pill tone-error", { "is-active": includeErrors }]}
     aria-pressed={includeErrors}
     onclick={() => (includeErrors = !includeErrors)}
   >
@@ -66,8 +62,7 @@
   </button>
   <button
     type="button"
-    class="status-pill tone-unchanged"
-    class:is-active={includeUnchanged}
+    class={["status-pill tone-unchanged", { "is-active": includeUnchanged }]}
     aria-pressed={includeUnchanged}
     onclick={() => (includeUnchanged = !includeUnchanged)}
   >

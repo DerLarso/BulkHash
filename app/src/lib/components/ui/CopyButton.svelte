@@ -147,9 +147,7 @@
 
 <button
   type="button"
-  class="copy-btn variant-{variant} size-{size}"
-  class:is-copied={copied}
-  class:mono={variant === "pill"}
+  class={[`copy-btn variant-${variant} size-${size}`, { "is-copied": copied, mono: variant === "pill" }]}
   title={resolvedTitle}
   aria-label={resolvedTitle}
   disabled={!value}

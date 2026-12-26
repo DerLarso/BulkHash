@@ -12,14 +12,14 @@
   let { titlebar, sidebar, topbar, statusbar, children }: Props = $props();
 </script>
 
-<div class="app-frame" class:has-titlebar={Boolean(titlebar)}>
+<div class={["app-frame", { "has-titlebar": Boolean(titlebar) }]}>
   {#if titlebar}
     <div class="shell-titlebar">
       {@render titlebar()}
     </div>
   {/if}
 
-  <div class="app-shell" class:has-sidebar={Boolean(sidebar)}>
+  <div class={["app-shell", { "has-sidebar": Boolean(sidebar) }]}>
     {#if sidebar}
       <aside class="shell-sidebar">
         {@render sidebar()}
@@ -33,7 +33,7 @@
         </header>
       {/if}
 
-      <main class="shell-main" class:has-statusbar={Boolean(statusbar)}>
+      <main class={["shell-main", { "has-statusbar": Boolean(statusbar) }]}>
         {#if children}
           {@render children()}
         {/if}

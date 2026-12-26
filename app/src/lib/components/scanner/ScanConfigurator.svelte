@@ -237,14 +237,13 @@
   >
     <div class="algo-grid" role="radiogroup" aria-label={i18n.t("scanner.config.algorithm.title")}>
       {#each algorithms as algo (algo.id)}
-        {@const selected = scanConfig.algorithm === algo.id}
-        {@const badge = algorithmBadge(algo)}
+        {const selected = $derived(scanConfig.algorithm === algo.id)}
+        {const badge = $derived(algorithmBadge(algo))}
         <button
           type="button"
           role="radio"
           aria-checked={selected}
-          class="algo-option"
-          class:is-selected={selected}
+          class={["algo-option", { "is-selected": selected }]}
           disabled={controlsDisabled}
           onclick={() => {
             scanConfig.algorithm = algo.id;
@@ -324,8 +323,7 @@
             type="button"
             role="radio"
             aria-checked={scanConfig.saveMode === "session_only"}
-            class="mode-card"
-            class:is-selected={scanConfig.saveMode === "session_only"}
+            class={["mode-card", { "is-selected": scanConfig.saveMode === "session_only" }]}
             disabled={controlsDisabled}
             onclick={() => selectSaveMode("session_only")}
           >
@@ -337,8 +335,7 @@
             type="button"
             role="radio"
             aria-checked={scanConfig.saveMode === "folder"}
-            class="mode-card"
-            class:is-selected={scanConfig.saveMode === "folder"}
+            class={["mode-card", { "is-selected": scanConfig.saveMode === "folder" }]}
             disabled={controlsDisabled}
             onclick={() => selectSaveMode("folder")}
           >
@@ -383,8 +380,7 @@
               role="switch"
               aria-checked={scanConfig.useCustomFileName}
               aria-label={i18n.t("scanner.config.output.customNameLabel")}
-              class="switch"
-              class:is-on={scanConfig.useCustomFileName}
+              class={["switch", { "is-on": scanConfig.useCustomFileName }]}
               disabled={controlsDisabled}
               onclick={() => {
                 scanConfig.useCustomFileName = !scanConfig.useCustomFileName;
@@ -424,11 +420,10 @@
             <div class="compression-row">
               <div class="segmented" role="group" aria-label={i18n.t("scanner.config.output.compressionLabel")}>
                 {#each compressionPresets as preset (preset.preset)}
-                  {@const active = scanConfig.compressionLevel === preset.level}
+                  {const active = $derived(scanConfig.compressionLevel === preset.level)}
                   <button
                     type="button"
-                    class="segment-btn"
-                    class:is-active={active}
+                    class={["segment-btn", { "is-active": active }]}
                     disabled={controlsDisabled}
                     onclick={() => {
                       scanConfig.compressionLevel = preset.level;
@@ -474,8 +469,7 @@
               role="switch"
               aria-checked={scanConfig.encryptSnapshot}
               aria-label={i18n.t("scanner.config.output.encryptLabel")}
-              class="switch"
-              class:is-on={scanConfig.encryptSnapshot}
+              class={["switch", { "is-on": scanConfig.encryptSnapshot }]}
               disabled={controlsDisabled}
               onclick={() => {
                 scanConfig.encryptSnapshot = !scanConfig.encryptSnapshot;
@@ -553,13 +547,12 @@
                 <span class="field-label">{i18n.t("scanner.config.output.kdfLabel")}</span>
                 <div class="kdf-grid" role="radiogroup" aria-label={i18n.t("scanner.config.output.kdfLabel")}>
                   {#each kdfOptions as opt (opt.id)}
-                    {@const selected = scanConfig.kdfPreset === opt.id}
+                    {const selected = $derived(scanConfig.kdfPreset === opt.id)}
                     <button
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      class="kdf-card"
-                      class:is-selected={selected}
+                      class={["kdf-card", { "is-selected": selected }]}
                       disabled={controlsDisabled}
                       onclick={() => {
                         scanConfig.kdfPreset = opt.id;
@@ -587,8 +580,7 @@
               role="switch"
               aria-checked={scanConfig.storeInSession}
               aria-label={i18n.t("scanner.config.output.keepInSessionLabel")}
-              class="switch"
-              class:is-on={scanConfig.storeInSession}
+              class={["switch", { "is-on": scanConfig.storeInSession }]}
               disabled={controlsDisabled}
               onclick={() => {
                 scanConfig.storeInSession = !scanConfig.storeInSession;
@@ -613,8 +605,7 @@
                   type="button"
                   role="radio"
                   aria-checked={scanConfig.threadMode === "auto"}
-                  class="segment-btn"
-                  class:is-active={scanConfig.threadMode === "auto"}
+                  class={["segment-btn", { "is-active": scanConfig.threadMode === "auto" }]}
                   disabled={controlsDisabled}
                   onclick={() => {
                     scanConfig.threadMode = "auto";
@@ -628,8 +619,7 @@
                   type="button"
                   role="radio"
                   aria-checked={scanConfig.threadMode === "custom"}
-                  class="segment-btn"
-                  class:is-active={scanConfig.threadMode === "custom"}
+                  class={["segment-btn", { "is-active": scanConfig.threadMode === "custom" }]}
                   disabled={controlsDisabled}
                   onclick={() => {
                     scanConfig.threadMode = "custom";
@@ -686,8 +676,7 @@
                   role="switch"
                   aria-checked={scanConfig.elevatedScan}
                   aria-label={i18n.t("scanner.config.performance.elevatedLabel")}
-                  class="switch"
-                  class:is-on={scanConfig.elevatedScan}
+                  class={["switch", { "is-on": scanConfig.elevatedScan }]}
                   disabled={controlsDisabled}
                   onclick={() => {
                     scanConfig.elevatedScan = !scanConfig.elevatedScan;
@@ -724,8 +713,7 @@
             <div class="preset-pills">
               <button
                 type="button"
-                class="pill-btn"
-                class:is-active={activeHiddenPreset === "include_all"}
+                class={["pill-btn", { "is-active": activeHiddenPreset === "include_all" }]}
                 disabled={controlsDisabled}
                 onclick={() => scanConfig.applyHiddenPreset("include_all")}
               >
@@ -733,8 +721,7 @@
               </button>
               <button
                 type="button"
-                class="pill-btn"
-                class:is-active={activeHiddenPreset === "exclude_hidden"}
+                class={["pill-btn", { "is-active": activeHiddenPreset === "exclude_hidden" }]}
                 disabled={controlsDisabled}
                 onclick={() => scanConfig.applyHiddenPreset("exclude_hidden")}
               >
@@ -742,8 +729,7 @@
               </button>
               <button
                 type="button"
-                class="pill-btn"
-                class:is-active={activeHiddenPreset === "exclude_all"}
+                class={["pill-btn", { "is-active": activeHiddenPreset === "exclude_all" }]}
                 disabled={controlsDisabled}
                 onclick={() => scanConfig.applyHiddenPreset("exclude_all")}
               >
@@ -763,8 +749,7 @@
                 role="switch"
                 aria-checked={scanConfig.excludeDotfiles}
                 aria-label={i18n.t("scanner.config.filters.excludeDotfilesLabel")}
-                class="switch"
-                class:is-on={scanConfig.excludeDotfiles}
+                class={["switch", { "is-on": scanConfig.excludeDotfiles }]}
                 disabled={controlsDisabled}
                 onclick={() => {
                   scanConfig.excludeDotfiles = !scanConfig.excludeDotfiles;
@@ -784,8 +769,7 @@
                 role="switch"
                 aria-checked={scanConfig.excludeOsHidden}
                 aria-label={i18n.t("scanner.config.filters.excludeOsHiddenLabel")}
-                class="switch"
-                class:is-on={scanConfig.excludeOsHidden}
+                class={["switch", { "is-on": scanConfig.excludeOsHidden }]}
                 disabled={controlsDisabled}
                 onclick={() => {
                   scanConfig.excludeOsHidden = !scanConfig.excludeOsHidden;
@@ -805,8 +789,7 @@
                 role="switch"
                 aria-checked={scanConfig.excludeSystemFiles}
                 aria-label={i18n.t("scanner.config.filters.excludeSystemFilesLabel")}
-                class="switch"
-                class:is-on={scanConfig.excludeSystemFiles}
+                class={["switch", { "is-on": scanConfig.excludeSystemFiles }]}
                 disabled={controlsDisabled}
                 onclick={() => {
                   scanConfig.excludeSystemFiles = !scanConfig.excludeSystemFiles;
@@ -886,8 +869,7 @@
               role="switch"
               aria-checked={scanConfig.ignoreCaseInsensitive}
               aria-label={i18n.t("scanner.config.filters.ignoreCaseLabel")}
-              class="switch"
-              class:is-on={scanConfig.ignoreCaseInsensitive}
+              class={["switch", { "is-on": scanConfig.ignoreCaseInsensitive }]}
               disabled={controlsDisabled}
               onclick={() => {
                 scanConfig.ignoreCaseInsensitive = !scanConfig.ignoreCaseInsensitive;

@@ -223,12 +223,7 @@
 
 <div
   bind:this={zoneElement}
-  class="dropzone variant-{variant}"
-  class:is-window-dragging={isWindowDragging && !isHovered}
-  class:is-hovered={isHovered && !isRejected}
-  class:is-redirect={isHovered && isRedirect}
-  class:is-rejected={isHovered && isRejected}
-  class:is-disabled={disabled}
+  class={[`dropzone variant-${variant}`, { "is-window-dragging": isWindowDragging && !isHovered, "is-hovered": isHovered && !isRejected, "is-redirect": isHovered && isRedirect, "is-rejected": isHovered && isRejected, "is-disabled": disabled }]}
   role="region"
   aria-label={defaultTitle}
 >

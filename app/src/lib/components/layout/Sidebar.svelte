@@ -82,7 +82,7 @@
   {/if}
 {/snippet}
 
-<div class="sidebar" class:is-collapsed={collapsed}>
+<div class={["sidebar", { "is-collapsed": collapsed }]}>
   <a href="/" class="brand-header" title={app.appName}>
     <span class="icon-slot" aria-hidden="true">
       <span class="brand-mark">#</span>
@@ -96,15 +96,14 @@
   <nav class="nav-scroll" aria-label={i18n.t("nav.ariaLabel")}>
     <ul class="nav-list">
       {#each PRIMARY_NAV_ITEMS as item (item.id)}
-        {@const active = activeSection === item.id}
-        {@const label = i18n.t(item.labelKey)}
-        {@const hint = shortcutHintFor(item.id)}
-        {@const count = badgeCountFor(item.id)}
+        {const active = $derived(activeSection === item.id)}
+        {const label = $derived(i18n.t(item.labelKey))}
+        {const hint = $derived(shortcutHintFor(item.id))}
+        {const count = $derived(badgeCountFor(item.id))}
         <li>
           <a
             href={item.href}
-            class="nav-link"
-            class:is-active={active}
+            class={["nav-link", { "is-active": active }]}
             aria-current={active ? "page" : undefined}
             title={collapsed ? formatTooltip(label, hint) : hint || undefined}
             aria-label={label}
@@ -125,14 +124,13 @@
   <div class="sidebar-footer">
     <ul class="nav-list">
       {#each SECONDARY_NAV_ITEMS as item (item.id)}
-        {@const active = activeSection === item.id}
-        {@const label = i18n.t(item.labelKey)}
-        {@const hint = shortcutHintFor(item.id)}
+        {const active = $derived(activeSection === item.id)}
+        {const label = $derived(i18n.t(item.labelKey))}
+        {const hint = $derived(shortcutHintFor(item.id))}
         <li>
           <a
             href={item.href}
-            class="nav-link"
-            class:is-active={active}
+            class={["nav-link", { "is-active": active }]}
             aria-current={active ? "page" : undefined}
             title={collapsed ? formatTooltip(label, hint) : hint || undefined}
             aria-label={label}

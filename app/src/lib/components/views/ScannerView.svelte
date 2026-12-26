@@ -272,18 +272,17 @@
     >
       <ul class="item-list">
         {#each workspace.activeScans as scan (scan.job_id)}
-          {@const progress = workspace.scanProgress[scan.job_id]}
-          {@const jobBusy = Boolean(busyJobIds[scan.job_id])}
-          {@const percent = progress ? Math.max(0, Math.min(100, Math.round(progress.percent))) : null}
-          {@const isIndeterminate = percent === null || Boolean(progress?.indeterminate)}
-          {@const isPaused = scan.state === "Paused"}
-          {@const etaText =
-            !isPaused &&
+          {const progress = $derived(workspace.scanProgress[scan.job_id])}
+          {const jobBusy = $derived(Boolean(busyJobIds[scan.job_id]))}
+          {const percent = $derived(progress ? Math.max(0, Math.min(100, Math.round(progress.percent))) : null)}
+          {const isIndeterminate = $derived(percent === null || Boolean(progress?.indeterminate))}
+          {const isPaused = $derived(scan.state === "Paused")}
+          {const etaText = $derived(!isPaused &&
             progress?.eta_seconds != null &&
             Number.isFinite(progress.eta_seconds) &&
             progress.eta_seconds >= 0
               ? i18n.formatDurationSeconds(progress.eta_seconds)
-              : ""}
+              : "")}
           <li class="active-scan-row">
             <div class="active-scan-top">
               <div class="item-main">
@@ -328,9 +327,7 @@
               aria-valuenow={isIndeterminate ? undefined : percent}
             >
               <div
-                class="progress-fill"
-                class:is-indeterminate={isIndeterminate}
-                class:is-paused={isPaused}
+                class={["progress-fill", { "is-indeterminate": isIndeterminate, "is-paused": isPaused }]}
                 style:width={isIndeterminate ? undefined : `${percent}%`}
               ></div>
             </div>
@@ -354,7 +351,7 @@
   {/if}
 
   {#if scanConfig.lastDirectoryResult}
-    {@const res = scanConfig.lastDirectoryResult}
+    {const res = $derived(scanConfig.lastDirectoryResult)}
     <SnapshotMetadataCard
       title={i18n.t("scanner.result.directoryTitle")}
       rootName={res.root_name}
@@ -389,7 +386,7 @@
       {/snippet}
     </SnapshotMetadataCard>
   {:else if scanConfig.lastSingleFileResult}
-    {@const res = scanConfig.lastSingleFileResult}
+    {const res = $derived(scanConfig.lastSingleFileResult)}
     <Card
       title={i18n.t("scanner.result.singleFileTitle")}
       subtitle={i18n.t("scanner.result.singleFileSubtitle", {

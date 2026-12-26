@@ -1200,8 +1200,7 @@
         <button
           type="button"
           role="tab"
-          class="view-switch-btn"
-          class:is-active={viewMode === "unified"}
+          class={["view-switch-btn", { "is-active": viewMode === "unified" }]}
           aria-selected={viewMode === "unified"}
           onclick={() => setViewMode("unified")}
         >
@@ -1216,8 +1215,7 @@
         <button
           type="button"
           role="tab"
-          class="view-switch-btn"
-          class:is-active={viewMode === "side_by_side"}
+          class={["view-switch-btn", { "is-active": viewMode === "side_by_side" }]}
           aria-selected={viewMode === "side_by_side"}
           onclick={() => setViewMode("side_by_side")}
         >
@@ -1300,7 +1298,7 @@
       </Button>
     </div>
   {:else}
-    <div class="search-bar" class:is-active={isSearchActive}>
+    <div class={["search-bar", { "is-active": isSearchActive }]}>
       <svg
         class="search-icon"
         viewBox="0 0 24 24"
@@ -1369,16 +1367,13 @@
 
     <div class="tree-toolbar">
       <div
-        class="status-filters"
-        class:has-active={hasStatusFilter}
+        class={["status-filters", { "has-active": hasStatusFilter }]}
         role="group"
         aria-label={i18n.t("diff.tree.statusFilterAria")}
       >
         <button
           type="button"
-          class="status-chip tone-added"
-          class:is-active={statusFilterSet.has("added")}
-          class:is-zero={rootFileCounts.added === 0}
+          class={["status-chip tone-added", { "is-active": statusFilterSet.has("added"), "is-zero": rootFileCounts.added === 0 }]}
           aria-pressed={statusFilterSet.has("added")}
           title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.added") })}
           onclick={() => toggleStatusFilter("added")}
@@ -1390,9 +1385,7 @@
 
         <button
           type="button"
-          class="status-chip tone-modified"
-          class:is-active={statusFilterSet.has("modified")}
-          class:is-zero={rootFileCounts.modified === 0}
+          class={["status-chip tone-modified", { "is-active": statusFilterSet.has("modified"), "is-zero": rootFileCounts.modified === 0 }]}
           aria-pressed={statusFilterSet.has("modified")}
           title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.modified") })}
           onclick={() => toggleStatusFilter("modified")}
@@ -1404,9 +1397,7 @@
 
         <button
           type="button"
-          class="status-chip tone-removed"
-          class:is-active={statusFilterSet.has("removed")}
-          class:is-zero={rootFileCounts.removed === 0}
+          class={["status-chip tone-removed", { "is-active": statusFilterSet.has("removed"), "is-zero": rootFileCounts.removed === 0 }]}
           aria-pressed={statusFilterSet.has("removed")}
           title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.removed") })}
           onclick={() => toggleStatusFilter("removed")}
@@ -1419,9 +1410,7 @@
         {#if rootFileCounts.error > 0 || statusFilterSet.has("error")}
           <button
             type="button"
-            class="status-chip tone-error"
-            class:is-active={statusFilterSet.has("error")}
-            class:is-zero={rootFileCounts.error === 0}
+            class={["status-chip tone-error", { "is-active": statusFilterSet.has("error"), "is-zero": rootFileCounts.error === 0 }]}
             aria-pressed={statusFilterSet.has("error")}
             title={i18n.t("diff.tree.filterStatusHint", { status: i18n.t("diff.summary.error") })}
             onclick={() => toggleStatusFilter("error")}
@@ -1461,8 +1450,7 @@
         type="button"
         role="switch"
         aria-checked={hideUnchanged}
-        class="quick-filter-toggle"
-        class:is-active={hideUnchanged}
+        class={["quick-filter-toggle", { "is-active": hideUnchanged }]}
         title={hideUnchanged
           ? i18n.t("diff.tree.showUnchangedHint")
           : i18n.t("diff.tree.hideUnchangedHint")}
@@ -1535,7 +1523,7 @@
         <p class="tree-status-note">{i18n.t("diff.tree.emptyRoot")}</p>
       {/if}
     {:else}
-    <div class="tree-workspace" class:has-inspector={inspectorOpen} class:is-split={viewMode === "side_by_side"}>
+    <div class={["tree-workspace", { "has-inspector": inspectorOpen, "is-split": viewMode === "side_by_side" }]}>
       <div class="tree-main">
     {#if viewMode === "side_by_side"}
       <div class="split-header">
@@ -1561,8 +1549,7 @@
     <div
       bind:this={viewportEl}
       bind:clientHeight={viewportHeight}
-      class="tree-viewport"
-      class:is-split={viewMode === "side_by_side"}
+      class={["tree-viewport", { "is-split": viewMode === "side_by_side" }]}
       role="tree"
       tabindex="0"
       aria-label={i18n.t("diff.tree.ariaLabel")}
@@ -1572,13 +1559,13 @@
       <div class="tree-spacer" style:height="{totalHeight}px">
         <div class="tree-window" style:transform="translateY({offsetY}px)">
           {#each windowedRows as row (row.key)}
-            {@const isSelected = selectedKey === row.key}
+            {const isSelected = $derived(selectedKey === row.key)}
             {#if viewMode === "side_by_side"}
               {#if row.kind === "dir"}
-                {@const dirFiles = row.subdir.status_summary.files}
-                {@const showLeft = row.subdir.presence !== "only_right"}
-                {@const showRight = row.subdir.presence !== "only_left"}
-                {@const leftDirName = row.subdir.left_name ?? row.subdir.name}
+                {const dirFiles = $derived(row.subdir.status_summary.files)}
+                {const showLeft = $derived(row.subdir.presence !== "only_right")}
+                {const showRight = $derived(row.subdir.presence !== "only_left")}
+                {const leftDirName = $derived(row.subdir.left_name ?? row.subdir.name)}
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <div
                   role="treeitem"
@@ -1586,8 +1573,7 @@
                   aria-expanded={row.expanded}
                   aria-level={row.depth + 1}
                   aria-selected={isSelected}
-                  class="tree-row is-split-row is-dir status-{row.tone}"
-                  class:is-selected={isSelected}
+                  class={[`tree-row is-split-row is-dir status-${row.tone}`, { "is-selected": isSelected }]}
                   style:height="{ROW_HEIGHT}px"
                   onclick={() => {
                     selectRow(row);
@@ -1595,14 +1581,11 @@
                   }}
                 >
                   <span
-                    class="split-pane pane-left"
-                    class:is-empty={!showLeft}
-                    class:pane-removed={row.subdir.presence === "only_left"}
-                    class:pane-modified={row.tone === "modified" && showLeft}
+                    class={["split-pane pane-left", { "is-empty": !showLeft, "pane-removed": row.subdir.presence === "only_left", "pane-modified": row.tone === "modified" && showLeft }]}
                     style:padding-left="{10 + row.depth * INDENT_PX}px"
                   >
                     {#if showLeft}
-                      <span class="chevron" class:is-open={row.expanded} aria-hidden="true">
+                      <span class={["chevron", { "is-open": row.expanded }]} aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                           <polyline points="9 18 15 12 9 6" />
                         </svg>
@@ -1614,8 +1597,7 @@
                         tone={toneToIconTone(row.tone)}
                       />
                       <span
-                        class="row-name"
-                        class:is-removed={row.tone === "removed"}
+                        class={["row-name", { "is-removed": row.tone === "removed" }]}
                         title={row.subdir.relative_path}
                       >
                         {leftDirName}
@@ -1626,14 +1608,11 @@
                   </span>
 
                   <span
-                    class="split-pane pane-right"
-                    class:is-empty={!showRight}
-                    class:pane-added={row.subdir.presence === "only_right"}
-                    class:pane-modified={row.tone === "modified" && showRight}
+                    class={["split-pane pane-right", { "is-empty": !showRight, "pane-added": row.subdir.presence === "only_right", "pane-modified": row.tone === "modified" && showRight }]}
                     style:padding-left="{10 + row.depth * INDENT_PX}px"
                   >
                     {#if showRight}
-                      <span class="chevron" class:is-open={row.expanded} aria-hidden="true">
+                      <span class={["chevron", { "is-open": row.expanded }]} aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                           <polyline points="9 18 15 12 9 6" />
                         </svg>
@@ -1691,25 +1670,21 @@
                   </span>
                 </div>
               {:else if row.kind === "file"}
-                {@const showLeft = Boolean(row.file.left)}
-                {@const showRight = Boolean(row.file.right)}
-                {@const leftFileName = row.file.left_name ?? row.file.name}
+                {const showLeft = $derived(Boolean(row.file.left))}
+                {const showRight = $derived(Boolean(row.file.right))}
+                {const leftFileName = $derived(row.file.left_name ?? row.file.name)}
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <div
                   role="treeitem"
                   tabindex="-1"
                   aria-level={row.depth + 1}
                   aria-selected={isSelected}
-                  class="tree-row is-split-row is-file status-{row.tone}"
-                  class:is-selected={isSelected}
+                  class={[`tree-row is-split-row is-file status-${row.tone}`, { "is-selected": isSelected }]}
                   style:height="{ROW_HEIGHT}px"
                   onclick={() => selectRow(row)}
                 >
                   <span
-                    class="split-pane pane-left"
-                    class:is-empty={!showLeft}
-                    class:pane-removed={row.file.presence === "only_left"}
-                    class:pane-modified={row.tone === "modified" && showLeft}
+                    class={["split-pane pane-left", { "is-empty": !showLeft, "pane-removed": row.file.presence === "only_left", "pane-modified": row.tone === "modified" && showLeft }]}
                     style:padding-left="{10 + row.depth * INDENT_PX}px"
                   >
                     {#if row.file.left}
@@ -1720,8 +1695,7 @@
                         tone={toneToIconTone(row.tone)}
                       />
                       <span
-                        class="row-name"
-                        class:is-removed={row.tone === "removed"}
+                        class={["row-name", { "is-removed": row.tone === "removed" }]}
                         title={row.file.relative_path}
                       >
                         {#if isSearchActive}
@@ -1784,10 +1758,7 @@
                   </span>
 
                   <span
-                    class="split-pane pane-right"
-                    class:is-empty={!showRight}
-                    class:pane-added={row.file.presence === "only_right"}
-                    class:pane-modified={row.tone === "modified" && showRight}
+                    class={["split-pane pane-right", { "is-empty": !showRight, "pane-added": row.file.presence === "only_right", "pane-modified": row.tone === "modified" && showRight }]}
                     style:padding-left="{10 + row.depth * INDENT_PX}px"
                   >
                     {#if row.file.right}
@@ -1894,8 +1865,7 @@
                   role="treeitem"
                   tabindex="-1"
                   aria-selected={isSelected}
-                  class="tree-row is-load-more"
-                  class:is-selected={isSelected}
+                  class={["tree-row is-load-more", { "is-selected": isSelected }]}
                   style:height="{ROW_HEIGHT}px"
                   disabled={row.loading}
                   onclick={() => void loadMoreSearchResults()}
@@ -1914,8 +1884,8 @@
                 </button>
               {/if}
             {:else if row.kind === "dir"}
-              {@const dirFiles = row.subdir.status_summary.files}
-              {@const dirRevealRoot = resolveRowRevealRoot(row.subdir.presence)}
+              {const dirFiles = $derived(row.subdir.status_summary.files)}
+              {const dirRevealRoot = $derived(resolveRowRevealRoot(row.subdir.presence))}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
                 role="treeitem"
@@ -1923,8 +1893,7 @@
                 aria-expanded={row.expanded}
                 aria-level={row.depth + 1}
                 aria-selected={isSelected}
-                class="tree-row is-dir status-{row.tone}"
-                class:is-selected={isSelected}
+                class={[`tree-row is-dir status-${row.tone}`, { "is-selected": isSelected }]}
                 style:height="{ROW_HEIGHT}px"
                 style:padding-left="{10 + row.depth * INDENT_PX}px"
                 onclick={() => {
@@ -1932,7 +1901,7 @@
                   toggleDirectory(row.subdir.relative_path);
                 }}
               >
-                <span class="chevron" class:is-open={row.expanded} aria-hidden="true">
+                <span class={["chevron", { "is-open": row.expanded }]} aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="9 18 15 12 9 6" />
                   </svg>
@@ -1946,8 +1915,7 @@
                 />
 
                 <span
-                  class="row-name"
-                  class:is-removed={row.tone === "removed"}
+                  class={["row-name", { "is-removed": row.tone === "removed" }]}
                   title={row.subdir.relative_path}
                 >
                   {row.subdir.name}
@@ -2001,19 +1969,18 @@
                 </span>
               </div>
             {:else if row.kind === "file"}
-              {@const sizeText = formatFileSizeSummary(row.file)}
-              {@const rightEntry = row.file.right}
-              {@const leftEntry = row.file.left}
-              {@const previewEntry = rightEntry ?? leftEntry}
-              {@const fileRevealRoot = resolveRowRevealRoot(row.file.presence)}
+              {const sizeText = $derived(formatFileSizeSummary(row.file))}
+              {const rightEntry = $derived(row.file.right)}
+              {const leftEntry = $derived(row.file.left)}
+              {const previewEntry = $derived(rightEntry ?? leftEntry)}
+              {const fileRevealRoot = $derived(resolveRowRevealRoot(row.file.presence))}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
                 role="treeitem"
                 tabindex="-1"
                 aria-level={row.depth + 1}
                 aria-selected={isSelected}
-                class="tree-row is-file status-{row.tone}"
-                class:is-selected={isSelected}
+                class={[`tree-row is-file status-${row.tone}`, { "is-selected": isSelected }]}
                 style:height="{ROW_HEIGHT}px"
                 style:padding-left="{10 + row.depth * INDENT_PX}px"
                 onclick={() => selectRow(row)}
@@ -2027,8 +1994,7 @@
                 />
 
                 <span
-                  class="row-name"
-                  class:is-removed={row.tone === "removed"}
+                  class={["row-name", { "is-removed": row.tone === "removed" }]}
                   title={row.file.relative_path}
                 >
                   {#if isSearchActive}
@@ -2135,8 +2101,7 @@
                 role="treeitem"
                 tabindex="-1"
                 aria-selected={isSelected}
-                class="tree-row is-load-more"
-                class:is-selected={isSelected}
+                class={["tree-row is-load-more", { "is-selected": isSelected }]}
                 style:height="{ROW_HEIGHT}px"
                 disabled={row.loading}
                 onclick={() => void loadMoreSearchResults()}
@@ -2247,7 +2212,7 @@
             {/if}
           </div>
         {:else}
-          {@const dirSelectionRevealRoot = resolveRowRevealRoot(selectedRow.subdir.presence)}
+          {const dirSelectionRevealRoot = $derived(resolveRowRevealRoot(selectedRow.subdir.presence))}
           <div class="selection-head">
             <code class="selection-path selectable" title={selectedRow.subdir.relative_path}>
               {selectedRow.subdir.relative_path}/

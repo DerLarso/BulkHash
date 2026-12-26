@@ -17,7 +17,7 @@
   const hasHeader = $derived(Boolean(title || subtitle || actions));
 </script>
 
-<section class="card pad-{padding}" class:is-fill={fill}>
+<section class={[`card pad-${padding}`, { "is-fill": fill }]}>
   {#if hasHeader}
     <header class="card-header">
       <div class="card-heading">

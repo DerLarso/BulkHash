@@ -106,13 +106,13 @@
 
 {#if variant === "compact"}
   <div class="compact-strip" aria-label={i18n.t("diff.summary.ariaLabel")}>
-    <span class="mini-pill tone-added" class:is-zero={counts.added === 0} title={i18n.t("diff.summary.added")}>
+    <span class={["mini-pill tone-added", { "is-zero": counts.added === 0 }]} title={i18n.t("diff.summary.added")}>
       <span class="mini-sym" aria-hidden="true">+</span>{i18n.formatNumber(counts.added)}
     </span>
-    <span class="mini-pill tone-modified" class:is-zero={counts.modified === 0} title={i18n.t("diff.summary.modified")}>
+    <span class={["mini-pill tone-modified", { "is-zero": counts.modified === 0 }]} title={i18n.t("diff.summary.modified")}>
       <span class="mini-sym" aria-hidden="true">~</span>{i18n.formatNumber(counts.modified)}
     </span>
-    <span class="mini-pill tone-removed" class:is-zero={counts.removed === 0} title={i18n.t("diff.summary.removed")}>
+    <span class={["mini-pill tone-removed", { "is-zero": counts.removed === 0 }]} title={i18n.t("diff.summary.removed")}>
       <span class="mini-sym" aria-hidden="true">−</span>{i18n.formatNumber(counts.removed)}
     </span>
     {#if movedAvailable && movedValue > 0}
@@ -120,7 +120,7 @@
         <span class="mini-sym" aria-hidden="true">→</span>{i18n.formatNumber(movedValue)}
       </span>
     {/if}
-    <span class="mini-pill tone-unchanged" class:is-zero={counts.unchanged === 0} title={i18n.t("diff.summary.unchanged")}>
+    <span class={["mini-pill tone-unchanged", { "is-zero": counts.unchanged === 0 }]} title={i18n.t("diff.summary.unchanged")}>
       <span class="mini-sym" aria-hidden="true">=</span>{i18n.formatNumber(counts.unchanged)}
     </span>
     {#if counts.error > 0}
@@ -131,8 +131,7 @@
   </div>
 {:else}
   <section
-    class:summary-card={variant === "card"}
-    class:summary-embedded={variant === "embedded"}
+    class={{ "summary-card": variant === "card", "summary-embedded": variant === "embedded" }}
     aria-label={i18n.t("diff.summary.ariaLabel")}
   >
     {#if hasHeader}
@@ -195,9 +194,7 @@
       {#if isInteractive}
         <button
           type="button"
-          class="stat-badge tone-added is-interactive"
-          class:is-zero={counts.added === 0}
-          class:is-active={isPressed("added")}
+          class={["stat-badge tone-added is-interactive", { "is-zero": counts.added === 0, "is-active": isPressed("added") }]}
           aria-pressed={isPressed("added")}
           onclick={() => onToggleStatus?.("added")}
         >
@@ -208,7 +205,7 @@
           </span>
         </button>
       {:else}
-        <div class="stat-badge tone-added" class:is-zero={counts.added === 0}>
+        <div class={["stat-badge tone-added", { "is-zero": counts.added === 0 }]}>
           <span class="stat-symbol" aria-hidden="true">+</span>
           <span class="stat-content">
             <span class="stat-count">{i18n.formatNumber(counts.added)}</span>
@@ -221,9 +218,7 @@
       {#if isInteractive}
         <button
           type="button"
-          class="stat-badge tone-modified is-interactive"
-          class:is-zero={counts.modified === 0}
-          class:is-active={isPressed("modified")}
+          class={["stat-badge tone-modified is-interactive", { "is-zero": counts.modified === 0, "is-active": isPressed("modified") }]}
           aria-pressed={isPressed("modified")}
           onclick={() => onToggleStatus?.("modified")}
         >
@@ -234,7 +229,7 @@
           </span>
         </button>
       {:else}
-        <div class="stat-badge tone-modified" class:is-zero={counts.modified === 0}>
+        <div class={["stat-badge tone-modified", { "is-zero": counts.modified === 0 }]}>
           <span class="stat-symbol" aria-hidden="true">~</span>
           <span class="stat-content">
             <span class="stat-count">{i18n.formatNumber(counts.modified)}</span>
@@ -247,9 +242,7 @@
       {#if isInteractive}
         <button
           type="button"
-          class="stat-badge tone-removed is-interactive"
-          class:is-zero={counts.removed === 0}
-          class:is-active={isPressed("removed")}
+          class={["stat-badge tone-removed is-interactive", { "is-zero": counts.removed === 0, "is-active": isPressed("removed") }]}
           aria-pressed={isPressed("removed")}
           onclick={() => onToggleStatus?.("removed")}
         >
@@ -260,7 +253,7 @@
           </span>
         </button>
       {:else}
-        <div class="stat-badge tone-removed" class:is-zero={counts.removed === 0}>
+        <div class={["stat-badge tone-removed", { "is-zero": counts.removed === 0 }]}>
           <span class="stat-symbol" aria-hidden="true">−</span>
           <span class="stat-content">
             <span class="stat-count">{i18n.formatNumber(counts.removed)}</span>
@@ -273,9 +266,7 @@
       {#if isInteractive}
         <button
           type="button"
-          class="stat-badge tone-unchanged is-interactive"
-          class:is-zero={counts.unchanged === 0}
-          class:is-active={isPressed("unchanged")}
+          class={["stat-badge tone-unchanged is-interactive", { "is-zero": counts.unchanged === 0, "is-active": isPressed("unchanged") }]}
           aria-pressed={isPressed("unchanged")}
           onclick={() => onToggleStatus?.("unchanged")}
         >
@@ -286,7 +277,7 @@
           </span>
         </button>
       {:else}
-        <div class="stat-badge tone-unchanged" class:is-zero={counts.unchanged === 0}>
+        <div class={["stat-badge tone-unchanged", { "is-zero": counts.unchanged === 0 }]}>
           <span class="stat-symbol" aria-hidden="true">=</span>
           <span class="stat-content">
             <span class="stat-count">{i18n.formatNumber(counts.unchanged)}</span>
@@ -300,8 +291,7 @@
         {#if isInteractive}
           <button
             type="button"
-            class="stat-badge tone-error is-interactive"
-            class:is-active={isPressed("error")}
+            class={["stat-badge tone-error is-interactive", { "is-active": isPressed("error") }]}
             aria-pressed={isPressed("error")}
             onclick={() => onToggleStatus?.("error")}
           >

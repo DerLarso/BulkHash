@@ -460,8 +460,7 @@
           <button
             type="button"
             role="tab"
-            class="segment-btn"
-            class:is-active={effectiveTab === "snapshot"}
+            class={["segment-btn", { "is-active": effectiveTab === "snapshot" }]}
             aria-selected={effectiveTab === "snapshot"}
             onclick={() => {
               activeTab = "snapshot";
@@ -474,8 +473,7 @@
           <button
             type="button"
             role="tab"
-            class="segment-btn"
-            class:is-active={effectiveTab === "directory"}
+            class={["segment-btn", { "is-active": effectiveTab === "directory" }]}
             aria-selected={effectiveTab === "directory"}
             onclick={() => {
               activeTab = "directory";
@@ -574,18 +572,18 @@
     {:else}
       <ul class="recent-list">
         {#each filteredRecentList as entry (entryKey(entry))}
-          {@const key = entryKey(entry)}
-          {@const displayName = entry.label?.trim() || getBaseName(entry.path)}
-          {@const parentDir = getParentDir(entry.path)}
-          {@const algLabel = formatAlgorithmName(
+          {const key = $derived(entryKey(entry))}
+          {const displayName = $derived(entry.label?.trim() || getBaseName(entry.path))}
+          {const parentDir = $derived(getParentDir(entry.path))}
+          {const algLabel = $derived(formatAlgorithmName(
             entry.algorithm,
             app.info?.capabilities.supported_algorithms,
-          )}
-          {@const loaded = isLoaded(entry)}
-          {@const opening = isOpeningEntry(entry)}
-          {@const rowBusy = busyRecentKey === key || opening}
+          ))}
+          {const loaded = $derived(isLoaded(entry))}
+          {const opening = $derived(isOpeningEntry(entry))}
+          {const rowBusy = $derived(busyRecentKey === key || opening)}
 
-          <li class="recent-row" class:is-pinned={entry.pinned} class:is-opening={opening}>
+          <li class={["recent-row", { "is-pinned": entry.pinned, "is-opening": opening }]}>
             <button
               type="button"
               class="recent-trigger"
@@ -593,8 +591,7 @@
               onclick={() => void handleOpenRecent(entry)}
             >
               <span
-                class="recent-icon"
-                class:is-encrypted={entry.encrypted === true}
+                class={["recent-icon", { "is-encrypted": entry.encrypted === true }]}
                 aria-hidden="true"
               >
                 {#if opening}
@@ -662,8 +659,7 @@
 
               <button
                 type="button"
-                class="icon-action"
-                class:is-pinned={entry.pinned}
+                class={["icon-action", { "is-pinned": entry.pinned }]}
                 aria-pressed={entry.pinned}
                 aria-label={entry.pinned
                   ? i18n.t("dashboard.recent.unpinAction")

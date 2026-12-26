@@ -917,8 +917,8 @@
 </script>
 
 {#snippet snapshotPickerMenu(side: SlotSide)}
-  {@const otherSelection = side === "left" ? rightSnapshot : left}
-  {@const currentSelection = side === "left" ? left : rightSnapshot}
+  {const otherSelection = $derived(side === "left" ? rightSnapshot : left)}
+  {const currentSelection = $derived(side === "left" ? left : rightSnapshot)}
   <div class="picker-popover" role="listbox" aria-label={i18n.t("diff.selector.ariaLabel")}>
     <div class="menu-header">
       <button
@@ -938,14 +938,13 @@
         <p class="menu-heading">{i18n.t("diff.selector.menuLoadedHeading")}</p>
         <ul class="menu-list">
           {#each loadedSnapshots as snap (snap.snapshot_id)}
-            {@const candidate = selectionFromLoaded(snap)}
-            {@const isCurrent = isSameSelection(currentSelection, candidate)}
-            {@const isOther = rightMode === "snapshot" && isSameSelection(otherSelection, candidate)}
+            {const candidate = $derived(selectionFromLoaded(snap))}
+            {const isCurrent = $derived(isSameSelection(currentSelection, candidate))}
+            {const isOther = $derived(rightMode === "snapshot" && isSameSelection(otherSelection, candidate))}
             <li>
               <button
                 type="button"
-                class="menu-item"
-                class:is-selected={isCurrent}
+                class={["menu-item", { "is-selected": isCurrent }]}
                 role="option"
                 aria-selected={isCurrent}
                 onclick={() => assignSnapshot(side, candidate)}
@@ -999,14 +998,13 @@
         <p class="menu-heading">{i18n.t("diff.selector.menuRecentSnapshotsHeading")}</p>
         <ul class="menu-list">
           {#each recentSnapshots as entry (entry.path)}
-            {@const candidate = selectionFromPath(entry.path)}
-            {@const isCurrent = isSameSelection(currentSelection, candidate)}
-            {@const isOther = rightMode === "snapshot" && isSameSelection(otherSelection, candidate)}
+            {const candidate = $derived(selectionFromPath(entry.path))}
+            {const isCurrent = $derived(isSameSelection(currentSelection, candidate))}
+            {const isOther = $derived(rightMode === "snapshot" && isSameSelection(otherSelection, candidate))}
             <li>
               <button
                 type="button"
-                class="menu-item"
-                class:is-selected={isCurrent}
+                class={["menu-item", { "is-selected": isCurrent }]}
                 role="option"
                 aria-selected={isCurrent}
                 onclick={() => assignSnapshot(side, candidate)}
@@ -1068,14 +1066,12 @@
         <p class="menu-heading">{i18n.t("diff.selector.menuRecentFoldersHeading")}</p>
         <ul class="menu-list">
           {#each recentDirectories as entry (entry.path)}
-            {@const isCurrent =
-              Boolean(rightLivePath) &&
-              normalizePathKey(rightLivePath!) === normalizePathKey(entry.path)}
+            {const isCurrent = $derived(Boolean(rightLivePath) &&
+              normalizePathKey(rightLivePath!) === normalizePathKey(entry.path))}
             <li>
               <button
                 type="button"
-                class="menu-item"
-                class:is-selected={isCurrent}
+                class={["menu-item", { "is-selected": isCurrent }]}
                 role="option"
                 aria-selected={isCurrent}
                 onclick={() => assignLiveFolder(entry.path)}
@@ -1108,11 +1104,7 @@
     <!-- LEFT SLOT: Before Update (Baseline) -->
     <div
       bind:this={leftSlotEl}
-      class="slot-card slot-left"
-      class:has-selection={left !== null}
-      class:is-menu-open={openMenuSide === "left"}
-      class:is-drag-over={leftIsDragHovered && leftDragVerdict === "accept"}
-      class:is-drag-rejected={leftIsDragHovered && leftDragVerdict === "reject"}
+      class={["slot-card slot-left", { "has-selection": left !== null, "is-menu-open": openMenuSide === "left", "is-drag-over": leftIsDragHovered && leftDragVerdict === "accept", "is-drag-rejected": leftIsDragHovered && leftDragVerdict === "reject" }]}
     >
       <header class="slot-header">
         <div class="slot-role">
@@ -1148,7 +1140,7 @@
             aria-haspopup="listbox"
             onclick={() => toggleMenu("left")}
           >
-            <span class="slot-icon" class:is-locked={leftMeta.encrypted} aria-hidden="true">
+            <span class={["slot-icon", { "is-locked": leftMeta.encrypted }]} aria-hidden="true">
               {#if leftMeta.encrypted}
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="4" y="11" width="16" height="10" rx="2" />
@@ -1173,7 +1165,7 @@
               </span>
             </span>
 
-            <span class="chevron" class:is-open={openMenuSide === "left"} aria-hidden="true">
+            <span class={["chevron", { "is-open": openMenuSide === "left" }]} aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
@@ -1242,7 +1234,7 @@
               <span class="slot-placeholder">{i18n.t("diff.selector.pickSnapshotPlaceholder")}</span>
               <span class="slot-hint">{i18n.t("diff.selector.pickSnapshotHint")}</span>
             </span>
-            <span class="chevron" class:is-open={openMenuSide === "left"} aria-hidden="true">
+            <span class={["chevron", { "is-open": openMenuSide === "left" }]} aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
@@ -1253,8 +1245,7 @@
 
       {#if leftIsDragHovered}
         <div
-          class="slot-drop-overlay"
-          class:is-rejected={leftDragVerdict === "reject"}
+          class={["slot-drop-overlay", { "is-rejected": leftDragVerdict === "reject" }]}
           aria-live="polite"
         >
           <span>{leftDragHint}</span>
@@ -1297,11 +1288,7 @@
     <!-- RIGHT SLOT: After Update (Target Snapshot or Live Folder) -->
     <div
       bind:this={rightSlotEl}
-      class="slot-card slot-right"
-      class:has-selection={hasRightTarget}
-      class:is-menu-open={openMenuSide === "right"}
-      class:is-drag-over={rightIsDragHovered && rightDragVerdict === "accept"}
-      class:is-drag-rejected={rightIsDragHovered && rightDragVerdict === "reject"}
+      class={["slot-card slot-right", { "has-selection": hasRightTarget, "is-menu-open": openMenuSide === "right", "is-drag-over": rightIsDragHovered && rightDragVerdict === "accept", "is-drag-rejected": rightIsDragHovered && rightDragVerdict === "reject" }]}
     >
       <header class="slot-header">
         <div class="slot-role">
@@ -1315,8 +1302,7 @@
             <button
               type="button"
               role="tab"
-              class="mode-btn"
-              class:is-active={rightMode === "snapshot"}
+              class={["mode-btn", { "is-active": rightMode === "snapshot" }]}
               aria-selected={rightMode === "snapshot"}
               disabled={comparing}
               onclick={() => {
@@ -1329,8 +1315,7 @@
             <button
               type="button"
               role="tab"
-              class="mode-btn"
-              class:is-active={rightMode === "live"}
+              class={["mode-btn", { "is-active": rightMode === "live" }]}
               aria-selected={rightMode === "live"}
               disabled={comparing}
               onclick={() => {
@@ -1371,7 +1356,7 @@
               aria-haspopup="listbox"
               onclick={() => toggleMenu("right")}
             >
-              <span class="slot-icon" class:is-locked={rightMeta.encrypted} aria-hidden="true">
+              <span class={["slot-icon", { "is-locked": rightMeta.encrypted }]} aria-hidden="true">
                 {#if rightMeta.encrypted}
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                     <rect x="4" y="11" width="16" height="10" rx="2" />
@@ -1396,7 +1381,7 @@
                 </span>
               </span>
 
-              <span class="chevron" class:is-open={openMenuSide === "right"} aria-hidden="true">
+              <span class={["chevron", { "is-open": openMenuSide === "right" }]} aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
@@ -1467,7 +1452,7 @@
                 </span>
                 <span class="slot-hint">{i18n.t("diff.selector.pickSnapshotHint")}</span>
               </span>
-              <span class="chevron" class:is-open={openMenuSide === "right"} aria-hidden="true">
+              <span class={["chevron", { "is-open": openMenuSide === "right" }]} aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
@@ -1500,7 +1485,7 @@
               </span>
             </span>
 
-            <span class="chevron" class:is-open={openMenuSide === "right"} aria-hidden="true">
+            <span class={["chevron", { "is-open": openMenuSide === "right" }]} aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
@@ -1533,7 +1518,7 @@
               <span class="slot-placeholder">{i18n.t("diff.selector.pickFolderPlaceholder")}</span>
               <span class="slot-hint">{i18n.t("diff.selector.pickFolderHint")}</span>
             </span>
-            <span class="chevron" class:is-open={openMenuSide === "right"} aria-hidden="true">
+            <span class={["chevron", { "is-open": openMenuSide === "right" }]} aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
@@ -1544,8 +1529,7 @@
 
       {#if rightIsDragHovered}
         <div
-          class="slot-drop-overlay"
-          class:is-rejected={rightDragVerdict === "reject"}
+          class={["slot-drop-overlay", { "is-rejected": rightDragVerdict === "reject" }]}
           aria-live="polite"
         >
           <span>{rightDragHint}</span>
@@ -1593,10 +1577,7 @@
   <footer class="selector-footer">
     <div class="footer-status">
       <span
-        class="status-dot"
-        class:is-ready={canCompare && !precheckLoading && !precheckError}
-        class:is-busy={comparing || precheckLoading}
-        class:is-warn={Boolean(precheckError) || (precheckReport?.critical_count ?? 0) > 0}
+        class={["status-dot", { "is-ready": canCompare && !precheckLoading && !precheckError, "is-busy": comparing || precheckLoading, "is-warn": Boolean(precheckError) || (precheckReport?.critical_count ?? 0) > 0 }]}
         aria-hidden="true"
       ></span>
       <span class="status-text">{statusHint}</span>

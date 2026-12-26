@@ -277,16 +277,14 @@
     >
       <ul class="item-list">
         {#each workspace.loadedDiffs as diff (diff.diff_id)}
-          {@const leftName = formatSideLabel(diff.left_label, diff.left_root_name)}
-          {@const rightName = formatSideLabel(diff.right_label, diff.right_root_name)}
-          {@const stats = statsCache[diff.diff_id] ?? null}
-          {@const counts = stats?.files ?? diff.file_counts}
-          {@const totalFiles =
-            counts.added + counts.modified + counts.removed + counts.unchanged + counts.error}
-          {@const totalChanges =
-            counts.added + counts.modified + counts.removed + counts.error}
-          {@const netDelta = stats?.storage.net_delta_bytes ?? null}
-          {@const formattedDelta = formatNetDelta(netDelta)}
+          {const leftName = $derived(formatSideLabel(diff.left_label, diff.left_root_name))}
+          {const rightName = $derived(formatSideLabel(diff.right_label, diff.right_root_name))}
+          {const stats = $derived(statsCache[diff.diff_id] ?? null)}
+          {const counts = $derived(stats?.files ?? diff.file_counts)}
+          {const totalFiles = $derived(counts.added + counts.modified + counts.removed + counts.unchanged + counts.error)}
+          {const totalChanges = $derived(counts.added + counts.modified + counts.removed + counts.error)}
+          {const netDelta = $derived(stats?.storage.net_delta_bytes ?? null)}
+          {const formattedDelta = $derived(formatNetDelta(netDelta))}
           <li class="item-row">
             <div class="item-top">
               <div class="item-main">
@@ -313,9 +311,7 @@
                   {#if formattedDelta}
                     <span aria-hidden="true">·</span>
                     <span
-                      class="delta-chip mono"
-                      class:is-positive={netDelta !== null && netDelta > 0}
-                      class:is-negative={netDelta !== null && netDelta < 0}
+                      class={["delta-chip mono", { "is-positive": netDelta !== null && netDelta > 0, "is-negative": netDelta !== null && netDelta < 0 }]}
                     >
                       {formattedDelta}
                     </span>
@@ -503,9 +499,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="modal-backdrop" onclick={handleTreeBackdropClick}>
     <div
-      class="modal-container is-wide"
-      class:is-split={modalViewMode === "side_by_side"}
-      class:is-inspected={modalInspectorOpen}
+      class={["modal-container is-wide", { "is-split": modalViewMode === "side_by_side", "is-inspected": modalInspectorOpen }]}
       role="dialog"
       aria-modal="true"
       aria-label={i18n.t("diff.tree.ariaLabel")}
