@@ -360,9 +360,17 @@ pub fn run_app() -> Result<(), BulkHashError> {
 /// Setting `decorations` at builder time (with `"create": false` in `tauri.conf.json`) avoids
 /// calling `set_decorations(...)` on an already-realized GTK3 window, which otherwise triggers
 /// `gtk_window_set_titlebar() called on a realized window` and breaks native titlebars on Linux.
+fn startup_window_background(theme: ThemeMode) -> tauri::window::Color {
+    match theme {
+        ThemeMode::Light => tauri::window::Color(0xf6, 0xf7, 0xf9, 0xff),
+        ThemeMode::Dark | ThemeMode::System => tauri::window::Color(0x0f, 0x12, 0x17, 0xff),
+    }
+}
+
 fn create_main_window<R: tauri::Runtime>(
     app: &tauri::App<R>,
     custom_titlebar_active: bool,
+    theme: ThemeMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let Some(mut window_config) = app
         .config()
@@ -379,10 +387,22 @@ fn create_main_window<R: tauri::Runtime>(
     // rather than in `tauri.conf.json`, because `tauri-cli`'s JSON schema rejects the key.
     window_config.browser_accelerator_keys = false;
 
-    let builder = tauri::WebviewWindowBuilder::from_config(app, &window_config)?;
+    let builder = tauri::WebviewWindowBuilder::from_config(app, &window_config)?
+        .background_color(startup_window_background(theme));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let builder = builder.decorations(!custom_titlebar_active);
-    builder.build()?;
+    let builder = builder.decorations(!custom_titlebar_active).visible(false);
+    let window = builder.build()?;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let fallback_window = window.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if !fallback_window.is_visible().unwrap_or(true) {
+                let _ = fallback_window.show();
+            }
+        });
+    }
     Ok(())
 }
 
@@ -425,12 +445,13 @@ fn setup_app<R: tauri::Runtime>(
         }
     }
 
+    let loaded_settings = state.settings();
     let custom_titlebar_active =
-        PlatformInfo::is_custom_titlebar_supported() && state.settings().custom_titlebar_enabled;
+        PlatformInfo::is_custom_titlebar_supported() && loaded_settings.custom_titlebar_enabled;
     state.set_custom_titlebar_active(custom_titlebar_active);
     state.mark_initialized(identity, directories);
     if options.ensure_base_directories && app.get_webview_window(MAIN_WINDOW_LABEL).is_none() {
-        create_main_window(app, custom_titlebar_active)?;
+        create_main_window(app, custom_titlebar_active, loaded_settings.theme)?;
     }
     notifications::register_notification_action_handler(app);
 

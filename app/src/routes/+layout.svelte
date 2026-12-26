@@ -4,9 +4,10 @@
 
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, type Snippet } from "svelte";
   import { attachDesktopHardening, getSectionHref, resolveSectionFromPath } from "#lib";
-  import type { AppLocale, ThemeMode } from "#lib/api";
+  import { isTauriRuntime, type AppLocale, type ThemeMode } from "#lib/api";
   import {
     AppShell,
     DragDropHost,
@@ -59,6 +60,11 @@
 
   onMount(() => {
     void stores.bootstrap();
+
+    if (isTauriRuntime()) {
+      const win = getCurrentWindow();
+      void win.show().then(() => win.setFocus()).catch(() => {});
+    }
 
     const detachShortcuts = shortcuts.attachWindowListener(
       () => activeSection,

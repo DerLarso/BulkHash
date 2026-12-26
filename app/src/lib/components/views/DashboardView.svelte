@@ -463,7 +463,7 @@
     </section>
   {/if}
 
-  <Card title={i18n.t("dashboard.recent.title")} subtitle={recentSubtitle}>
+  <Card title={i18n.t("dashboard.recent.title")} subtitle={recentSubtitle} fill>
     {#snippet actions()}
       {#if recentDirectories.length > 0}
         <div class="segment-group" role="tablist" aria-label={i18n.t("dashboard.recent.filterKind")}>
@@ -713,6 +713,7 @@
 
 <style>
   .dashboard-stack {
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-4);

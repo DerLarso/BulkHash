@@ -8,7 +8,7 @@
     children?: Snippet;
   }
 
-  let { width = "default", children }: Props = $props();
+  let { width = "full", children }: Props = $props();
 </script>
 
 <div class="view-container width-{width}">
@@ -20,8 +20,11 @@
 <style>
   .view-container {
     width: 100%;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
     margin: 0 auto;
-    padding: var(--space-5) var(--space-6);
+    padding: var(--space-5) clamp(var(--space-5), 2vw, var(--space-8));
   }
 
   .width-narrow {

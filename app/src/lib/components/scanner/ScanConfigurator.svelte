@@ -353,11 +353,13 @@
       </div>
     </Card>
   {:else}
-    <!-- 2. Snapshot Output, Compression & Encryption -->
-    <Card
-      title={i18n.t("scanner.config.output.title")}
-      subtitle={i18n.t("scanner.config.output.subtitle")}
-    >
+    <div class="config-grid">
+      <div class="config-col">
+        <!-- 2. Snapshot Output, Compression & Encryption -->
+        <Card
+          title={i18n.t("scanner.config.output.title")}
+          subtitle={i18n.t("scanner.config.output.subtitle")}
+        >
       <div class="section-stack">
         <div
           class="mode-grid"
@@ -650,11 +652,121 @@
       </div>
     </Card>
 
-    <!-- 3. Filters & Ignore Rules -->
-    <Card
-      title={i18n.t("scanner.config.filters.title")}
-      subtitle={i18n.t("scanner.config.filters.subtitle")}
-    >
+        <!-- 4. Performance & Concurrency -->
+        <Card
+          title={i18n.t("scanner.config.performance.title")}
+          subtitle={i18n.t("scanner.config.performance.subtitle")}
+        >
+          <div class="section-stack">
+            <div class="threads-control-row">
+              <div class="segmented" role="radiogroup" aria-label={i18n.t("scanner.config.performance.threadsLabel")}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={scanConfig.threadMode === "auto"}
+                  class="segment-btn"
+                  class:is-active={scanConfig.threadMode === "auto"}
+                  disabled={controlsDisabled}
+                  onclick={() => {
+                    scanConfig.threadMode = "auto";
+                  }}
+                >
+                  {i18n.t("scanner.config.performance.threadsAuto", {
+                    count: i18n.formatNumber(defaultRayonThreads),
+                  })}
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={scanConfig.threadMode === "custom"}
+                  class="segment-btn"
+                  class:is-active={scanConfig.threadMode === "custom"}
+                  disabled={controlsDisabled}
+                  onclick={() => {
+                    scanConfig.threadMode = "custom";
+                    if (scanConfig.customThreadCount < 1) {
+                      scanConfig.customThreadCount = defaultRayonThreads;
+                    }
+                  }}
+                >
+                  {i18n.t("scanner.config.performance.threadsCustom")}
+                </button>
+              </div>
+
+              {#if scanConfig.threadMode === "custom"}
+                <div class="slider-inline">
+                  <input
+                    type="range"
+                    class="range-input"
+                    min="1"
+                    max={maxThreads}
+                    step="1"
+                    aria-label={i18n.t("scanner.config.performance.threadsSliderLabel")}
+                    disabled={controlsDisabled}
+                    value={Math.min(maxThreads, Math.max(1, scanConfig.customThreadCount))}
+                    oninput={(event) => {
+                      scanConfig.customThreadCount = Math.max(
+                        1,
+                        Number((event.currentTarget as HTMLInputElement).value),
+                      );
+                    }}
+                  />
+                  <span class="range-readout mono">
+                    {i18n.formatNumber(scanConfig.customThreadCount)} / {i18n.formatNumber(maxThreads)}
+                  </span>
+                </div>
+              {:else}
+                <p class="field-hint">
+                  {i18n.t("scanner.config.performance.threadsAutoHint", {
+                    count: i18n.formatNumber(defaultRayonThreads),
+                  })}
+                </p>
+              {/if}
+            </div>
+
+            {#if app.info?.platform.elevated_scan_supported}
+              <div class="divider"></div>
+
+              <div class="toggle-row compact">
+                <div class="toggle-copy">
+                  <span class="toggle-label">{i18n.t("scanner.config.performance.elevatedLabel")}</span>
+                  <p class="toggle-hint">{i18n.t("scanner.config.performance.elevatedHint")}</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={scanConfig.elevatedScan}
+                  aria-label={i18n.t("scanner.config.performance.elevatedLabel")}
+                  class="switch"
+                  class:is-on={scanConfig.elevatedScan}
+                  disabled={controlsDisabled}
+                  onclick={() => {
+                    scanConfig.elevatedScan = !scanConfig.elevatedScan;
+                  }}
+                >
+                  <span class="switch-thumb"></span>
+                </button>
+              </div>
+            {/if}
+
+            <p class="info-note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 16v-4" />
+                <path d="M12 8h.01" />
+              </svg>
+              <span>{i18n.t("scanner.config.performance.symlinksNote")}</span>
+            </p>
+          </div>
+        </Card>
+      </div>
+
+      <div class="config-col">
+        <!-- 3. Filters & Ignore Rules -->
+        <Card
+          title={i18n.t("scanner.config.filters.title")}
+          subtitle={i18n.t("scanner.config.filters.subtitle")}
+        >
       <div class="section-stack">
         <!-- Hidden & System files -->
         <div class="subsection">
@@ -876,114 +988,8 @@
         </div>
       </div>
     </Card>
-
-    <!-- 4. Performance & Concurrency -->
-    <Card
-      title={i18n.t("scanner.config.performance.title")}
-      subtitle={i18n.t("scanner.config.performance.subtitle")}
-    >
-      <div class="section-stack">
-        <div class="threads-control-row">
-          <div class="segmented" role="radiogroup" aria-label={i18n.t("scanner.config.performance.threadsLabel")}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scanConfig.threadMode === "auto"}
-              class="segment-btn"
-              class:is-active={scanConfig.threadMode === "auto"}
-              disabled={controlsDisabled}
-              onclick={() => {
-                scanConfig.threadMode = "auto";
-              }}
-            >
-              {i18n.t("scanner.config.performance.threadsAuto", {
-                count: i18n.formatNumber(defaultRayonThreads),
-              })}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scanConfig.threadMode === "custom"}
-              class="segment-btn"
-              class:is-active={scanConfig.threadMode === "custom"}
-              disabled={controlsDisabled}
-              onclick={() => {
-                scanConfig.threadMode = "custom";
-                if (scanConfig.customThreadCount < 1) {
-                  scanConfig.customThreadCount = defaultRayonThreads;
-                }
-              }}
-            >
-              {i18n.t("scanner.config.performance.threadsCustom")}
-            </button>
-          </div>
-
-          {#if scanConfig.threadMode === "custom"}
-            <div class="slider-inline">
-              <input
-                type="range"
-                class="range-input"
-                min="1"
-                max={maxThreads}
-                step="1"
-                aria-label={i18n.t("scanner.config.performance.threadsSliderLabel")}
-                disabled={controlsDisabled}
-                value={Math.min(maxThreads, Math.max(1, scanConfig.customThreadCount))}
-                oninput={(event) => {
-                  scanConfig.customThreadCount = Math.max(
-                    1,
-                    Number((event.currentTarget as HTMLInputElement).value),
-                  );
-                }}
-              />
-              <span class="range-readout mono">
-                {i18n.formatNumber(scanConfig.customThreadCount)} / {i18n.formatNumber(maxThreads)}
-              </span>
-            </div>
-          {:else}
-            <p class="field-hint">
-              {i18n.t("scanner.config.performance.threadsAutoHint", {
-                count: i18n.formatNumber(defaultRayonThreads),
-              })}
-            </p>
-          {/if}
-        </div>
-
-        {#if app.info?.platform.elevated_scan_supported}
-          <div class="divider"></div>
-
-          <div class="toggle-row compact">
-            <div class="toggle-copy">
-              <span class="toggle-label">{i18n.t("scanner.config.performance.elevatedLabel")}</span>
-              <p class="toggle-hint">{i18n.t("scanner.config.performance.elevatedHint")}</p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={scanConfig.elevatedScan}
-              aria-label={i18n.t("scanner.config.performance.elevatedLabel")}
-              class="switch"
-              class:is-on={scanConfig.elevatedScan}
-              disabled={controlsDisabled}
-              onclick={() => {
-                scanConfig.elevatedScan = !scanConfig.elevatedScan;
-              }}
-            >
-              <span class="switch-thumb"></span>
-            </button>
-          </div>
-        {/if}
-
-        <p class="info-note">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 16v-4" />
-            <path d="M12 8h.01" />
-          </svg>
-          <span>{i18n.t("scanner.config.performance.symlinksNote")}</span>
-        </p>
       </div>
-    </Card>
+    </div>
   {/if}
 </div>
 
@@ -992,6 +998,26 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
+  }
+
+  .config-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+  }
+
+  .config-col {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  @media (min-width: 1200px) {
+    .config-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   .section-stack {
@@ -1020,7 +1046,7 @@
   /* Algorithm Grid */
   .algo-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
     gap: var(--space-2);
   }
 

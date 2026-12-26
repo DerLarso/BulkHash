@@ -187,6 +187,7 @@
         count: i18n.formatNumber(workspace.loadedSnapshots.length),
       })}
       subtitle={i18n.t("explorer.loadedSubtitle")}
+      fill
     >
       <ul class="item-list">
         {#each workspace.loadedSnapshots as snap (snap.snapshot_id)}
@@ -367,6 +368,7 @@
 
 <style>
   .explorer-stack {
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -511,7 +513,7 @@
   }
 
   .modal-container.is-wide {
-    max-width: 960px;
+    max-width: min(1440px, calc(100vw - var(--space-10)));
   }
 
   .status-note {

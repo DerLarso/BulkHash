@@ -2,6 +2,6 @@
   import { SettingsView, ViewContainer } from "#lib/components";
 </script>
 
-<ViewContainer width="narrow">
+<ViewContainer>
   <SettingsView />
 </ViewContainer>

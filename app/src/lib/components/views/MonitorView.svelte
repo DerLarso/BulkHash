@@ -119,7 +119,7 @@
         formatValue={formatCpuPercent}
         {nowLabel}
         ariaLabel={i18n.t("monitor.cpu.ariaLabel")}
-        height={136}
+        height={200}
       />
     </Card>
 
@@ -154,7 +154,7 @@
         formatValue={(v) => i18n.formatBytes(v)}
         {nowLabel}
         ariaLabel={i18n.t("monitor.ram.ariaLabel")}
-        height={136}
+        height={200}
       />
     </Card>
 
@@ -189,7 +189,7 @@
         formatValue={(v) => i18n.formatBytesPerSecond(v)}
         {nowLabel}
         ariaLabel={i18n.t("monitor.read.ariaLabel")}
-        height={136}
+        height={200}
       />
     </Card>
   </div>

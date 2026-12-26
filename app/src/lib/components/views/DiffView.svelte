@@ -222,6 +222,7 @@
         count: i18n.formatNumber(workspace.loadedDiffs.length),
       })}
       subtitle={i18n.t("diff.loadedSubtitle")}
+      fill
     >
       <ul class="item-list">
         {#each workspace.loadedDiffs as diff (diff.diff_id)}
@@ -449,6 +450,7 @@
 
 <style>
   .diff-stack {
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -621,20 +623,20 @@
   }
 
   .modal-container.is-wide {
-    max-width: 960px;
+    max-width: min(1280px, calc(100vw - var(--space-8)));
     transition: max-width var(--transition-base);
   }
 
   .modal-container.is-inspected {
-    max-width: min(1220px, calc(100vw - var(--space-8)));
+    max-width: min(1480px, calc(100vw - var(--space-8)));
   }
 
   .modal-container.is-split {
-    max-width: min(1240px, calc(100vw - var(--space-8)));
+    max-width: min(1560px, calc(100vw - var(--space-8)));
   }
 
   .modal-container.is-split.is-inspected {
-    max-width: min(1440px, calc(100vw - var(--space-8)));
+    max-width: min(1760px, calc(100vw - var(--space-8)));
   }
 
   @keyframes modal-fade-in {

@@ -154,9 +154,16 @@
 
 <style>
   .stack {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
+    align-items: start;
+  }
+
+  @media (min-width: 1120px) {
+    .stack {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   .setting-rows {

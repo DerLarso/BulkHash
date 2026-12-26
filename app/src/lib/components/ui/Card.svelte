@@ -7,16 +7,17 @@
     title?: string;
     subtitle?: string;
     padding?: CardPadding;
+    fill?: boolean;
     actions?: Snippet;
     children?: Snippet;
   }
 
-  let { title, subtitle, padding = "md", actions, children }: Props = $props();
+  let { title, subtitle, padding = "md", fill = false, actions, children }: Props = $props();
 
   const hasHeader = $derived(Boolean(title || subtitle || actions));
 </script>
 
-<section class="card pad-{padding}">
+<section class="card pad-{padding}" class:is-fill={fill}>
   {#if hasHeader}
     <header class="card-header">
       <div class="card-heading">
@@ -48,6 +49,18 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-xs);
+  }
+
+  .card.is-fill {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .card.is-fill .card-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
   }
 
   .pad-none {
