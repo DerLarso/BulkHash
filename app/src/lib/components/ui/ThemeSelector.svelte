@@ -17,31 +17,54 @@
   const { i18n, settings, theme, workspace } = getAppStores();
 
   const groups = $derived.by(() => {
+    const mapPreset = (
+      preset: ThemeDefinition,
+      selectedId: string,
+      defaultId: string,
+    ) => ({
+      preset,
+      selected: selectedId === preset.id,
+      isDefault: preset.id === defaultId,
+      fonts: resolveThemeFonts(preset, theme.activeFont),
+      name: getThemeName(preset),
+      description: getThemeDescription(preset),
+    });
+
     const items: Array<{
       appearance: ThemeAppearance;
+      isDark: boolean;
       presets: ThemeDefinition[];
-      selectedId: string;
-      defaultId: string;
+      cards: ReturnType<typeof mapPreset>[];
       isActiveMode: boolean;
+      groupLabel: string;
+      switchLabel: string;
     }> = [];
 
     if (appearance === "both" || appearance === "light") {
+      const defaultId = getDefaultThemeId("light");
+      const selectedId = theme.lightTheme.id;
       items.push({
         appearance: "light",
+        isDark: false,
         presets: theme.lightThemes,
-        selectedId: theme.lightTheme.id,
-        defaultId: getDefaultThemeId("light"),
+        cards: theme.lightThemes.map((preset) => mapPreset(preset, selectedId, defaultId)),
         isActiveMode: theme.resolved === "light",
+        groupLabel: i18n.t("theme.lightGroupLabel"),
+        switchLabel: i18n.t("theme.switchToLight"),
       });
     }
 
     if (appearance === "both" || appearance === "dark") {
+      const defaultId = getDefaultThemeId("dark");
+      const selectedId = theme.darkTheme.id;
       items.push({
         appearance: "dark",
+        isDark: true,
         presets: theme.darkThemes,
-        selectedId: theme.darkTheme.id,
-        defaultId: getDefaultThemeId("dark"),
+        cards: theme.darkThemes.map((preset) => mapPreset(preset, selectedId, defaultId)),
         isActiveMode: theme.resolved === "dark",
+        groupLabel: i18n.t("theme.darkGroupLabel"),
+        switchLabel: i18n.t("theme.switchToDark"),
       });
     }
 
@@ -111,12 +134,11 @@
 
 <div class="theme-selector">
   {#each groups as group (group.appearance)}
-    {@const isDarkGroup = group.appearance === "dark"}
     <div class="theme-group">
       <div class="group-header">
         <div class="group-title-row">
           <span class="group-icon" aria-hidden="true">
-            {#if isDarkGroup}
+            {#if group.isDark}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
               </svg>
@@ -134,9 +156,7 @@
               </svg>
             {/if}
           </span>
-          <span class="group-title">
-            {i18n.t(isDarkGroup ? "theme.darkGroupLabel" : "theme.lightGroupLabel")}
-          </span>
+          <span class="group-title">{group.groupLabel}</span>
           {#if group.isActiveMode}
             <Badge tone="info" dot>{i18n.t("theme.activeNowBadge")}</Badge>
           {/if}
@@ -148,7 +168,7 @@
             class="activate-mode-btn"
             onclick={() => void activateAppearanceMode(group.appearance)}
           >
-            {i18n.t(isDarkGroup ? "theme.switchToDark" : "theme.switchToLight")}
+            {group.switchLabel}
           </button>
         {/if}
       </div>
@@ -156,97 +176,91 @@
       <div
         class="preset-grid"
         role="radiogroup"
-        aria-label={i18n.t(isDarkGroup ? "theme.darkGroupLabel" : "theme.lightGroupLabel")}
+        aria-label={group.groupLabel}
       >
-        {#each group.presets as preset, index (preset.id)}
-          {@const selected = group.selectedId === preset.id}
-          {@const isDefault = preset.id === group.defaultId}
-          {@const fonts = resolveThemeFonts(preset)}
-          {@const presetName = getThemeName(preset)}
-          {@const presetDesc = getThemeDescription(preset)}
+        {#each group.cards as card, index (card.preset.id)}
           <button
             type="button"
             role="radio"
-            aria-checked={selected}
-            tabindex={selected ? 0 : -1}
-            class="preset-card"
-            class:is-selected={selected}
-            onclick={() => void selectPreset(group.appearance, preset.id)}
+            aria-checked={card.selected}
+            tabindex={card.selected ? 0 : -1}
+            class={["preset-card", card.selected && "is-selected"]}
+            onclick={() => void selectPreset(group.appearance, card.preset.id)}
             onkeydown={(event) =>
               handleRadioKeydown(event, group.appearance, group.presets, index)}
           >
             <div
               class="preview-frame"
               aria-hidden="true"
-              style:background-color={preset.preview.canvas}
-              style:border-color={preset.preview.border}
-              style:font-family={fonts.sans}
+              style:background-color={card.preset.preview.canvas}
+              style:border-color={card.preset.preview.border}
+              style:font-family={card.fonts.sans}
             >
               <div
                 class="preview-sidebar"
-                style:background-color={preset.preview.surface}
-                style:border-right-color={preset.preview.border}
+                style:background-color={card.preset.preview.surface}
+                style:border-right-color={card.preset.preview.border}
               >
                 <span
                   class="preview-brand"
-                  style:background-color={preset.preview.accent}
+                  style:background-color={card.preset.preview.accent}
                 ></span>
                 <span
                   class="preview-nav-item is-active"
-                  style:background-color={preset.tokens.accentSoft}
+                  style:background-color={card.preset.tokens.accentSoft}
                 ></span>
                 <span
                   class="preview-nav-item"
-                  style:background-color={preset.preview.subtle}
+                  style:background-color={card.preset.preview.subtle}
                 ></span>
                 <span
                   class="preview-nav-item"
-                  style:background-color={preset.preview.subtle}
+                  style:background-color={card.preset.preview.subtle}
                 ></span>
               </div>
 
               <div class="preview-main">
                 <div
                   class="preview-card"
-                  style:background-color={preset.preview.surface}
-                  style:border-color={preset.preview.border}
+                  style:background-color={card.preset.preview.surface}
+                  style:border-color={card.preset.preview.border}
                 >
                   <div class="preview-card-top">
-                    <span class="preview-sample" style:color={preset.preview.text}>Aa</span>
+                    <span class="preview-sample" style:color={card.preset.preview.text}>Aa</span>
                     <span
                       class="preview-accent-pill"
-                      style:background-color={preset.preview.accent}
+                      style:background-color={card.preset.preview.accent}
                     ></span>
                   </div>
                   <div class="preview-lines">
                     <span
                       class="preview-line is-primary"
-                      style:background-color={preset.preview.text}
+                      style:background-color={card.preset.preview.text}
                     ></span>
                     <span
                       class="preview-line is-muted"
-                      style:background-color={preset.preview.muted}
+                      style:background-color={card.preset.preview.muted}
                     ></span>
                   </div>
                 </div>
 
                 <div class="preview-dots">
-                  <span class="preview-dot" style:background-color={preset.preview.accent}></span>
-                  <span class="preview-dot" style:background-color={preset.preview.success}></span>
-                  <span class="preview-dot" style:background-color={preset.preview.warning}></span>
-                  <span class="preview-dot" style:background-color={preset.preview.danger}></span>
+                  <span class="preview-dot" style:background-color={card.preset.preview.accent}></span>
+                  <span class="preview-dot" style:background-color={card.preset.preview.success}></span>
+                  <span class="preview-dot" style:background-color={card.preset.preview.warning}></span>
+                  <span class="preview-dot" style:background-color={card.preset.preview.danger}></span>
                 </div>
               </div>
             </div>
 
             <div class="preset-meta">
               <div class="preset-head">
-                <span class="preset-name">{presetName}</span>
+                <span class="preset-name">{card.name}</span>
                 <span class="preset-badges">
-                  {#if isDefault}
+                  {#if card.isDefault}
                     <span class="default-tag">{i18n.t("theme.defaultBadge")}</span>
                   {/if}
-                  {#if selected}
+                  {#if card.selected}
                     <span class="selected-check" aria-hidden="true">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
                         <polyline points="20 6 9 17 4 12" />
@@ -255,8 +269,8 @@
                   {/if}
                 </span>
               </div>
-              {#if presetDesc}
-                <p class="preset-desc">{presetDesc}</p>
+              {#if card.description}
+                <p class="preset-desc">{card.description}</p>
               {/if}
             </div>
           </button>

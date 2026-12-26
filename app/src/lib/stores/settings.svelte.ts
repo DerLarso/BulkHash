@@ -116,6 +116,9 @@ export class SettingsStore {
       if (changes.dark_theme !== undefined) {
         next.dark_theme = changes.dark_theme;
       }
+      if (changes.font_family !== undefined) {
+        next.font_family = changes.font_family;
+      }
       if (changes.locale !== undefined) {
         next.locale = changes.locale;
       }

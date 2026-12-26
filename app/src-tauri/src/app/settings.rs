@@ -47,7 +47,10 @@ pub const DEFAULT_LIGHT_THEME_ID: &str = "default-light";
 /// Default dark mode theme preset identifier (Catppuccin Mocha).
 pub const DEFAULT_DARK_THEME_ID: &str = "catppuccin-mocha";
 
-/// Maximum character length of a theme preset identifier.
+/// Default UI font preset identifier (`Inter`).
+pub const DEFAULT_FONT_FAMILY_ID: &str = "inter";
+
+/// Maximum character length of a theme or font preset identifier.
 pub const MAX_THEME_ID_LEN: usize = 64;
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -70,6 +73,10 @@ fn default_light_theme() -> String {
 
 fn default_dark_theme() -> String {
     String::from(DEFAULT_DARK_THEME_ID)
+}
+
+fn default_font_family() -> String {
+    String::from(DEFAULT_FONT_FAMILY_ID)
 }
 
 /// Preferred UI color theme persisted in user settings.
@@ -249,6 +256,9 @@ pub struct AppSettings {
     /// Selected dark-mode theme preset identifier (e.g. `"catppuccin-mocha"`, `"nord-dark"`).
     #[serde(default = "default_dark_theme")]
     pub dark_theme: String,
+    /// Selected UI font preset identifier (e.g. `"inter"`, `"ibm-plex-sans"`, `"system"`).
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
     /// Preferred UI language (`en`, `de`).
     #[serde(default)]
     pub locale: AppLocale,
@@ -294,6 +304,7 @@ impl Default for AppSettings {
             theme: ThemeMode::System,
             light_theme: default_light_theme(),
             dark_theme: default_dark_theme(),
+            font_family: default_font_family(),
             locale: AppLocale::En,
             custom_titlebar_enabled: default_custom_titlebar_enabled(),
             sound_effects_enabled: false,
@@ -316,8 +327,9 @@ impl AppSettings {
         self.schema_version = CURRENT_SETTINGS_SCHEMA_VERSION;
         self.default_thread_count = normalize_thread_count(self.default_thread_count);
         self.max_recent_files = clamp_max_recent_files(self.max_recent_files);
-        self.light_theme = sanitize_theme_id_lossy(&self.light_theme, DEFAULT_LIGHT_THEME_ID);
-        self.dark_theme = sanitize_theme_id_lossy(&self.dark_theme, DEFAULT_DARK_THEME_ID);
+        self.light_theme = sanitize_preset_id_lossy(&self.light_theme, DEFAULT_LIGHT_THEME_ID);
+        self.dark_theme = sanitize_preset_id_lossy(&self.dark_theme, DEFAULT_DARK_THEME_ID);
+        self.font_family = sanitize_preset_id_lossy(&self.font_family, DEFAULT_FONT_FAMILY_ID);
         self.notifications.min_duration_ms =
             clamp_notification_min_duration_ms(self.notifications.min_duration_ms);
 
@@ -583,6 +595,17 @@ pub fn validate_theme_id(raw: &str, field_name: &str) -> Result<String, BulkHash
     Ok(normalized)
 }
 
+/// Validates and normalizes a font preset identifier using the same safe ASCII identifier rules
+/// as [`validate_theme_id`].
+///
+/// # Errors
+///
+/// Returns [`BulkHashError::InvalidArgument`] if the identifier is empty, too long, or contains
+/// disallowed characters.
+pub fn validate_font_family_id(raw: &str, field_name: &str) -> Result<String, BulkHashError> {
+    validate_theme_id(raw, field_name)
+}
+
 /// Validates and normalizes an optional directory path for settings (`None` or empty/whitespace
 /// clears the setting; rejects NUL bytes and `..` traversal segments).
 ///
@@ -797,8 +820,8 @@ fn sanitize_optional_path_lossy(raw: Option<String>) -> Option<String> {
         .flatten()
 }
 
-fn sanitize_theme_id_lossy(raw: &str, fallback: &str) -> String {
-    validate_theme_id(raw, "theme")
+fn sanitize_preset_id_lossy(raw: &str, fallback: &str) -> String {
+    validate_theme_id(raw, "preset")
         .unwrap_or_else(|_| String::from(fallback))
 }
 
@@ -888,6 +911,7 @@ mod tests {
             theme: ThemeMode::Dark,
             light_theme: String::from("catppuccin-latte"),
             dark_theme: String::from("nord-dark"),
+            font_family: String::from("ibm-plex-sans"),
             locale: AppLocale::De,
             sound_effects_enabled: true,
             onboarding_completed: true,
@@ -988,6 +1012,7 @@ mod tests {
         assert_eq!(parsed.theme, ThemeMode::Dark);
         assert_eq!(parsed.light_theme, DEFAULT_LIGHT_THEME_ID);
         assert_eq!(parsed.dark_theme, DEFAULT_DARK_THEME_ID);
+        assert_eq!(parsed.font_family, DEFAULT_FONT_FAMILY_ID);
         assert_eq!(parsed.schema_version, CURRENT_SETTINGS_SCHEMA_VERSION);
         assert_eq!(parsed.max_recent_files, DEFAULT_MAX_RECENT_FILES);
     }
@@ -997,10 +1022,12 @@ mod tests {
         let mut settings = AppSettings {
             light_theme: String::from("   "),
             dark_theme: String::from("../escape"),
+            font_family: String::from("not a valid font!"),
             ..AppSettings::default()
         };
         settings.normalize();
         assert_eq!(settings.light_theme, DEFAULT_LIGHT_THEME_ID);
         assert_eq!(settings.dark_theme, DEFAULT_DARK_THEME_ID);
+        assert_eq!(settings.font_family, DEFAULT_FONT_FAMILY_ID);
     }
 }

@@ -33,6 +33,9 @@ export {
   DEFAULT_THEME_FONTS,
   THEME_FONT_CSS_VARS,
   THEME_TOKEN_CSS_VARS,
+  type FontPreset,
+  type FontPresetCategory,
+  type FontPresetInput,
   type ThemeAppearance,
   type ThemeDefinition,
   type ThemeFonts,
@@ -41,6 +44,23 @@ export {
   type ThemePreview,
   type ThemeTokens,
 } from "./types";
+export {
+  BUILTIN_FONT_PRESETS,
+  DEFAULT_FONT_PRESET_ID,
+  defineFontPreset,
+  getAllFontPresets,
+  getFontPresetById,
+  ibmPlexSansFontPreset,
+  interFontPreset,
+  jetBrainsMonoFontPreset,
+  plusJakartaSansFontPreset,
+  registerFontPreset,
+  resolveFontPreset,
+  spaceGroteskFontPreset,
+  subscribeFontRegistry,
+  systemFontPreset,
+  unregisterFontPreset,
+} from "./fonts";
 export {
   applyThemeToDocument,
   clearThemeFromDocument,

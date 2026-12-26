@@ -11,8 +11,8 @@ use crate::app::{
     notifications::{clamp_notification_min_duration_ms, validate_notification_sound},
     settings::{
         AppSettings, RecentFileEntry, SETTINGS_CHANGED_EVENT, clamp_max_recent_files,
-        normalize_thread_count, validate_default_ignore_patterns, validate_optional_settings_path,
-        validate_theme_id,
+        normalize_thread_count, validate_default_ignore_patterns, validate_font_family_id,
+        validate_optional_settings_path, validate_theme_id,
     },
     state::AppState,
 };
@@ -105,6 +105,9 @@ pub async fn update_settings<R: tauri::Runtime>(
             }
             if let Some(dark_theme) = request.dark_theme {
                 current.dark_theme = validate_theme_id(&dark_theme, "dark_theme")?;
+            }
+            if let Some(font_family) = request.font_family {
+                current.font_family = validate_font_family_id(&font_family, "font_family")?;
             }
             if let Some(locale) = request.locale {
                 current.locale = locale;

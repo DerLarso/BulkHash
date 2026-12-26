@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "#lib/styles/fonts";
   import "#lib/styles/tokens.css";
   import "#lib/styles/base.css";
 
@@ -31,6 +32,7 @@
   let lastSyncedSettingsTheme: ThemeMode | null = null;
   let lastSyncedLightTheme: string | null = null;
   let lastSyncedDarkTheme: string | null = null;
+  let lastSyncedFontFamily: string | null = null;
   let lastSyncedSettingsLocale: AppLocale | null = null;
 
   const activeSection = $derived(resolveSectionFromPath(page.url.pathname));
@@ -52,14 +54,17 @@
     const themeChanged = remoteSettings.theme !== lastSyncedSettingsTheme;
     const lightChanged = remoteSettings.light_theme !== lastSyncedLightTheme;
     const darkChanged = remoteSettings.dark_theme !== lastSyncedDarkTheme;
-    if (themeChanged || lightChanged || darkChanged) {
+    const fontChanged = remoteSettings.font_family !== lastSyncedFontFamily;
+    if (themeChanged || lightChanged || darkChanged || fontChanged) {
       lastSyncedSettingsTheme = remoteSettings.theme;
       lastSyncedLightTheme = remoteSettings.light_theme;
       lastSyncedDarkTheme = remoteSettings.dark_theme;
+      lastSyncedFontFamily = remoteSettings.font_family;
       theme.syncFromSettings({
         theme: remoteSettings.theme,
         light_theme: remoteSettings.light_theme,
         dark_theme: remoteSettings.dark_theme,
+        font_family: remoteSettings.font_family,
       });
     }
   });

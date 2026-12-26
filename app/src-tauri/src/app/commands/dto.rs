@@ -1515,6 +1515,8 @@ pub struct UpdateSettingsRequest {
     #[serde(default)]
     pub dark_theme: Option<String>,
     #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
     pub locale: Option<AppLocale>,
     #[serde(default)]
     pub custom_titlebar_enabled: Option<bool>,

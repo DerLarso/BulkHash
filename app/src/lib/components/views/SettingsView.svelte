@@ -13,6 +13,7 @@
     Badge,
     Button,
     Card,
+    FontSelector,
     LanguageSwitcher,
     RevealInExplorerButton,
     SectionHeader,
@@ -402,6 +403,14 @@
             <p class="setting-hint">{i18n.t("settings.appearanceCard.themePresetsHint")}</p>
           </div>
           <ThemeSelector />
+        </div>
+
+        <div class="setting-row is-stacked">
+          <div class="setting-copy">
+            <span class="setting-label">{i18n.t("settings.appearanceCard.fontLabel")}</span>
+            <p class="setting-hint">{i18n.t("settings.appearanceCard.fontHint")}</p>
+          </div>
+          <FontSelector />
         </div>
 
         <div class="setting-row">

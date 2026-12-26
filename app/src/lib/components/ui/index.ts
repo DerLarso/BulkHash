@@ -5,6 +5,7 @@ export { default as CopyButton } from "./CopyButton.svelte";
 export { default as DragDropHost } from "./DragDropHost.svelte";
 export { default as DropZone } from "./DropZone.svelte";
 export { default as EmptyState } from "./EmptyState.svelte";
+export { default as FontSelector } from "./FontSelector.svelte";
 export { default as LanguageSwitcher } from "./LanguageSwitcher.svelte";
 export { default as MetricChart } from "./MetricChart.svelte";
 export { default as RevealInExplorerButton } from "./RevealInExplorerButton.svelte";

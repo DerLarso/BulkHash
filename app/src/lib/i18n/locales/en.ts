@@ -72,6 +72,26 @@ export const en = {
   "theme.presets.nordDark.name": "Nord Polar",
   "theme.presets.nordDark.description": "Arctic Polar Night surfaces with calm cyan Frost accents",
 
+  // Font selector
+  "font.selectorLabel": "Select interface font",
+  "font.saveErrorTitle": "Could not save font",
+  "font.sampleLine": "BulkHash · 0123456789",
+  "font.category.sans": "Sans",
+  "font.category.mono": "Mono",
+  "font.category.system": "System",
+  "font.presets.inter.name": "Inter",
+  "font.presets.inter.description": "Balanced modern UI sans-serif with crisp legibility",
+  "font.presets.ibmPlexSans.name": "IBM Plex Sans",
+  "font.presets.ibmPlexSans.description": "Engineered technical grotesque with clean letterforms",
+  "font.presets.plusJakartaSans.name": "Plus Jakarta Sans",
+  "font.presets.plusJakartaSans.description": "Smooth geometric sans-serif with contemporary clarity",
+  "font.presets.spaceGrotesk.name": "Space Grotesk",
+  "font.presets.spaceGrotesk.description": "Distinctive tech-geometric sans with monospace heritage",
+  "font.presets.jetbrainsMono.name": "JetBrains Mono",
+  "font.presets.jetbrainsMono.description": "Full developer monospace aesthetic across the interface",
+  "font.presets.system.name": "System UI",
+  "font.presets.system.description": "Uses your operating system's native interface font",
+
   // Language switcher
   "language.label": "Language",
   "language.selectorLabel": "Select interface language",
@@ -889,6 +909,9 @@ export const en = {
   "settings.appearanceCard.themePresetsLabel": "Theme presets",
   "settings.appearanceCard.themePresetsHint":
     "Choose separate themes for Light and Dark mode. Only colors and typography change while layout stays identical.",
+  "settings.appearanceCard.fontLabel": "Interface font",
+  "settings.appearanceCard.fontHint":
+    "Choose the font used throughout the interface. Inter is active by default and layout stays identical.",
   "settings.appearanceCard.languageLabel": "Interface language",
   "settings.appearanceCard.languageHint":
     "Applies to the desktop UI as well as OS desktop notifications.",

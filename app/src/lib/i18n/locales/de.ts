@@ -74,6 +74,26 @@ export const de: TranslationCatalog = {
   "theme.presets.nordDark.name": "Nord Polar",
   "theme.presets.nordDark.description": "Arktisches Polar Night mit ruhigen Cyan-Frost-Akzenten",
 
+  // Font selector
+  "font.selectorLabel": "Schriftart auswählen",
+  "font.saveErrorTitle": "Schriftart konnte nicht gespeichert werden",
+  "font.sampleLine": "BulkHash · 0123456789",
+  "font.category.sans": "Sans",
+  "font.category.mono": "Mono",
+  "font.category.system": "System",
+  "font.presets.inter.name": "Inter",
+  "font.presets.inter.description": "Ausgewogene moderne UI-Schrift mit klarer Lesbarkeit",
+  "font.presets.ibmPlexSans.name": "IBM Plex Sans",
+  "font.presets.ibmPlexSans.description": "Technische Grotesk-Schrift mit präzisen Buchstabenformen",
+  "font.presets.plusJakartaSans.name": "Plus Jakarta Sans",
+  "font.presets.plusJakartaSans.description": "Moderne geometrische Sans-Serif mit weichen Proportionen",
+  "font.presets.spaceGrotesk.name": "Space Grotesk",
+  "font.presets.spaceGrotesk.description": "Markante Tech-Grotesk mit leichtem Monospace-Charakter",
+  "font.presets.jetbrainsMono.name": "JetBrains Mono",
+  "font.presets.jetbrainsMono.description": "Durchgängige Entwickler-Monospace-Schrift für die gesamte UI",
+  "font.presets.system.name": "System-Schriftart",
+  "font.presets.system.description": "Verwendet die native Oberflächenschrift deines Betriebssystems",
+
   // Language switcher
   "language.label": "Sprache",
   "language.selectorLabel": "Oberflächensprache auswählen",
@@ -895,6 +915,9 @@ export const de: TranslationCatalog = {
   "settings.appearanceCard.themePresetsLabel": "Theme-Auswahl",
   "settings.appearanceCard.themePresetsHint":
     "Wähle jeweils ein eigenes Theme für den hellen und dunklen Modus. Nur Farben und Schriftarten ändern sich, das Layout bleibt unverändert.",
+  "settings.appearanceCard.fontLabel": "Schriftart",
+  "settings.appearanceCard.fontHint":
+    "Wähle die Schriftart für die Benutzeroberfläche. Standardmäßig ist Inter aktiv; das Layout bleibt unverändert.",
   "settings.appearanceCard.languageLabel": "Oberflächensprache",
   "settings.appearanceCard.languageHint":
     "Gilt sowohl für die Benutzeroberfläche als auch für OS-Benachrichtigungen.",

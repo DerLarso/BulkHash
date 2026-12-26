@@ -51,6 +51,7 @@ export interface AppSettings {
   theme: ThemeMode;
   light_theme: string;
   dark_theme: string;
+  font_family: string;
   locale: AppLocale;
   custom_titlebar_enabled: boolean;
   sound_effects_enabled: boolean;
@@ -85,6 +86,7 @@ export interface UpdateSettingsRequest {
   theme?: ThemeMode;
   light_theme?: string;
   dark_theme?: string;
+  font_family?: string;
   locale?: AppLocale;
   custom_titlebar_enabled?: boolean;
   sound_effects_enabled?: boolean;
@@ -199,6 +201,9 @@ export async function updateSettings(patch: UpdateSettingsRequest): Promise<AppS
   }
   if (patch.dark_theme !== undefined) {
     request.dark_theme = patch.dark_theme;
+  }
+  if (patch.font_family !== undefined) {
+    request.font_family = patch.font_family;
   }
   if (patch.locale !== undefined) {
     request.locale = patch.locale;

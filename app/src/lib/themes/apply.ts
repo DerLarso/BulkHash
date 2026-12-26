@@ -3,6 +3,7 @@ import {
   DEFAULT_THEME_FONTS,
   THEME_FONT_CSS_VARS,
   THEME_TOKEN_CSS_VARS,
+  type FontPreset,
   type ThemeDefinition,
   type ThemeFonts,
   type ThemeInput,
@@ -83,18 +84,27 @@ export function extendTheme(
   });
 }
 
-/** Resolves effective sans & mono font stacks for a theme, falling back to BulkHash defaults. */
-export function resolveThemeFonts(theme: ThemeDefinition): ThemeFonts {
+/**
+ * Resolves effective sans & mono font stacks for a theme, applying an explicit user font
+ * preset override when provided and falling back to theme/default stacks.
+ */
+export function resolveThemeFonts(
+  theme: ThemeDefinition,
+  fontPreset?: FontPreset | null,
+): ThemeFonts {
   return {
-    sans: theme.fonts?.sans ?? DEFAULT_THEME_FONTS.sans,
-    mono: theme.fonts?.mono ?? DEFAULT_THEME_FONTS.mono,
+    sans: fontPreset?.sans ?? theme.fonts?.sans ?? DEFAULT_THEME_FONTS.sans,
+    mono: fontPreset?.mono ?? theme.fonts?.mono ?? DEFAULT_THEME_FONTS.mono,
   };
 }
 
-/** Converts a `ThemeDefinition` into its complete map of CSS custom property assignments. */
-export function themeToCssVariables(theme: ThemeDefinition): Record<string, string> {
+/** Converts a `ThemeDefinition` (and optional font preset) into CSS custom property assignments. */
+export function themeToCssVariables(
+  theme: ThemeDefinition,
+  fontPreset?: FontPreset | null,
+): Record<string, string> {
   const vars: Record<string, string> = {};
-  const fonts = resolveThemeFonts(theme);
+  const fonts = resolveThemeFonts(theme, fontPreset);
 
   for (const [key, cssVar] of Object.entries(THEME_FONT_CSS_VARS) as Array<
     [keyof ThemeFonts, `--${string}`]
@@ -115,7 +125,11 @@ export function themeToCssVariables(theme: ThemeDefinition): Record<string, stri
  * Applies the active theme's visual tokens and typography stacks to `document.documentElement`.
  * Layout tokens (spacing, radii, font scale, bar heights) are never mutated.
  */
-export function applyThemeToDocument(theme: ThemeDefinition, mode: ThemeMode): void {
+export function applyThemeToDocument(
+  theme: ThemeDefinition,
+  mode: ThemeMode,
+  fontPreset?: FontPreset | null,
+): void {
   if (typeof document === "undefined") {
     return;
   }
@@ -123,9 +137,12 @@ export function applyThemeToDocument(theme: ThemeDefinition, mode: ThemeMode): v
   root.dataset.theme = theme.appearance;
   root.dataset.themeMode = mode;
   root.dataset.themeId = theme.id;
+  if (fontPreset) {
+    root.dataset.fontId = fontPreset.id;
+  }
   root.style.colorScheme = theme.appearance;
 
-  const cssVars = themeToCssVariables(theme);
+  const cssVars = themeToCssVariables(theme, fontPreset);
   for (const [cssVar, value] of Object.entries(cssVars)) {
     root.style.setProperty(cssVar, value);
   }

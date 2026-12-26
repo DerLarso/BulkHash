@@ -12,11 +12,49 @@ export interface ThemeFonts {
   mono: string;
 }
 
-/** Default BulkHash UI and monospace font stacks. */
+/** Default BulkHash UI (`Inter`) and monospace (`JetBrains Mono`) font stacks. */
 export const DEFAULT_THEME_FONTS: Readonly<ThemeFonts> = {
-  sans: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-  mono: '"JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+  sans: '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  mono: '"JetBrains Mono Variable", "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
 };
+
+/** Stylistic category badge shown for a selectable font preset. */
+export type FontPresetCategory = "sans" | "mono" | "system";
+
+/** Selectable UI font preset registered in BulkHash's font registry. */
+export interface FontPreset {
+  /** Stable kebab-case identifier persisted in `settings.json` (e.g. `"inter"`, `"ibm-plex-sans"`). */
+  readonly id: string;
+  /** Fallback display name shown when no `nameKey` translation is provided. */
+  readonly name: string;
+  /** Optional fallback short description. */
+  readonly description?: string;
+  /** Optional i18n key for localized preset name. */
+  readonly nameKey?: TranslationKey;
+  /** Optional i18n key for localized description. */
+  readonly descriptionKey?: TranslationKey;
+  /** Broad typographic classification used for subtle badges in Settings. */
+  readonly category: FontPresetCategory;
+  /** CSS `font-family` stack applied to `--font-sans`. */
+  readonly sans: string;
+  /** Optional `--font-mono` override (inherits the theme/default monospace stack when omitted). */
+  readonly mono?: string;
+  /** Optional custom specimen preview text shown inside the Font Selector card. */
+  readonly previewSample?: string;
+}
+
+/** Input accepted by `defineFontPreset()`. */
+export interface FontPresetInput {
+  id: string;
+  name: string;
+  description?: string;
+  nameKey?: TranslationKey;
+  descriptionKey?: TranslationKey;
+  category: FontPresetCategory;
+  sans: string;
+  mono?: string;
+  previewSample?: string;
+}
 
 /**
  * Complete set of visual CSS tokens controlled by a theme preset.

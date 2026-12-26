@@ -42,12 +42,13 @@ pub use notifications::{
 };
 pub use settings::{
     AppLocale, AppSettings, CURRENT_SETTINGS_SCHEMA_VERSION, DEFAULT_DARK_THEME_ID,
-    DEFAULT_LIGHT_THEME_ID, DEFAULT_MAX_RECENT_FILES, DiffViewMode, MAX_DEFAULT_IGNORE_PATTERNS,
-    MAX_DEFAULT_THREAD_COUNT, MAX_IGNORE_PATTERN_LEN, MAX_RECENT_FILES_LIMIT, MAX_RECENT_LABEL_LEN,
-    MAX_THEME_ID_LEN, RecentEntryKind, RecentFileEntry, SETTINGS_CHANGED_EVENT, SETTINGS_FILE_NAME,
-    SettingsLoadOutcome, ThemeMode, clamp_max_recent_files, load_settings_from_path,
-    normalize_thread_count, save_settings_to_path, validate_default_ignore_patterns,
-    validate_optional_settings_path, validate_theme_id,
+    DEFAULT_FONT_FAMILY_ID, DEFAULT_LIGHT_THEME_ID, DEFAULT_MAX_RECENT_FILES, DiffViewMode,
+    MAX_DEFAULT_IGNORE_PATTERNS, MAX_DEFAULT_THREAD_COUNT, MAX_IGNORE_PATTERN_LEN,
+    MAX_RECENT_FILES_LIMIT, MAX_RECENT_LABEL_LEN, MAX_THEME_ID_LEN, RecentEntryKind,
+    RecentFileEntry, SETTINGS_CHANGED_EVENT, SETTINGS_FILE_NAME, SettingsLoadOutcome, ThemeMode,
+    clamp_max_recent_files, load_settings_from_path, normalize_thread_count, save_settings_to_path,
+    validate_default_ignore_patterns, validate_font_family_id, validate_optional_settings_path,
+    validate_theme_id,
 };
 pub use state::{
     ActiveScanGuard, ActiveScanSummary, AppState, LoadedDiffSummary, LoadedSnapshotSummary,

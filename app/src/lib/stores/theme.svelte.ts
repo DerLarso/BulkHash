@@ -2,11 +2,16 @@ import type { ResolvedTheme } from "../types/ui";
 import { isTauriRuntime, type AppSettings, type ThemeMode } from "../api";
 import {
   DEFAULT_DARK_THEME_ID,
+  DEFAULT_FONT_PRESET_ID,
   DEFAULT_LIGHT_THEME_ID,
   applyThemeToDocument,
+  getAllFontPresets,
   getThemesByAppearance,
+  resolveFontPreset,
   resolveThemeForAppearance,
+  subscribeFontRegistry,
   subscribeThemeRegistry,
+  type FontPreset,
   type ThemeAppearance,
   type ThemeDefinition,
 } from "../themes";
@@ -15,6 +20,7 @@ import type { SettingsStore } from "./settings.svelte";
 const THEME_MODE_STORAGE_KEY = "bulkhash:theme";
 const LIGHT_THEME_STORAGE_KEY = "bulkhash:light-theme";
 const DARK_THEME_STORAGE_KEY = "bulkhash:dark-theme";
+const FONT_FAMILY_STORAGE_KEY = "bulkhash:font-family";
 const DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
 /** Type guard validating persisted or incoming theme mode strings. */
@@ -59,6 +65,10 @@ function readCachedPresetId(appearance: ThemeAppearance): string {
   return resolveThemeForAppearance(readStorageItem(key), appearance).id;
 }
 
+function readCachedFontFamilyId(): string {
+  return resolveFontPreset(readStorageItem(FONT_FAMILY_STORAGE_KEY)).id;
+}
+
 function detectSystemTheme(): ResolvedTheme {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return "light";
@@ -66,12 +76,16 @@ function detectSystemTheme(): ResolvedTheme {
   return window.matchMedia(DARK_MEDIA_QUERY).matches ? "dark" : "light";
 }
 
-export type ThemeSettingsSyncPayload = Pick<AppSettings, "theme" | "light_theme" | "dark_theme">;
+export type ThemeSettingsSyncPayload = Pick<
+  AppSettings,
+  "theme" | "light_theme" | "dark_theme" | "font_family"
+>;
 
 /**
- * Reactive theme store managing:
+ * Reactive theme & typography store managing:
  * - `"system" | "light" | "dark"` color-scheme mode selection
  * - Separate light-mode and dark-mode theme presets from the extensible theme registry
+ * - Selectable UI font preset from the extensible font registry (`Inter` default)
  * - Live OS preference tracking (`prefers-color-scheme`)
  * - `localStorage` caching for flicker-free startup
  * - Persistence to Rust's `settings.json` via `SettingsStore`
@@ -80,6 +94,7 @@ export class ThemeStore {
   mode = $state<ThemeMode>("system");
   lightThemeId = $state<string>(DEFAULT_LIGHT_THEME_ID);
   darkThemeId = $state<string>(DEFAULT_DARK_THEME_ID);
+  fontFamilyId = $state<string>(DEFAULT_FONT_PRESET_ID);
   systemTheme = $state<ResolvedTheme>("light");
   #pendingSaves = $state(0);
   #registryVersion = $state(0);
@@ -100,6 +115,11 @@ export class ThemeStore {
     return getThemesByAppearance("dark");
   });
 
+  readonly fontPresets = $derived.by<FontPreset[]>(() => {
+    void this.#registryVersion;
+    return getAllFontPresets();
+  });
+
   readonly lightTheme = $derived.by<ThemeDefinition>(() => {
     void this.#registryVersion;
     return resolveThemeForAppearance(this.lightThemeId, "light");
@@ -108,6 +128,11 @@ export class ThemeStore {
   readonly darkTheme = $derived.by<ThemeDefinition>(() => {
     void this.#registryVersion;
     return resolveThemeForAppearance(this.darkThemeId, "dark");
+  });
+
+  readonly activeFont = $derived.by<FontPreset>(() => {
+    void this.#registryVersion;
+    return resolveFontPreset(this.fontFamilyId);
   });
 
   readonly activeTheme = $derived<ThemeDefinition>(
@@ -119,16 +144,19 @@ export class ThemeStore {
   #mediaQuery: MediaQueryList | null = null;
   #mediaListener: ((event: MediaQueryListEvent) => void) | null = null;
   #unsubscribeRegistry: (() => void) | null = null;
+  #unsubscribeFontRegistry: (() => void) | null = null;
   #initialized = false;
   #modeRequestSeq = 0;
   #lightRequestSeq = 0;
   #darkRequestSeq = 0;
+  #fontRequestSeq = 0;
 
   constructor(settings: SettingsStore) {
     this.#settings = settings;
     this.mode = readCachedThemeMode();
     this.lightThemeId = readCachedPresetId("light");
     this.darkThemeId = readCachedPresetId("dark");
+    this.fontFamilyId = readCachedFontFamilyId();
     this.systemTheme = detectSystemTheme();
     this.#applyToDocument();
   }
@@ -151,10 +179,12 @@ export class ThemeStore {
       mq.addEventListener("change", this.#mediaListener);
     }
 
-    this.#unsubscribeRegistry = subscribeThemeRegistry(() => {
+    const onRegistryMutation = () => {
       this.#registryVersion += 1;
       this.#applyToDocument();
-    });
+    };
+    this.#unsubscribeRegistry = subscribeThemeRegistry(onRegistryMutation);
+    this.#unsubscribeFontRegistry = subscribeFontRegistry(onRegistryMutation);
 
     this.#applyToDocument();
   }
@@ -187,6 +217,12 @@ export class ThemeStore {
       const resolvedDark = resolveThemeForAppearance(input.dark_theme, "dark").id;
       this.darkThemeId = resolvedDark;
       writeStorageItem(DARK_THEME_STORAGE_KEY, resolvedDark);
+      changed = true;
+    }
+    if (input.font_family !== undefined) {
+      const resolvedFont = resolveFontPreset(input.font_family).id;
+      this.fontFamilyId = resolvedFont;
+      writeStorageItem(FONT_FAMILY_STORAGE_KEY, resolvedFont);
       changed = true;
     }
     if (changed) {
@@ -302,6 +338,39 @@ export class ThemeStore {
     return appearance === "dark" ? this.setDarkTheme(themeId) : this.setLightTheme(themeId);
   }
 
+  /** Selects and persists the active UI font preset immediately. */
+  async setFontFamily(fontId: string): Promise<boolean> {
+    const resolved = resolveFontPreset(fontId);
+    const nextId = resolved.id;
+    const previousId = this.fontFamilyId;
+    if (nextId === previousId && this.#settings.settings?.font_family === nextId) {
+      return true;
+    }
+
+    this.fontFamilyId = nextId;
+    writeStorageItem(FONT_FAMILY_STORAGE_KEY, nextId);
+    this.#applyToDocument();
+
+    if (!isTauriRuntime()) {
+      return true;
+    }
+
+    const requestId = ++this.#fontRequestSeq;
+    this.#pendingSaves += 1;
+    try {
+      const updated = await this.#settings.patch({ font_family: nextId });
+      if (!updated && requestId === this.#fontRequestSeq) {
+        this.fontFamilyId = previousId;
+        writeStorageItem(FONT_FAMILY_STORAGE_KEY, previousId);
+        this.#applyToDocument();
+        return false;
+      }
+      return Boolean(updated);
+    } finally {
+      this.#pendingSaves = Math.max(0, this.#pendingSaves - 1);
+    }
+  }
+
   /** Cycles through `system -> light -> dark -> system`. */
   async cycle(): Promise<boolean> {
     const order: readonly ThemeMode[] = ["system", "light", "dark"];
@@ -309,19 +378,21 @@ export class ThemeStore {
     return this.setMode(order[nextIndex]);
   }
 
-  /** Cleans up the OS media-query and theme registry listeners. */
+  /** Cleans up the OS media-query and theme/font registry listeners. */
   destroy(): void {
     if (this.#mediaQuery && this.#mediaListener) {
       this.#mediaQuery.removeEventListener("change", this.#mediaListener);
     }
     this.#unsubscribeRegistry?.();
+    this.#unsubscribeFontRegistry?.();
     this.#unsubscribeRegistry = null;
+    this.#unsubscribeFontRegistry = null;
     this.#mediaQuery = null;
     this.#mediaListener = null;
     this.#initialized = false;
   }
 
   #applyToDocument(): void {
-    applyThemeToDocument(this.activeTheme, this.mode);
+    applyThemeToDocument(this.activeTheme, this.mode, this.activeFont);
   }
 }

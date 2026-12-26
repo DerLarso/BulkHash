@@ -125,6 +125,7 @@ fn settings_update_persists_and_reloads_across_restarts() {
         assert_eq!(info.settings.default_algorithm, HashAlgorithm::Blake3);
         assert_eq!(info.settings.light_theme, "default-light");
         assert_eq!(info.settings.dark_theme, "catppuccin-mocha");
+        assert_eq!(info.settings.font_family, "inter");
 
         let updated: AppSettings = invoke_ipc(
             &app,
@@ -145,6 +146,7 @@ fn settings_update_persists_and_reloads_across_restarts() {
                     "theme": "dark",
                     "light_theme": "catppuccin-latte",
                     "dark_theme": "nord-dark",
+                    "font_family": "ibm-plex-sans",
                     "locale": "de",
                     "custom_titlebar_enabled": false,
                     "sound_effects_enabled": true,
@@ -170,6 +172,7 @@ fn settings_update_persists_and_reloads_across_restarts() {
         assert_eq!(updated.theme, ThemeMode::Dark);
         assert_eq!(updated.light_theme, "catppuccin-latte");
         assert_eq!(updated.dark_theme, "nord-dark");
+        assert_eq!(updated.font_family, "ibm-plex-sans");
         assert_eq!(updated.locale, AppLocale::De);
         assert!(!updated.custom_titlebar_enabled);
         assert!(updated.sound_effects_enabled);
@@ -239,6 +242,7 @@ fn settings_update_persists_and_reloads_across_restarts() {
             assert_eq!(reloaded.theme, ThemeMode::Dark);
             assert_eq!(reloaded.light_theme, "catppuccin-latte");
             assert_eq!(reloaded.dark_theme, "nord-dark");
+            assert_eq!(reloaded.font_family, "ibm-plex-sans");
             assert_eq!(reloaded.locale, AppLocale::De);
             assert_eq!(
                 reloaded.default_ignore_patterns,
@@ -295,6 +299,18 @@ fn settings_validation_rejects_invalid_paths_and_ignore_patterns() {
     )
     .expect_err("invalid theme id must fail");
     assert_eq!(theme_err["kind"], "InvalidArgument");
+
+    let font_err = invoke_ipc::<AppSettings>(
+        &app,
+        "update_settings",
+        json!({
+            "request": {
+                "font_family": "bad font/name"
+            }
+        }),
+    )
+    .expect_err("invalid font id must fail");
+    assert_eq!(font_err["kind"], "InvalidArgument");
 }
 
 #[test]
@@ -311,7 +327,8 @@ fn reset_and_reload_settings_commands_work() {
                 "default_algorithm": "Md5",
                 "theme": "light",
                 "light_theme": "rose-pine-dawn",
-                "dark_theme": "midnight-slate"
+                "dark_theme": "midnight-slate",
+                "font_family": "space-grotesk"
             }
         }),
     )
@@ -343,6 +360,7 @@ fn reset_and_reload_settings_commands_work() {
     assert_eq!(reset_keep.theme, ThemeMode::System);
     assert_eq!(reset_keep.light_theme, "default-light");
     assert_eq!(reset_keep.dark_theme, "catppuccin-mocha");
+    assert_eq!(reset_keep.font_family, "inter");
     assert_eq!(reset_keep.recent_files.len(), 1);
 
     // Edit settings.json externally and reload
