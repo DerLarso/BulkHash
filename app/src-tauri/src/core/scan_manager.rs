@@ -39,6 +39,7 @@ pub struct ScanManager {
     ignored_count: usize,
     hidden_filter: HiddenFileFilter,
     hidden_skipped_count: usize,
+    backup_semantics: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +102,23 @@ impl ScanManager {
             ignored_count: 0,
             hidden_filter: HiddenFileFilter::include_all(),
             hidden_skipped_count: 0,
+            backup_semantics: false,
         }
+    }
+
+    /// Enables or disables Win32 `FILE_FLAG_BACKUP_SEMANTICS` for directory enumeration and file
+    /// reads on Windows (effective when the elevated scan worker holds `SeBackupPrivilege`).
+    /// Has no effect on non-Windows platforms.
+    pub const fn with_backup_semantics(mut self, enabled: bool) -> Self {
+        self.backup_semantics = enabled;
+        self.hasher.set_backup_semantics(enabled);
+        self
+    }
+
+    /// Mutable setter variant of [`Self::with_backup_semantics`].
+    pub const fn set_backup_semantics(&mut self, enabled: bool) {
+        self.backup_semantics = enabled;
+        self.hasher.set_backup_semantics(enabled);
     }
 
     pub fn with_thread_count(mut self, thread_count: usize) -> Self {
@@ -298,13 +315,12 @@ impl ScanManager {
         let timer = self.control.start_timer();
         self.control.checkpoint()?;
 
-        let exists = root_path
-            .try_exists()
-            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
-
-        if !exists {
-            return Err(BulkHashError::PathNotFound(path_display));
-        }
+        let root_metadata = Self::resolve_root_metadata(
+            root_path,
+            &path_display,
+            self.backup_semantics,
+            &self.control,
+        )?;
 
         self.control.checkpoint()?;
 
@@ -314,9 +330,6 @@ impl ScanManager {
             self.paused_time = paused_time;
             return Ok(());
         }
-
-        let root_metadata = fs::metadata(root_path)
-            .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
 
         if root_metadata.is_file() {
             let os_name = root_path.file_name();
@@ -346,17 +359,7 @@ impl ScanManager {
                 }
             }
         } else if root_metadata.is_dir() {
-            // Verify the root directory itself is readable so top-level access errors surface directly.
-            let initial_entries = fs::read_dir(root_path)
-                .map_err(|err| BulkHashError::from_io(err, path_display.clone()))?;
-            self.control.set_phase(ScanProgressPhase::Discovering);
-            let mut discovered = Self::collect_directory_iterative(
-                initial_entries,
-                root_path,
-                &self.control,
-                &self.ignore_list,
-                self.hidden_filter,
-            )?;
+            let mut discovered = self.discover_directory_entries(root_path, &path_display)?;
 
             self.control.checkpoint()?;
             self.control.set_files_discovered(
@@ -543,6 +546,248 @@ impl ScanManager {
         self.hidden_skipped_count = 0;
         self.start_path.clear();
         self.start_path.push_str(start_path);
+    }
+
+    fn resolve_root_metadata(
+        root_path: &Path,
+        path_display: &str,
+        backup_semantics: bool,
+        control: &ScanControl,
+    ) -> Result<fs::Metadata, BulkHashError> {
+        #[cfg(windows)]
+        if backup_semantics {
+            use std::os::windows::fs::OpenOptionsExt;
+
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            const FILE_SHARE_ALL: u32 = 0x0000_0007;
+
+            control.checkpoint()?;
+            let handle = fs::OpenOptions::new()
+                .access_mode(0)
+                .share_mode(FILE_SHARE_ALL)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(root_path)
+                .map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        BulkHashError::PathNotFound(path_display.to_owned())
+                    } else {
+                        BulkHashError::from_io(err, path_display.to_owned())
+                    }
+                })?;
+            return handle
+                .metadata()
+                .map_err(|err| BulkHashError::from_io(err, path_display.to_owned()));
+        }
+
+        #[cfg(not(windows))]
+        let _ = backup_semantics;
+
+        let exists = root_path
+            .try_exists()
+            .map_err(|err| BulkHashError::from_io(err, path_display.to_owned()))?;
+
+        if !exists {
+            return Err(BulkHashError::PathNotFound(path_display.to_owned()));
+        }
+
+        control.checkpoint()?;
+
+        fs::metadata(root_path)
+            .map_err(|err| BulkHashError::from_io(err, path_display.to_owned()))
+    }
+
+    fn discover_directory_entries(
+        &self,
+        root_path: &Path,
+        path_display: &str,
+    ) -> Result<DiscoveredEntries, BulkHashError> {
+        #[cfg(windows)]
+        if self.backup_semantics {
+            let initial_entries = read_dir_windows_backup(root_path, true)
+                .map_err(|err| BulkHashError::from_io(err, path_display.to_owned()))?;
+            self.control.set_phase(ScanProgressPhase::Discovering);
+            return Self::collect_directory_iterative_windows_backup(
+                initial_entries,
+                root_path,
+                &self.control,
+                &self.ignore_list,
+                self.hidden_filter,
+            );
+        }
+
+        // Verify the root directory itself is readable so top-level access errors surface directly.
+        let initial_entries = fs::read_dir(root_path)
+            .map_err(|err| BulkHashError::from_io(err, path_display.to_owned()))?;
+        self.control.set_phase(ScanProgressPhase::Discovering);
+        Self::collect_directory_iterative(
+            initial_entries,
+            root_path,
+            &self.control,
+            &self.ignore_list,
+            self.hidden_filter,
+        )
+    }
+
+    #[cfg(windows)]
+    fn collect_directory_iterative_windows_backup(
+        initial_entries: Vec<WindowsBackupDirEntry>,
+        root_path: &Path,
+        control: &ScanControl,
+        ignore_list: &IgnoreList,
+        hidden_filter: HiddenFileFilter,
+    ) -> Result<DiscoveredEntries, BulkHashError> {
+        let mut discovered = DiscoveredEntries {
+            files: Vec::new(),
+            errors: Vec::new(),
+            ignored_count: 0,
+            hidden_skipped_count: 0,
+        };
+        let mut dir_stack: Vec<(PathBuf, usize, String, ParentExclusionScope)> = Vec::new();
+        let mut rel_stack: Vec<String> = Vec::new();
+        let root_scope = ParentExclusionScope::for_root(root_path);
+
+        Self::process_windows_backup_entries(
+            initial_entries,
+            root_path,
+            root_scope,
+            &rel_stack,
+            &mut dir_stack,
+            &mut discovered,
+            control,
+            ignore_list,
+            hidden_filter,
+        )?;
+
+        while let Some((current_dir, parent_depth, dir_name, current_scope)) = dir_stack.pop() {
+            control.checkpoint()?;
+
+            rel_stack.truncate(parent_depth);
+            if !ignore_list.is_empty() {
+                rel_stack.push(dir_name);
+            }
+
+            match read_dir_windows_backup(&current_dir, false) {
+                Ok(entries) => {
+                    Self::process_windows_backup_entries(
+                        entries,
+                        &current_dir,
+                        current_scope,
+                        &rel_stack,
+                        &mut dir_stack,
+                        &mut discovered,
+                        control,
+                        ignore_list,
+                        hidden_filter,
+                    )?;
+                }
+                Err(err) => {
+                    control.record_file_discovered(0);
+                    control.record_file_failed();
+                    let dir_str = current_dir.to_string_lossy().into_owned();
+                    discovered.errors.push(FileInfo::new(
+                        dir_str.clone(),
+                        Err(BulkHashError::from_io(err, dir_str)),
+                    ));
+                }
+            }
+        }
+
+        Ok(discovered)
+    }
+
+    #[cfg(windows)]
+    #[allow(clippy::too_many_arguments)]
+    fn process_windows_backup_entries(
+        entries: Vec<WindowsBackupDirEntry>,
+        parent_dir: &Path,
+        parent_scope: ParentExclusionScope,
+        parent_rel: &[String],
+        dir_stack: &mut Vec<(PathBuf, usize, String, ParentExclusionScope)>,
+        discovered: &mut DiscoveredEntries,
+        control: &ScanControl,
+        ignore_list: &IgnoreList,
+        hidden_filter: HiddenFileFilter,
+    ) -> Result<(), BulkHashError> {
+        use crate::core::hash_manager::{
+            is_windows_name_surrogate_reparse_tag, is_windows_non_readable_file_reparse_tag,
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+
+        let has_ignore_rules = !ignore_list.is_empty();
+        let has_hidden_filter = hidden_filter.is_active();
+        let parent_depth = parent_rel.len();
+
+        for entry in entries {
+            control.checkpoint()?;
+
+            let is_dir = (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            let is_reparse = (entry.attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+
+            // Never follow symlinks, directory junctions/mount points, or other name-surrogate
+            // reparse points, and skip non-readable special reparse files (e.g. AppExecLink,
+            // AF_UNIX sockets, WSL FIFOs/devices) so discovery stays consistent with hashing
+            // while still traversing/hashing transparent data reparse points (WOF, Dedup, Cloud).
+            if is_reparse {
+                let skip_entry = if is_dir {
+                    entry.reparse_tag == 0
+                        || is_windows_name_surrogate_reparse_tag(entry.reparse_tag)
+                } else {
+                    is_windows_non_readable_file_reparse_tag(entry.reparse_tag)
+                };
+                if skip_entry {
+                    continue;
+                }
+            }
+
+            if Self::is_excluded_entry_under(parent_scope, &entry.name) {
+                continue;
+            }
+
+            if has_hidden_filter && hidden_filter.matches_name(&entry.name) {
+                discovered.hidden_skipped_count = discovered.hidden_skipped_count.saturating_add(1);
+                continue;
+            }
+
+            let name_cow = has_ignore_rules.then(|| entry.name.to_string_lossy());
+            if let Some(ref name) = name_cow
+                && ignore_list.matches_child(parent_rel, name.as_ref(), is_dir)
+            {
+                discovered.ignored_count = discovered.ignored_count.saturating_add(1);
+                continue;
+            }
+
+            if has_hidden_filter && hidden_filter.matches_windows_attributes(entry.attributes) {
+                discovered.hidden_skipped_count = discovered.hidden_skipped_count.saturating_add(1);
+                continue;
+            }
+
+            let entry_path = parent_dir.join(&entry.name);
+            if is_dir {
+                dir_stack.push((
+                    entry_path,
+                    if has_ignore_rules { parent_depth } else { 0 },
+                    name_cow.map_or_else(String::new, Cow::into_owned),
+                    parent_scope.child_scope(&entry.name),
+                ));
+                continue;
+            }
+
+            control.record_file_discovered(entry.size);
+            if control.wants_current_file_sample() {
+                let display = entry_path.to_string_lossy();
+                control.try_set_current_file(display.as_ref());
+            }
+
+            discovered.files.push(DiscoveredFile {
+                path: entry_path,
+                size: entry.size,
+                modified: entry.modified,
+            });
+        }
+
+        Ok(())
     }
 
     fn collect_directory_iterative(
@@ -964,6 +1209,288 @@ impl ScanManager {
 
     pub fn get_paused_time(&self) -> Duration {
         self.paused_time
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_filetime_to_system_time(filetime: i64) -> Option<std::time::SystemTime> {
+    const WINDOWS_TO_UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+
+    let ticks = u64::try_from(filetime).ok()?;
+    if ticks == 0 {
+        return None;
+    }
+
+    if ticks >= WINDOWS_TO_UNIX_EPOCH_TICKS {
+        let diff = ticks - WINDOWS_TO_UNIX_EPOCH_TICKS;
+        let secs = diff / TICKS_PER_SECOND;
+        let nanos = u32::try_from((diff % TICKS_PER_SECOND) * 100).ok()?;
+        std::time::UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+    } else {
+        let diff = WINDOWS_TO_UNIX_EPOCH_TICKS - ticks;
+        let secs = diff / TICKS_PER_SECOND;
+        let nanos = u32::try_from((diff % TICKS_PER_SECOND) * 100).ok()?;
+        std::time::UNIX_EPOCH.checked_sub(Duration::new(secs, nanos))
+    }
+}
+
+#[cfg(windows)]
+struct WindowsBackupDirEntry {
+    name: std::ffi::OsString,
+    attributes: u32,
+    reparse_tag: u32,
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+#[cfg(windows)]
+fn read_dir_windows_backup(
+    dir_path: &Path,
+    is_root: bool,
+) -> std::io::Result<Vec<WindowsBackupDirEntry>> {
+    use crate::core::hash_manager::{
+        is_windows_name_surrogate_reparse_tag, windows_file_identity, windows_handle_attribute_tag,
+    };
+    use std::ffi::OsString;
+    use std::mem::size_of;
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, GetLastError};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo, GetFileInformationByHandleEx,
+        SYNCHRONIZE,
+    };
+
+    const BUFFER_U64_LEN: usize = 8192; // 64 KiB, guaranteed 8-byte aligned
+
+    let mut flags = FILE_FLAG_BACKUP_SEMANTICS;
+    if !is_root {
+        flags |= FILE_FLAG_OPEN_REPARSE_POINT;
+    }
+
+    let mut dir_file = fs::OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(flags)
+        .open(dir_path)?;
+
+    if !is_root {
+        let meta = dir_file.metadata()?;
+        let attrs = meta.file_attributes();
+        if (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+            return Ok(Vec::new());
+        }
+        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            let tag_info = windows_handle_attribute_tag(&dir_file)?;
+            if (tag_info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0
+                || tag_info.ReparseTag == 0
+                || is_windows_name_surrogate_reparse_tag(tag_info.ReparseTag)
+            {
+                return Ok(Vec::new());
+            }
+
+            // Non-surrogate reparse directory (e.g. OneDrive / Cloud Filter): keep the initial
+            // handle open and verify NTFS file identity after re-opening without
+            // `FILE_FLAG_OPEN_REPARSE_POINT` so symlink/junction swap TOCTOU is impossible.
+            let Some(initial_id) = windows_file_identity(&dir_file)? else {
+                return Ok(Vec::new());
+            };
+            let resolved_dir = fs::OpenOptions::new()
+                .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(dir_path)?;
+            let resolved_meta = resolved_dir.metadata()?;
+            if (resolved_meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) == 0
+                || windows_file_identity(&resolved_dir)? != Some(initial_id)
+            {
+                return Ok(Vec::new());
+            }
+            dir_file = resolved_dir;
+        }
+    }
+
+    let handle = dir_file.as_raw_handle();
+    let mut aligned_buf = vec![0u64; BUFFER_U64_LEN];
+    let buf_byte_len = aligned_buf.len() * size_of::<u64>();
+    let buf_byte_len_u32 = u32::try_from(buf_byte_len).expect("64 KiB fits in u32");
+    let mut entries = Vec::new();
+
+    loop {
+        // SAFETY: `handle` is a valid directory handle owned by `dir_file` and `aligned_buf`
+        // provides `buf_byte_len_u32` writable bytes aligned to 8 bytes as required by
+        // `FILE_FULL_DIR_INFO`.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileFullDirectoryInfo,
+                aligned_buf.as_mut_ptr().cast(),
+                buf_byte_len_u32,
+            )
+        };
+        if ok == 0 {
+            // SAFETY: Calling `GetLastError` immediately after a failed Win32 API call.
+            let code = unsafe { GetLastError() };
+            if code == ERROR_NO_MORE_FILES {
+                break;
+            }
+            return Err(std::io::Error::from_raw_os_error(code.cast_signed()));
+        }
+
+        // SAFETY: `aligned_buf` is initialized and valid for `buf_byte_len` readable bytes.
+        let raw_bytes =
+            unsafe { std::slice::from_raw_parts(aligned_buf.as_ptr().cast::<u8>(), buf_byte_len) };
+
+        parse_windows_full_dir_info_buffer(
+            raw_bytes,
+            |wide, attributes, reparse_tag, size, modified| {
+                entries.push(WindowsBackupDirEntry {
+                    name: OsString::from_wide(&wide),
+                    attributes,
+                    reparse_tag,
+                    size,
+                    modified,
+                });
+            },
+        );
+    }
+
+    Ok(entries)
+}
+
+/// Exact byte length of the fixed header in `FILE_FULL_DIR_INFO` prior to the variable-length
+/// `FileName` UTF-16 array (68 bytes, vs. `size_of::<FILE_FULL_DIR_INFO>() == 72` due to
+/// `FileName: [u16; 1]` and 8-byte struct tail padding).
+#[cfg(any(windows, test))]
+const FILE_FULL_DIR_INFO_HEADER_BYTES: usize = 68;
+
+#[cfg(windows)]
+const _: () = {
+    use std::mem::offset_of;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FULL_DIR_INFO;
+
+    assert!(offset_of!(FILE_FULL_DIR_INFO, NextEntryOffset) == 0);
+    assert!(offset_of!(FILE_FULL_DIR_INFO, LastWriteTime) == 24);
+    assert!(offset_of!(FILE_FULL_DIR_INFO, EndOfFile) == 40);
+    assert!(offset_of!(FILE_FULL_DIR_INFO, FileAttributes) == 56);
+    assert!(offset_of!(FILE_FULL_DIR_INFO, FileNameLength) == 60);
+    assert!(offset_of!(FILE_FULL_DIR_INFO, EaSize) == 64);
+    assert!(offset_of!(FILE_FULL_DIR_INFO, FileName) == FILE_FULL_DIR_INFO_HEADER_BYTES);
+};
+
+#[cfg(any(windows, test))]
+fn parse_windows_full_dir_info_buffer(
+    raw_bytes: &[u8],
+    mut on_entry: impl FnMut(Vec<u16>, u32, u32, u64, Option<std::time::SystemTime>),
+) {
+    let mut offset = 0usize;
+    while let Some(name_start) = offset.checked_add(FILE_FULL_DIR_INFO_HEADER_BYTES) {
+        let Some(header) = raw_bytes.get(offset..name_start) else {
+            break;
+        };
+
+        let next_entry_offset = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let last_write_time = i64::from_le_bytes([
+            header[24], header[25], header[26], header[27], header[28], header[29], header[30],
+            header[31],
+        ]);
+        let end_of_file = i64::from_le_bytes([
+            header[40], header[41], header[42], header[43], header[44], header[45], header[46],
+            header[47],
+        ]);
+        let file_attributes = u32::from_le_bytes([header[56], header[57], header[58], header[59]]);
+        let file_name_length = u32::from_le_bytes([header[60], header[61], header[62], header[63]]);
+        let ea_size = u32::from_le_bytes([header[64], header[65], header[66], header[67]]);
+
+        let name_bytes_len = usize::try_from(file_name_length).unwrap_or(0);
+        if name_bytes_len > 0
+            && name_bytes_len.is_multiple_of(2)
+            && let Some(name_end) = name_start.checked_add(name_bytes_len)
+            && let Some(name_bytes) = raw_bytes.get(name_start..name_end)
+        {
+            let wide: Vec<u16> = name_bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+
+            let is_dot = wide.as_slice() == [u16::from(b'.')]
+                || wide.as_slice() == [u16::from(b'.'), u16::from(b'.')];
+            if !is_dot {
+                on_entry(
+                    wide,
+                    file_attributes,
+                    ea_size,
+                    u64::try_from(end_of_file).unwrap_or(0),
+                    windows_filetime_to_system_time(last_write_time),
+                );
+            }
+        }
+
+        if next_entry_offset == 0 {
+            break;
+        }
+        let next_delta = usize::try_from(next_entry_offset).unwrap_or(0);
+        if next_delta == 0 {
+            break;
+        }
+        let Some(next_offset) = offset.checked_add(next_delta) else {
+            break;
+        };
+        offset = next_offset;
+    }
+}
+
+#[cfg(test)]
+mod windows_filetime_tests {
+    use super::{
+        FILE_FULL_DIR_INFO_HEADER_BYTES, parse_windows_full_dir_info_buffer,
+        windows_filetime_to_system_time,
+    };
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn converts_windows_filetime_to_system_time() {
+        assert_eq!(windows_filetime_to_system_time(0), None);
+        assert_eq!(windows_filetime_to_system_time(-1), None);
+        // 1970-01-01T00:00:00Z
+        assert_eq!(
+            windows_filetime_to_system_time(116_444_736_000_000_000),
+            Some(UNIX_EPOCH)
+        );
+        // 1970-01-01T00:00:01.25Z
+        assert_eq!(
+            windows_filetime_to_system_time(116_444_736_012_500_000),
+            Some(UNIX_EPOCH + Duration::new(1, 250_000_000))
+        );
+    }
+
+    #[test]
+    fn parses_tight_70_byte_full_dir_info_entry_without_tail_padding() {
+        // 68-byte header + 2-byte UTF-16 name ("a") = 70 bytes (< 72-byte `size_of::<FILE_FULL_DIR_INFO>()`).
+        let mut buf = vec![0u8; FILE_FULL_DIR_INFO_HEADER_BYTES + 2];
+        // NextEntryOffset = 0
+        buf[24..32].copy_from_slice(&116_444_736_000_000_000_i64.to_le_bytes());
+        buf[40..48].copy_from_slice(&42_i64.to_le_bytes());
+        buf[56..60].copy_from_slice(&0x20_u32.to_le_bytes()); // FILE_ATTRIBUTE_ARCHIVE
+        buf[60..64].copy_from_slice(&2_u32.to_le_bytes()); // FileNameLength = 2 bytes
+        buf[64..68].copy_from_slice(&0x8000_0017_u32.to_le_bytes()); // EaSize / ReparseTag
+        buf[68..70].copy_from_slice(&u16::from(b'a').to_le_bytes());
+
+        let mut parsed = Vec::new();
+        parse_windows_full_dir_info_buffer(&buf, |wide, attrs, tag, size, modified| {
+            parsed.push((wide, attrs, tag, size, modified));
+        });
+
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, vec![u16::from(b'a')]);
+        assert_eq!(parsed[0].1, 0x20);
+        assert_eq!(parsed[0].2, 0x8000_0017);
+        assert_eq!(parsed[0].3, 42);
+        assert_eq!(parsed[0].4, Some(UNIX_EPOCH));
     }
 }
 

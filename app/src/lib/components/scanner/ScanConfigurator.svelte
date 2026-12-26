@@ -62,6 +62,18 @@
     `scanner.config.algorithm.desc.${scanConfig.algorithm}` as TranslationKey,
   );
 
+  const isWindowsPlatform = $derived(app.info?.platform.os === "windows");
+  const elevatedLabelKey = $derived<TranslationKey>(
+    isWindowsPlatform
+      ? "scanner.config.performance.elevatedLabelWindows"
+      : "scanner.config.performance.elevatedLabel",
+  );
+  const elevatedHintKey = $derived<TranslationKey>(
+    isWindowsPlatform
+      ? "scanner.config.performance.elevatedHintWindows"
+      : "scanner.config.performance.elevatedHint",
+  );
+
   const activeHiddenPreset = $derived.by<HiddenFilterPreset | null>(() => {
     const { excludeDotfiles, excludeOsHidden, excludeSystemFiles } = scanConfig;
     if (!excludeDotfiles && !excludeOsHidden && !excludeSystemFiles) {
@@ -668,14 +680,14 @@
 
               <div class="toggle-row compact">
                 <div class="toggle-copy">
-                  <span class="toggle-label">{i18n.t("scanner.config.performance.elevatedLabel")}</span>
-                  <p class="toggle-hint">{i18n.t("scanner.config.performance.elevatedHint")}</p>
+                  <span class="toggle-label">{i18n.t(elevatedLabelKey)}</span>
+                  <p class="toggle-hint">{i18n.t(elevatedHintKey)}</p>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={scanConfig.elevatedScan}
-                  aria-label={i18n.t("scanner.config.performance.elevatedLabel")}
+                  aria-label={i18n.t(elevatedLabelKey)}
                   class={["switch", { "is-on": scanConfig.elevatedScan }]}
                   disabled={controlsDisabled}
                   onclick={() => {

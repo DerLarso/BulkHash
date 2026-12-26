@@ -374,6 +374,9 @@ export const en = {
   "scanner.config.performance.elevatedLabel": "Scan with root privileges (read-only)",
   "scanner.config.performance.elevatedHint":
     "Launches a strictly read-only scan worker via pkexec (Polkit) to hash protected paths such as /root. No files are modified; snapshots are still saved as your normal user.",
+  "scanner.config.performance.elevatedLabelWindows": "Scan with administrator privileges (read-only)",
+  "scanner.config.performance.elevatedHintWindows":
+    "Launches a strictly read-only scan worker via UAC with backup read privileges (SeBackupPrivilege) for protected system and user folders. No files are modified; snapshots are still saved as your normal user. Exclusively locked system files remain unreadable without VSS.",
   "scanner.config.performance.symlinksNote": "Symbolic links and virtual OS paths (/proc, /sys, /dev) are always skipped safely to prevent loops.",
 
   "scanner.config.singleFile.title": "Checksum Verification",

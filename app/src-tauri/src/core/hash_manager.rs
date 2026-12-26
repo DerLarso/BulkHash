@@ -107,6 +107,7 @@ pub struct HashManager {
     algorithm: HashAlgorithm,
     buffer: Vec<u8>,
     thread_pool: Option<(usize, rayon::ThreadPool)>,
+    backup_semantics: bool,
 }
 
 #[derive(
@@ -131,7 +132,21 @@ impl HashManager {
             algorithm,
             buffer: vec![0u8; HASH_BUFFER_SIZE],
             thread_pool: None,
+            backup_semantics: false,
         }
+    }
+
+    /// Enables or disables Win32 `FILE_FLAG_BACKUP_SEMANTICS` when opening files for hashing
+    /// (used by the elevated Windows read-only scan worker after enabling `SeBackupPrivilege`).
+    /// Has no effect on non-Windows platforms.
+    pub const fn set_backup_semantics(&mut self, enabled: bool) {
+        self.backup_semantics = enabled;
+    }
+
+    /// Builder variant of [`Self::set_backup_semantics`].
+    pub const fn with_backup_semantics(mut self, enabled: bool) -> Self {
+        self.backup_semantics = enabled;
+        self
     }
 
     fn ensure_thread_pool(
@@ -194,6 +209,7 @@ impl HashManager {
             path_ref,
             path_display,
             exec_control,
+            self.backup_semantics,
         )?;
         if exec_control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -223,6 +239,7 @@ impl HashManager {
             &path_display,
             control,
             false,
+            self.backup_semantics,
         )?;
         if control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -292,6 +309,7 @@ impl HashManager {
             &path_display,
             control,
             true,
+            self.backup_semantics,
         )?;
         if control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -338,9 +356,10 @@ impl HashManager {
         }
 
         let algorithm = self.algorithm;
+        let backup_semantics = self.backup_semantics;
         let results = match self.ensure_thread_pool(None) {
-            Ok(pool) => pool.install(|| hash_paths_parallel(algorithm, paths)),
-            Err(_) => hash_paths_parallel(algorithm, paths),
+            Ok(pool) => pool.install(|| hash_paths_parallel(algorithm, paths, backup_semantics)),
+            Err(_) => hash_paths_parallel(algorithm, paths, backup_semantics),
         };
         self.record_hashed_results(&results);
         results
@@ -430,9 +449,11 @@ impl HashManager {
         }
 
         let algorithm = self.algorithm;
+        let backup_semantics = self.backup_semantics;
         let pool = self.ensure_thread_pool(normalized_threads)?;
-        let results =
-            pool.install(|| hash_discovered_parallel_controlled(algorithm, files, exec_control))?;
+        let results = pool.install(|| {
+            hash_discovered_parallel_controlled(algorithm, files, exec_control, backup_semantics)
+        })?;
 
         if exec_control.is_cancelled() {
             return Err(BulkHashError::ScanCancelled);
@@ -451,8 +472,13 @@ impl HashManager {
 
         for file in files {
             control.checkpoint()?;
-            let info =
-                hash_discovered_file_with_buffer(self.algorithm, &mut self.buffer, file, control)?;
+            let info = hash_discovered_file_with_buffer(
+                self.algorithm,
+                &mut self.buffer,
+                file,
+                control,
+                self.backup_semantics,
+            )?;
             results.push(info);
         }
 
@@ -485,11 +511,12 @@ impl HashManager {
         }
 
         let algorithm = self.algorithm;
+        let backup_semantics = self.backup_semantics;
         let pool = self.ensure_thread_pool(normalized_threads)?;
         let results = pool.install(|| match control {
-            ExecutionControl::None => Ok(hash_paths_parallel(algorithm, paths)),
+            ExecutionControl::None => Ok(hash_paths_parallel(algorithm, paths, backup_semantics)),
             ExecutionControl::CancelOnly(_) | ExecutionControl::Full(_) => {
-                hash_paths_parallel_controlled(algorithm, paths, control)
+                hash_paths_parallel_controlled(algorithm, paths, control, backup_semantics)
             }
         })?;
 
@@ -522,6 +549,7 @@ impl HashManager {
                 path_ref,
                 path_display,
                 control,
+                self.backup_semantics,
             )?;
             results.push(info);
         }
@@ -632,7 +660,11 @@ where
     Ok(results)
 }
 
-fn hash_paths_parallel<P>(algorithm: HashAlgorithm, paths: &[P]) -> Vec<FileInfo>
+fn hash_paths_parallel<P>(
+    algorithm: HashAlgorithm,
+    paths: &[P],
+    backup_semantics: bool,
+) -> Vec<FileInfo>
 where
     P: AsRef<Path> + Sync,
 {
@@ -645,6 +677,7 @@ where
             path_ref,
             path_display,
             ExecutionControl::None,
+            backup_semantics,
         )
     })
     .unwrap_or_default()
@@ -654,6 +687,7 @@ fn hash_paths_parallel_controlled<P>(
     algorithm: HashAlgorithm,
     paths: &[P],
     control: ExecutionControl<'_>,
+    backup_semantics: bool,
 ) -> Result<Vec<FileInfo>, BulkHashError>
 where
     P: AsRef<Path> + Sync,
@@ -661,7 +695,14 @@ where
     run_dynamic_work_queue(paths, control, |buffer, path| {
         let path_ref = path.as_ref();
         let path_display = path_ref.to_string_lossy().into_owned();
-        hash_file_info_with_buffer(algorithm, buffer, path_ref, path_display, control)
+        hash_file_info_with_buffer(
+            algorithm,
+            buffer,
+            path_ref,
+            path_display,
+            control,
+            backup_semantics,
+        )
     })
 }
 
@@ -669,10 +710,102 @@ fn hash_discovered_parallel_controlled(
     algorithm: HashAlgorithm,
     files: &[DiscoveredFile],
     control: ExecutionControl<'_>,
+    backup_semantics: bool,
 ) -> Result<Vec<FileInfo>, BulkHashError> {
     run_dynamic_work_queue(files, control, |buffer, file| {
-        hash_discovered_file_with_buffer(algorithm, buffer, file, control)
+        hash_discovered_file_with_buffer(algorithm, buffer, file, control, backup_semantics)
     })
+}
+
+/// Windows reparse-tag bit 29 (`IsReparseTagNameSurrogate` in `winnt.h`): set on reparse points
+/// that represent another named entity in the namespace (symlinks, mount points / junctions, WSL
+/// symlinks, container links, tombstones, etc.).
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_NAME_SURROGATE_BIT: u32 = 0x2000_0000;
+
+/// Non-surrogate Windows reparse tags that represent special non-file objects (execution aliases,
+/// sockets, WSL special nodes) rather than transparent readable regular files.
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001B;
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_UNHANDLED: u32 = 0x8000_0020;
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_LX_FIFO: u32 = 0x8000_0024;
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_LX_CHR: u32 = 0x8000_0025;
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_REPARSE_TAG_LX_BLK: u32 = 0x8000_0026;
+
+#[cfg(any(windows, test))]
+pub(crate) const fn is_windows_name_surrogate_reparse_tag(tag: u32) -> bool {
+    (tag & WINDOWS_REPARSE_TAG_NAME_SURROGATE_BIT) != 0
+}
+
+#[cfg(any(windows, test))]
+pub(crate) const fn is_windows_non_readable_file_reparse_tag(tag: u32) -> bool {
+    tag == 0
+        || is_windows_name_surrogate_reparse_tag(tag)
+        || matches!(
+            tag,
+            WINDOWS_REPARSE_TAG_APPEXECLINK
+                | WINDOWS_REPARSE_TAG_UNHANDLED
+                | WINDOWS_REPARSE_TAG_AF_UNIX
+                | WINDOWS_REPARSE_TAG_LX_FIFO
+                | WINDOWS_REPARSE_TAG_LX_CHR
+                | WINDOWS_REPARSE_TAG_LX_BLK
+        )
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_handle_attribute_tag(
+    file: &File,
+) -> io::Result<windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_TAG_INFO> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
+
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    let info_size = u32::try_from(std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>())
+        .expect("FILE_ATTRIBUTE_TAG_INFO size fits in u32");
+    // SAFETY: `file` is a valid open Windows handle and `info` has exact size `info_size`.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut info).cast(),
+            info_size,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info)
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_file_identity(file: &File) -> io::Result<Option<(u32, u32, u32)>> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` is a valid open Windows file handle.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.dwVolumeSerialNumber == 0 && info.nFileIndexHigh == 0 && info.nFileIndexLow == 0 {
+        return Ok(None);
+    }
+    Ok(Some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    )))
 }
 
 pub(crate) fn open_regular_file(
@@ -680,6 +813,17 @@ pub(crate) fn open_regular_file(
     path_display: &str,
     follow_symlinks: bool,
 ) -> Result<(File, fs::Metadata), BulkHashError> {
+    open_regular_file_with_options(path_ref, path_display, follow_symlinks, false)
+}
+
+fn open_regular_file_with_options(
+    path_ref: &Path,
+    path_display: &str,
+    follow_symlinks: bool,
+    backup_semantics: bool,
+) -> Result<(File, fs::Metadata), BulkHashError> {
+    #[cfg(not(windows))]
+    let _ = backup_semantics;
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
@@ -740,14 +884,23 @@ pub(crate) fn open_regular_file(
     #[cfg(windows)]
     {
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        };
 
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let mut flags = 0u32;
+        if !follow_symlinks {
+            flags |= FILE_FLAG_OPEN_REPARSE_POINT;
+        }
+        if backup_semantics {
+            flags |= FILE_FLAG_BACKUP_SEMANTICS;
+        }
 
         let mut options = fs::OpenOptions::new();
         options.read(true);
-        if !follow_symlinks {
-            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        if flags != 0 {
+            options.custom_flags(flags);
         }
 
         let file = match options.open(path_ref) {
@@ -772,9 +925,42 @@ pub(crate) fn open_regular_file(
         let open_meta = file
             .metadata()
             .map_err(|err| BulkHashError::from_io(err, path_display))?;
-        if (!follow_symlinks && (open_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
-            || !open_meta.file_type().is_file()
-        {
+        if !follow_symlinks && (open_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            let tag_info = windows_handle_attribute_tag(&file)
+                .map_err(|err| BulkHashError::from_io(err, path_display))?;
+            if (tag_info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+                || is_windows_non_readable_file_reparse_tag(tag_info.ReparseTag)
+            {
+                return Err(BulkHashError::NotAFile(path_display.to_owned()));
+            }
+
+            // Transparent data-filter reparse points (WOF/CompactOS, NTFS Dedup, OneDrive / Cloud
+            // Filter) must be opened without `FILE_FLAG_OPEN_REPARSE_POINT` so Windows invokes the
+            // filter driver when reading file contents. Keep the initial handle open and verify
+            // identical NTFS file identity across both handles to prevent symlink swap TOCTOU.
+            let initial_id = windows_file_identity(&file)
+                .map_err(|err| BulkHashError::from_io(err, path_display))?
+                .ok_or_else(|| BulkHashError::NotAFile(path_display.to_owned()))?;
+
+            let mut resolved_options = fs::OpenOptions::new();
+            resolved_options.read(true);
+            if backup_semantics {
+                resolved_options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            }
+            let resolved_file = resolved_options
+                .open(path_ref)
+                .map_err(|err| BulkHashError::from_io(err, path_display))?;
+            let resolved_id = windows_file_identity(&resolved_file)
+                .map_err(|err| BulkHashError::from_io(err, path_display))?;
+            let resolved_meta = resolved_file
+                .metadata()
+                .map_err(|err| BulkHashError::from_io(err, path_display))?;
+            if resolved_id != Some(initial_id) || !resolved_meta.file_type().is_file() {
+                return Err(BulkHashError::NotAFile(path_display.to_owned()));
+            }
+            return Ok((resolved_file, resolved_meta));
+        }
+        if !open_meta.file_type().is_file() {
             return Err(BulkHashError::NotAFile(path_display.to_owned()));
         }
         Ok((file, open_meta))
@@ -809,6 +995,7 @@ fn hash_discovered_file_with_buffer(
     buffer: &mut [u8],
     discovered: &DiscoveredFile,
     control: ExecutionControl<'_>,
+    backup_semantics: bool,
 ) -> Result<FileInfo, BulkHashError> {
     control.checkpoint()?;
 
@@ -816,7 +1003,8 @@ fn hash_discovered_file_with_buffer(
     let path_display = path_ref.to_string_lossy().into_owned();
     control.maybe_sample_current_file(&path_display);
 
-    let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, false) {
+    let (mut file, open_meta) =
+        match open_regular_file_with_options(path_ref, &path_display, false, backup_semantics) {
         Ok(opened) => opened,
         Err(err) => {
             control.record_file_failed();
@@ -858,11 +1046,13 @@ fn hash_file_info_with_buffer(
     path_ref: &Path,
     path_display: String,
     control: ExecutionControl<'_>,
+    backup_semantics: bool,
 ) -> Result<FileInfo, BulkHashError> {
     control.checkpoint()?;
     control.maybe_sample_current_file(&path_display);
 
-    let (mut file, open_meta) = match open_regular_file(path_ref, &path_display, true) {
+    let (mut file, open_meta) =
+        match open_regular_file_with_options(path_ref, &path_display, true, backup_semantics) {
         Ok(opened) => opened,
         Err(err) => {
             if let Ok(meta) = fs::symlink_metadata(path_ref)
@@ -904,10 +1094,12 @@ fn hash_file_with_buffer(
     path_display: &str,
     control: ExecutionControl<'_>,
     configure_single_file_progress: bool,
+    backup_semantics: bool,
 ) -> Result<(String, FileMetadata), BulkHashError> {
     control.checkpoint()?;
 
-    let (mut file, open_meta) = open_regular_file(path_ref, path_display, true)?;
+    let (mut file, open_meta) =
+        open_regular_file_with_options(path_ref, path_display, true, backup_semantics)?;
     let expected_size = open_meta.len();
     if configure_single_file_progress && let ExecutionControl::Full(ctrl) = control {
         ctrl.set_bytes_total(expected_size);
@@ -1124,6 +1316,51 @@ impl FromStr for HashAlgorithm {
             "xxh3" | "xxh364" | "xxhash3" | "xxhash364" => Ok(Self::XxHash3),
             "xxh128" | "xxh3128" | "xxhash128" | "xxhash3128" | "xxhash" => Ok(Self::XxHash128),
             _ => Err(BulkHashError::UnsupportedAlgorithm(s.trim().to_string())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod reparse_tag_tests {
+    use super::{
+        WINDOWS_REPARSE_TAG_AF_UNIX, WINDOWS_REPARSE_TAG_APPEXECLINK, WINDOWS_REPARSE_TAG_LX_BLK,
+        WINDOWS_REPARSE_TAG_LX_CHR, WINDOWS_REPARSE_TAG_LX_FIFO, WINDOWS_REPARSE_TAG_UNHANDLED,
+        is_windows_name_surrogate_reparse_tag, is_windows_non_readable_file_reparse_tag,
+    };
+
+    #[test]
+    fn classifies_windows_reparse_tags_consistently() {
+        // Name surrogates (symlinks, junctions/mount points, WSL symlinks)
+        for surrogate in [0xA000_0003_u32, 0xA000_000C, 0xA000_001D, 0xA000_0027] {
+            assert!(is_windows_name_surrogate_reparse_tag(surrogate));
+            assert!(is_windows_non_readable_file_reparse_tag(surrogate));
+        }
+
+        // Non-surrogate non-file stubs (AppExecLink, AF_UNIX socket, WSL FIFO/dev, zero/unhandled)
+        for non_file in [
+            0u32,
+            WINDOWS_REPARSE_TAG_APPEXECLINK,
+            WINDOWS_REPARSE_TAG_UNHANDLED,
+            WINDOWS_REPARSE_TAG_AF_UNIX,
+            WINDOWS_REPARSE_TAG_LX_FIFO,
+            WINDOWS_REPARSE_TAG_LX_CHR,
+            WINDOWS_REPARSE_TAG_LX_BLK,
+        ] {
+            assert!(!is_windows_name_surrogate_reparse_tag(non_file));
+            assert!(is_windows_non_readable_file_reparse_tag(non_file));
+        }
+
+        // Transparent data-filter reparse tags (WOF/CompactOS, NTFS Dedup, OneDrive/Cloud Filter)
+        for transparent in [
+            0x8000_0017_u32, // IO_REPARSE_TAG_WOF
+            0x8000_0013,     // IO_REPARSE_TAG_DEDUP
+            0x9000_001A,     // IO_REPARSE_TAG_CLOUD
+            0x9000_501A,     // IO_REPARSE_TAG_CLOUD_5
+            0x8000_0021,     // IO_REPARSE_TAG_ONEDRIVE
+            0x8000_001E,     // IO_REPARSE_TAG_STORAGE_SYNC
+        ] {
+            assert!(!is_windows_name_surrogate_reparse_tag(transparent));
+            assert!(!is_windows_non_readable_file_reparse_tag(transparent));
         }
     }
 }

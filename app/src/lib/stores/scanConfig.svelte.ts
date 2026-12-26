@@ -141,7 +141,7 @@ export class ScanConfigStore {
   lastError = $state<string | null>(null);
   lastDirectoryResult = $state<ScanDirectoryResponse | null>(null);
   lastSingleFileResult = $state<HashSingleFileResponse | null>(null);
-  /** Per-scan opt-in to run a strictly read-only `pkexec` worker on Linux (never persisted). */
+  /** Per-scan opt-in to run a strictly read-only elevated worker on Linux (`pkexec`) or Windows (UAC + `SeBackupPrivilege`), never persisted. */
   elevatedScan = $state(false);
 
   #hydrated = false;

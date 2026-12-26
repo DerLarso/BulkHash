@@ -379,6 +379,9 @@ export const de: TranslationCatalog = {
   "scanner.config.performance.elevatedLabel": "Mit Root-Rechten scannen (nur lesend)",
   "scanner.config.performance.elevatedHint":
     "Startet per pkexec (Polkit) einen rein lesenden Scan-Worker für geschützte Systemordner wie /root. Es werden keinerlei Dateien verändert; das Speichern erfolgt weiterhin als normaler Nutzer.",
+  "scanner.config.performance.elevatedLabelWindows": "Als Administrator scannen (nur lesend)",
+  "scanner.config.performance.elevatedHintWindows":
+    "Startet per Benutzerkontensteuerung (UAC) einen rein lesenden Scan-Worker mit Backup-Leserechten (SeBackupPrivilege) für geschützte System- und Benutzerordner. Es werden keinerlei Dateien verändert; das Speichern erfolgt weiterhin als normaler Nutzer. Exklusiv gesperrte Systemdateien bleiben ohne VSS unlesbar.",
   "scanner.config.performance.symlinksNote": "Symbolische Links sowie virtuelle Systempfade (/proc, /sys, /dev) werden zum Schutz vor Schleifen immer sicher übersprungen.",
 
   "scanner.config.singleFile.title": "Prüfsummen-Verifizierung",

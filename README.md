@@ -12,7 +12,7 @@ Key capabilities:
   * Supports `BLAKE3` (default), `SHA-256`, `SHA-512`, `MD5`, `xxHash64`, `xxHash3`, and `xxHash128`
   * Multithreaded scanning via Rayon with configurable thread count and 256 KiB read buffers
   * Pause, resume, and cancel running scans; filter symlinks, hidden files, and ignore patterns
-  * Optional read-only elevated scanning on Linux via `pkexec`
+  * Optional read-only elevated scanning on Linux (`pkexec`) and Windows (UAC + `SeBackupPrivilege`)
 * **`.hashed` Snapshot Format**
   * ZIP-based container (`meta.json`, `hash.sha256`, and `tree.json` or `tree.enc`) with SHA-256 tamper verification
   * Configurable ZIP compression presets (`None`, `Fast`, `Balanced`, `Best`)

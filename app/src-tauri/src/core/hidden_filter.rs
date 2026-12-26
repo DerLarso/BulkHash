@@ -228,6 +228,14 @@ impl HiddenFileFilter {
             || (self.exclude_system_files && has_os_system_attribute(metadata))
     }
 
+    /// Checks whether raw Win32 `FILE_ATTRIBUTE_*` flags match OS-native hidden or system rules.
+    #[cfg(windows)]
+    #[must_use]
+    pub const fn matches_windows_attributes(&self, file_attributes: u32) -> bool {
+        (self.exclude_os_hidden && (file_attributes & WINDOWS_FILE_ATTRIBUTE_HIDDEN) != 0)
+            || (self.exclude_system_files && (file_attributes & WINDOWS_FILE_ATTRIBUTE_SYSTEM) != 0)
+    }
+
     /// Checks whether an entry with the given name and optional metadata should be excluded.
     #[must_use]
     pub fn matches_entry(&self, name: &OsStr, metadata: Option<&fs::Metadata>) -> bool {
