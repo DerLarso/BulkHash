@@ -1,0 +1,109 @@
+# BulkHash
+
+High-performance desktop application for directory snapshot hashing, integrity verification, and visual diff comparison.
+
+## Description
+
+BulkHash is a cross-platform desktop app built with **Tauri v2**, **Rust** (Edition 2024), and **Svelte 5 / SvelteKit / TypeScript**. It hashes individual files or entire directory trees in parallel across CPU cores, stores results in verifiable `.hashed` snapshot archives, and lets you inspect, compare, and export changes with a fast virtualized UI. This project was built with the assistance of AI.
+
+Key capabilities:
+
+* **Parallel Hashing & Scanning**
+  * Supports `BLAKE3` (default), `SHA-256`, `SHA-512`, `MD5`, `xxHash64`, `xxHash3`, and `xxHash128`
+  * Multithreaded scanning via Rayon with configurable thread count and 256 KiB read buffers
+  * Pause, resume, and cancel running scans; filter symlinks, hidden files, and ignore patterns
+  * Optional read-only elevated scanning on Linux via `pkexec`
+* **`.hashed` Snapshot Format**
+  * ZIP-based container (`meta.json`, `hash.sha256`, and `tree.json` or `tree.enc`) with SHA-256 tamper verification
+  * Configurable ZIP compression presets (`None`, `Fast`, `Balanced`, `Best`)
+  * Optional password encryption using **AES-256-GCM** and **Argon2id** (compress-before-encrypt with zeroized secrets)
+* **Diff Engine & Analysis**
+  * Compare two `.hashed` snapshots or perform a live comparison of a snapshot against a folder on disk
+  * Classifies entries as `unchanged`, `modified`, `added`, `removed`, or `error` with folder status propagation and size/count statistics
+  * Built-in duplicate finder and bitrot/integrity check (detects hash mismatches when modification times are unchanged)
+* **Export & Reporting**
+  * **Markdown** changelog (DE/EN locales)
+  * **HTML** standalone report with optional password protection (`AES-256-GCM` + `PBKDF2-HMAC-SHA256`, 600,000 iterations, decrypted directly in the browser)
+  * **CSV** export with configurable delimiter
+  * **JSON** versioned streaming export
+* **Desktop Experience**
+  * Six views: Dashboard, Scanner, Explorer, Diff (Unified & Side-by-Side), System Monitor (CPU, RAM, read speed), and Settings
+  * Virtual scrolling for large trees (`>100,000` files), real-time search, status filters, file detail inspector, copy-to-clipboard, and reveal in OS file manager
+  * Drag & drop, `.hashed` file association, native dialogs, OS notifications, single-instance handling, Dark/Light/System themes, German & English UI, and keyboard shortcuts (`Mod+1`–`5`, `Mod+,`, `Mod+B`, `Mod+O`, `Mod+F`, `Esc`)
+
+## Getting Started
+
+### Dependencies
+
+* **Rust** toolchain supporting Edition 2024
+* **Bun** (frontend package manager and script runner)
+* **Tauri v2 system prerequisites** for your platform (e.g., WebKitGTK and GTK3 development packages on Linux, WebView2 / MSVC Build Tools on Windows, Xcode Command Line Tools on macOS)
+* **Optional (Linux):** `pkexec` installed in `/usr/bin/pkexec`, `/bin/pkexec`, or `/usr/local/bin/pkexec` for elevated read-only directory scans
+
+### Installing
+
+* Clone the repository and install frontend dependencies:
+
+```bash
+git clone https://github.com/DerLarso/BulkHash.git
+cd BulkHash/app
+bun install
+```
+
+### Executing program
+
+* Start the app in development mode (from `app/`):
+
+```bash
+bun run tauri dev
+```
+
+* Run frontend type and Svelte checks (from `app/`):
+
+```bash
+bun run check
+```
+
+* Run backend integration tests (from the repository root):
+
+```bash
+cargo test --workspace
+```
+
+* Build a production bundle (from `app/`):
+
+```bash
+bun run tauri build
+```
+
+## Help
+
+* **Linux native file dialogs:** BulkHash automatically sets `GTK_USE_PORTAL=1` at startup so XDG Desktop Portal dialogs are used when available. If file dialogs behave unexpectedly on your desktop environment, disable it manually:
+
+```bash
+GTK_USE_PORTAL=0 ./BulkHash
+```
+
+* **Linux / Wayland rendering issues (NVIDIA):** If WebKitGTK encounters DMABUF rendering crashes under Wayland, launch with:
+
+```bash
+__NV_DISABLE_EXPLICIT_SYNC=1 ./BulkHash
+```
+
+* **Elevated scans unavailable on Linux:** Elevated read-only scanning requires `pkexec` in `/usr/bin`, `/bin`, or `/usr/local/bin`.
+* **Startup failures:** If BulkHash fails to start, it prints the error to `stderr` and writes a log file named `bulkhash-startup-error-<pid>-<timestamp>.log` to your system temporary directory.
+* **Encrypted snapshots and HTML reports:** Passwords cannot be recovered if lost.
+
+## Authors
+
+DerLarso
+* GitHub: [@DerLarso](https://github.com/DerLarso)
+
+## Version History
+
+* 0.1.0
+  * Initial development version
+
+## License
+
+This project is licensed under the MIT License.
