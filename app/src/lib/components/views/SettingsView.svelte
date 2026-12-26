@@ -85,9 +85,15 @@
       6,
   );
   const defaultRayonThreads = $derived(
-    Math.max(1, app.info?.platform.available_parallelism ?? 4),
+    Math.max(1, app.info?.platform.default_rayon_threads ?? 4),
   );
-  const maxThreads = $derived(Math.min(256, Math.max(defaultRayonThreads * 2, 16)));
+  const maxThreads = $derived(
+    Math.max(
+      defaultRayonThreads,
+      app.info?.platform.available_parallelism ?? defaultRayonThreads,
+      1,
+    ),
+  );
   const configuredThreadCount = $derived(settings.settings?.default_thread_count ?? null);
   const threadMode = $derived<"auto" | "custom">(
     configuredThreadCount !== null && configuredThreadCount > 0 ? "custom" : "auto",
@@ -1240,6 +1246,12 @@
   .setting-row.is-stacked {
     flex-direction: column;
     align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .setting-row.is-stacked > .setting-copy {
+    flex: 0 0 auto;
+    min-width: 0;
   }
 
   .setting-row:first-child {
