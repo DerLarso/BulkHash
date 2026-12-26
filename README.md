@@ -4,7 +4,7 @@ High-performance desktop application for directory snapshot hashing, integrity v
 
 ## Description
 
-BulkHash is a cross-platform desktop app built with **Tauri v2**, **Rust** (Edition 2024), and **Svelte 5 / SvelteKit / TypeScript**. It hashes individual files or entire directory trees in parallel across CPU cores, stores results in verifiable `.hashed` snapshot archives, and lets you inspect, compare, and export changes with a fast virtualized UI. This project was built with the assistance of AI.
+BulkHash is a desktop app built with **Tauri v2**, **Rust** (Edition 2024), and **Svelte 5 / SvelteKit / TypeScript**, developed primarily for **Windows** and **Linux** (macOS support has lower priority). It hashes individual files or entire directory trees in parallel across CPU cores, stores results in verifiable `.hashed` snapshot archives, and lets you inspect, compare, and export changes with a fast virtualized UI. This project was built with the assistance of AI.
 
 Key capabilities:
 
@@ -37,7 +37,7 @@ Key capabilities:
 
 * **Rust** toolchain supporting Edition 2024
 * **Bun** (frontend package manager and script runner)
-* **Tauri v2 system prerequisites** for your platform (e.g., WebKitGTK and GTK3 development packages on Linux, WebView2 / MSVC Build Tools on Windows, Xcode Command Line Tools on macOS)
+* **Tauri v2 system prerequisites** for your platform (e.g., WebView2 / MSVC Build Tools on Windows, WebKitGTK and GTK3 development packages on Linux, or Xcode Command Line Tools on macOS)
 * **Optional (Linux):** `pkexec` installed in `/usr/bin/pkexec`, `/bin/pkexec`, or `/usr/local/bin/pkexec` for elevated read-only directory scans
 
 ### Installing
