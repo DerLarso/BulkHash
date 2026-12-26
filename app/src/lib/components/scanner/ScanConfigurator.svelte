@@ -950,10 +950,9 @@
   }
 
   .config-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     gap: var(--space-4);
-    align-items: start;
   }
 
   .config-col {
@@ -961,12 +960,6 @@
     flex-direction: column;
     gap: var(--space-4);
     min-width: 0;
-  }
-
-  @media (min-width: 1200px) {
-    .config-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
   }
 
   .section-stack {

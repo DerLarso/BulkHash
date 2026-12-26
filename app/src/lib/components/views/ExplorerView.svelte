@@ -5,7 +5,7 @@
     formatSnapshotError,
     getSnapshotDetails,
     isTauriRuntime,
-    pickSnapshotOutputFolder,
+    pickSaveSnapshotFile,
     saveSnapshot,
   } from "../../api";
   import { getAppStores } from "../../stores";
@@ -149,17 +149,26 @@
     }
 
     let folderPath: string | null = null;
+    let destinationPath: string | null = null;
+
     if (mode === "default") {
       folderPath = defaultSaveDir;
+      if (!folderPath) {
+        return;
+      }
     } else {
-      folderPath = await pickSnapshotOutputFolder(
-        defaultSaveDir ?? undefined,
-        i18n.t("dialogs.pickSnapshotOutputFolder"),
-      );
-    }
-
-    if (!folderPath) {
-      return;
+      const rootName = detailsCache[snapshotId]?.root_name?.trim() || `snapshot-${snapshotId}`;
+      const sanitizedBase = rootName.replace(/[<>:"/\\|?*]+/g, "_").trim() || "snapshot";
+      const result = await pickSaveSnapshotFile({
+        title: i18n.t("explorer.saveAsAction"),
+        default_directory: defaultSaveDir ?? undefined,
+        default_file_name: `${sanitizedBase}.hashed`,
+        can_create_directories: true,
+      });
+      if (result.cancelled || !result.path) {
+        return;
+      }
+      destinationPath = result.path;
     }
 
     savingSnapshotId = snapshotId;
@@ -168,6 +177,7 @@
       const response = await saveSnapshot({
         snapshot_id: snapshotId,
         folder_path: folderPath,
+        destination_path: destinationPath,
         update_source_path: true,
       });
       const nextCache = { ...detailsCache };
@@ -322,7 +332,7 @@
                   >
                     <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
                   </svg>
-                  <span>{i18n.t("explorer.saveToAction")}</span>
+                  <span>{i18n.t("explorer.saveAsAction")}</span>
                 </Button>
               {:else}
                 <Button
@@ -346,7 +356,7 @@
                     <polyline points="17 21 17 13 7 13 7 21" />
                     <polyline points="7 3 7 8 15 8" />
                   </svg>
-                  <span>{i18n.t("explorer.saveToFolderAction")}</span>
+                  <span>{i18n.t("explorer.saveAsAction")}</span>
                 </Button>
               {/if}
 
