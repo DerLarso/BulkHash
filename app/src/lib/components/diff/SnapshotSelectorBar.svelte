@@ -920,6 +920,19 @@
   {@const otherSelection = side === "left" ? rightSnapshot : left}
   {@const currentSelection = side === "left" ? left : rightSnapshot}
   <div class="picker-popover" role="listbox" aria-label={i18n.t("diff.selector.ariaLabel")}>
+    <div class="menu-header">
+      <button
+        type="button"
+        class="menu-browse-btn"
+        onclick={() => void browseSnapshot(side)}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+        </svg>
+        <span>{i18n.t("diff.selector.menuBrowseSnapshot")}</span>
+      </button>
+    </div>
+
     {#if loadedSnapshots.length > 0}
       <div class="menu-section">
         <p class="menu-heading">{i18n.t("diff.selector.menuLoadedHeading")}</p>
@@ -1036,24 +1049,20 @@
     {#if loadedSnapshots.length === 0 && recentSnapshots.length === 0}
       <p class="menu-empty">{i18n.t("diff.selector.menuEmpty")}</p>
     {/if}
-
-    <div class="menu-footer">
-      <button
-        type="button"
-        class="menu-browse-btn"
-        onclick={() => void browseSnapshot(side)}
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-        </svg>
-        <span>{i18n.t("diff.selector.menuBrowseSnapshot")}</span>
-      </button>
-    </div>
   </div>
 {/snippet}
 
 {#snippet folderPickerMenu()}
   <div class="picker-popover" role="listbox" aria-label={i18n.t("diff.selector.pickFolderPlaceholder")}>
+    <div class="menu-header">
+      <button type="button" class="menu-browse-btn" onclick={() => void browseLiveFolder()}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+        </svg>
+        <span>{i18n.t("diff.selector.menuBrowseFolder")}</span>
+      </button>
+    </div>
+
     {#if recentDirectories.length > 0}
       <div class="menu-section">
         <p class="menu-heading">{i18n.t("diff.selector.menuRecentFoldersHeading")}</p>
@@ -1088,15 +1097,6 @@
     {:else}
       <p class="menu-empty">{i18n.t("diff.selector.menuEmpty")}</p>
     {/if}
-
-    <div class="menu-footer">
-      <button type="button" class="menu-browse-btn" onclick={() => void browseLiveFolder()}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-        </svg>
-        <span>{i18n.t("diff.selector.menuBrowseFolder")}</span>
-      </button>
-    </div>
   </div>
 {/snippet}
 
@@ -2275,9 +2275,9 @@
     text-align: center;
   }
 
-  .menu-footer {
-    border-top: 1px solid var(--border-subtle);
-    padding-top: var(--space-2);
+  .menu-header {
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: var(--space-2);
   }
 
   .menu-browse-btn {
