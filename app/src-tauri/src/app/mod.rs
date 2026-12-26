@@ -253,6 +253,7 @@ pub fn configure_builder_with_options<R: tauri::Runtime>(
             commands::diff::compare_snapshots,
             commands::diff::precheck_live_compare,
             commands::diff::compare_live_folder,
+            commands::diff::save_live_diff_snapshot,
             commands::diff::list_loaded_diffs,
             commands::diff::get_diff_summary,
             commands::diff::get_diff_tree,

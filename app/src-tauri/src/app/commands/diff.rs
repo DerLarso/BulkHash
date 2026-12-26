@@ -10,13 +10,16 @@ use crate::app::{
             FolderStorageQueryMode, IntegrityReportResponse, IntegrityTarget,
             LiveIntegrityReportResponse, LiveScanInfo, PrecheckDiffRequest,
             PrecheckLiveCompareRequest, QueryDiffFilesRequest, QueryDiffFilesResponse,
-            ReclassifyDiffRequest, ReclassifyDiffResponse, SecretString, SnapshotInput,
+            ReclassifyDiffRequest, ReclassifyDiffResponse, SaveLiveDiffSnapshotRequest,
+            SaveLiveDiffSnapshotResponse, SecretString, SnapshotInput,
         },
-        file_matches_extension, normalize_extension_filter, normalize_relative_path,
-        normalize_search_query, run_blocking, validate_ignore_config, validate_non_empty_path,
+        SaveDestination, file_matches_extension, normalize_extension_filter,
+        normalize_relative_path, normalize_search_query, parse_save_destination, run_blocking,
+        validate_ignore_config, validate_non_empty_path, verify_save_destination_fs,
     },
     events::ScanProgressSession,
     notifications::{ScanCompletionNotice, notify_scan_outcome},
+    settings::RecentFileEntry,
     state::{AppState, LoadedDiffSummary, ScanJobKind},
 };
 use crate::core::{
@@ -33,11 +36,12 @@ use crate::core::{
     hash_manager::HashAlgorithm,
     io::{
         bulk_hash_error::BulkHashError,
-        file_manager::{ArchiveMetadataInfo, FileManager},
+        file_manager::{ArchiveMetadataInfo, FileManager, SaveOptions},
         migration::MigrationReport,
     },
     structs::bulk_hash_file_struct::BulkHashFileStruct,
 };
+use std::fs;
 use std::sync::Arc;
 use tauri::ipc::{InvokeResponseBody, Response};
 
@@ -134,6 +138,7 @@ struct DiffFinalizeOptions {
     left_label: Option<String>,
     right_label: Option<String>,
     is_live_comparison: bool,
+    live_snapshot: Option<BulkHashFileStruct>,
     store_in_session: bool,
     include_tree: bool,
 }
@@ -154,11 +159,12 @@ fn finalize_comparison_response(
         let is_identical = diff.is_identical();
         let root = inline_root.or_else(|| opts.include_tree.then(|| diff.root().clone()));
 
-        let (id, summary) = state.insert_diff_with_summary(
+        let (id, summary) = state.insert_diff_with_summary_and_live_snapshot(
             opts.left_label,
             opts.right_label,
             opts.is_live_comparison,
             diff,
+            opts.live_snapshot,
         );
 
         CompareSnapshotsResponse {
@@ -199,7 +205,17 @@ fn finalize_comparison_response(
     }
 }
 
-fn into_live_parts(live: LiveComparisonResult) -> (LiveScanInfo, TreeDiff, DiffStatistics) {
+fn into_live_parts(
+    live: LiveComparisonResult,
+) -> (
+    LiveScanInfo,
+    TreeDiff,
+    DiffStatistics,
+    Option<BulkHashFileStruct>,
+) {
+    let live_snapshot = live
+        .live_tree
+        .map(|tree| BulkHashFileStruct::new(live.live_meta.clone(), tree, String::new()));
     let live_scan = LiveScanInfo {
         target_path: live.target_path,
         live_meta: live.live_meta,
@@ -211,7 +227,7 @@ fn into_live_parts(live: LiveComparisonResult) -> (LiveScanInfo, TreeDiff, DiffS
         live_hidden_skipped_count: live.live_hidden_skipped_count,
         live_paused_time: live.live_paused_time,
     };
-    (live_scan, live.diff, live.statistics)
+    (live_scan, live.diff, live.statistics, live_snapshot)
 }
 
 fn precheck_loaded_and_archive(
@@ -372,6 +388,7 @@ pub async fn compare_snapshots(
             left_label,
             right_label,
             is_live_comparison: false,
+            live_snapshot: None,
             store_in_session,
             include_tree,
         },
@@ -526,7 +543,7 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
         }
     };
 
-    let (live_scan, diff, statistics) = into_live_parts(live_result);
+    let (live_scan, diff, statistics, live_snapshot) = into_live_parts(live_result);
     let comparison = finalize_comparison_response(
         &state,
         diff,
@@ -536,6 +553,7 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
             left_label,
             right_label,
             is_live_comparison: true,
+            live_snapshot,
             store_in_session,
             include_tree,
         },
@@ -563,6 +581,84 @@ pub async fn compare_live_folder<R: tauri::Runtime>(
         job_id,
         live_scan,
         comparison,
+    })
+}
+
+/// Saves the in-memory live-scanned snapshot captured during a `compare_live_folder` session to
+/// disk as a `.hashed` archive without re-scanning the directory.
+#[tauri::command]
+pub async fn save_live_diff_snapshot<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    request: SaveLiveDiffSnapshotRequest,
+) -> Result<SaveLiveDiffSnapshotResponse, BulkHashError> {
+    if state.is_shutting_down() {
+        return Err(BulkHashError::AppShuttingDown);
+    }
+
+    let compression_level = request
+        .compression_level
+        .unwrap_or_else(|| state.settings().default_compression_level);
+    let destination = parse_save_destination(
+        request.folder_path.as_deref(),
+        request.destination_path.as_deref(),
+        "folder_path",
+        "destination_path",
+        true,
+    )?
+    .ok_or_else(|| {
+        BulkHashError::InvalidArgument(String::from(
+            "must specify either 'folder_path' or 'destination_path'",
+        ))
+    })?;
+
+    let diff_id = request.diff_id;
+    let snapshot = state.get_diff_live_snapshot(diff_id)?;
+    let algorithm = snapshot.get_meta().get_algorithm();
+    let files_hashed = snapshot.get_meta().get_files_hashed();
+    let save_options = SaveOptions::new().with_compression(compression_level);
+
+    let (saved, archive_file_size) = run_blocking(move || {
+        verify_save_destination_fs(&destination)?;
+        let saved = match destination {
+            SaveDestination::Folder(folder) => FileManager::save_snapshot_with_options(
+                folder,
+                snapshot.get_tree(),
+                snapshot.get_meta(),
+                &save_options,
+            )?,
+            SaveDestination::ExactFile(dest) => FileManager::save_snapshot_to_path_with_options(
+                dest,
+                snapshot.get_tree(),
+                snapshot.get_meta(),
+                &save_options,
+            )?,
+        };
+        drop(snapshot);
+        let archive_file_size = fs::metadata(&saved.path).ok().map(|meta| meta.len());
+        Ok((saved, archive_file_size))
+    })
+    .await?;
+
+    let saved_path_str = saved.path.to_string_lossy().into_owned();
+    let recent_entry = RecentFileEntry::snapshot(
+        &saved_path_str,
+        algorithm,
+        Some(files_hashed),
+        Some(false),
+    );
+    let _ = run_blocking(move || {
+        let state = app.state::<AppState>();
+        let _ = state.record_recent_file(recent_entry);
+        Ok(())
+    })
+    .await;
+
+    Ok(SaveLiveDiffSnapshotResponse {
+        diff_id,
+        saved_path: saved_path_str,
+        compression_level,
+        archive_file_size,
     })
 }
 
@@ -1260,7 +1356,7 @@ pub async fn check_live_integrity<R: tauri::Runtime>(
         }
     };
 
-    let (live_scan, diff, statistics) = into_live_parts(live_result);
+    let (live_scan, diff, statistics, live_snapshot) = into_live_parts(live_result);
     let comparison = finalize_comparison_response(
         &state,
         diff,
@@ -1270,6 +1366,7 @@ pub async fn check_live_integrity<R: tauri::Runtime>(
             left_label,
             right_label,
             is_live_comparison: true,
+            live_snapshot,
             store_in_session: store_diff_in_session,
             include_tree,
         },

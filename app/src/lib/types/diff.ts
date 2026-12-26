@@ -184,6 +184,7 @@ export interface LoadedDiffSummary {
   left_root_name: string;
   right_root_name: string;
   is_live_comparison: boolean;
+  has_live_snapshot?: boolean;
   is_identical: boolean;
   truncated: boolean;
   root_status: FolderStatus;
@@ -191,6 +192,22 @@ export interface LoadedDiffSummary {
   directory_counts: FolderStatusCounts;
   warning_count: number;
   critical_warning_count: number;
+}
+
+/** Request payload for `save_live_diff_snapshot`. */
+export interface SaveLiveDiffSnapshotRequest {
+  diff_id: number;
+  folder_path?: string | null;
+  destination_path?: string | null;
+  compression_level?: number | null;
+}
+
+/** Response payload returned by `save_live_diff_snapshot`. */
+export interface SaveLiveDiffSnapshotResponse {
+  diff_id: number;
+  saved_path: string;
+  compression_level: number;
+  archive_file_size?: number | null;
 }
 
 // ---------------------------------------------------------------------------

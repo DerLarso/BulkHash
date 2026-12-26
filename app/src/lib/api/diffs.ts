@@ -19,6 +19,8 @@ import type {
   QueryDiffFilesResponse,
   ReclassifyDiffRequest,
   ReclassifyDiffResponse,
+  SaveLiveDiffSnapshotRequest,
+  SaveLiveDiffSnapshotResponse,
 } from "../types/diff";
 import { formatIpcError, invokeIpc } from "./client";
 
@@ -51,6 +53,13 @@ export async function compareLiveFolder(
   request: CompareLiveFolderRequest,
 ): Promise<CompareLiveFolderResponse> {
   return invokeIpc<CompareLiveFolderResponse>("compare_live_folder", { request });
+}
+
+/** Saves the in-memory live snapshot captured during a live folder comparison to disk. */
+export async function saveLiveDiffSnapshot(
+  request: SaveLiveDiffSnapshotRequest,
+): Promise<SaveLiveDiffSnapshotResponse> {
+  return invokeIpc<SaveLiveDiffSnapshotResponse>("save_live_diff_snapshot", { request });
 }
 
 /** Lists summaries of all diff sessions currently held in backend memory. */

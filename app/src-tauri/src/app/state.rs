@@ -247,6 +247,8 @@ pub struct LoadedDiffSummary {
     pub left_root_name: String,
     pub right_root_name: String,
     pub is_live_comparison: bool,
+    #[serde(default)]
+    pub has_live_snapshot: bool,
     pub is_identical: bool,
     pub truncated: bool,
     pub root_status: FolderStatus,
@@ -371,6 +373,7 @@ fn build_diff_summary(
     left_label: Option<String>,
     right_label: Option<String>,
     is_live_comparison: bool,
+    has_live_snapshot: bool,
     diff: &TreeDiff,
     critical_warning_count: usize,
 ) -> LoadedDiffSummary {
@@ -382,6 +385,7 @@ fn build_diff_summary(
         left_root_name: diff.left_info().root_name.clone(),
         right_root_name: diff.right_info().root_name.clone(),
         is_live_comparison,
+        has_live_snapshot,
         is_identical: diff.is_identical(),
         truncated: diff.is_truncated(),
         root_status: diff.root_status(),
@@ -396,6 +400,7 @@ fn build_diff_summary(
 struct LoadedDiffRecord {
     revision: u64,
     diff: Arc<TreeDiff>,
+    live_snapshot: Option<Arc<BulkHashFileStruct>>,
     summary: LoadedDiffSummary,
 }
 
@@ -1465,18 +1470,41 @@ impl AppState {
         is_live_comparison: bool,
         diff: TreeDiff,
     ) -> (u64, LoadedDiffSummary) {
+        self.insert_diff_with_summary_and_live_snapshot(
+            left_label,
+            right_label,
+            is_live_comparison,
+            diff,
+            None,
+        )
+    }
+
+    /// Stores a computed [`TreeDiff`] along with an optional live-scanned [`BulkHashFileStruct`]
+    /// in session memory so the live snapshot can later be saved to disk without re-scanning.
+    #[must_use]
+    pub fn insert_diff_with_summary_and_live_snapshot(
+        &self,
+        left_label: Option<String>,
+        right_label: Option<String>,
+        is_live_comparison: bool,
+        diff: TreeDiff,
+        live_snapshot: Option<BulkHashFileStruct>,
+    ) -> (u64, LoadedDiffSummary) {
         let created_at_utc = Utc::now();
         let critical_warning_count = count_critical_warnings(&diff);
+        let has_live_snapshot = live_snapshot.is_some();
         let mut summary = build_diff_summary(
             0,
             created_at_utc,
             left_label,
             right_label,
             is_live_comparison,
+            has_live_snapshot,
             &diff,
             critical_warning_count,
         );
         let diff = Arc::new(diff);
+        let live_snapshot = live_snapshot.map(Arc::new);
 
         let (diff_id, returned_summary, evicted) = {
             let mut store = self.lock_diffs();
@@ -1499,6 +1527,7 @@ impl AppState {
                 LoadedDiffRecord {
                     revision: 0,
                     diff,
+                    live_snapshot,
                     summary,
                 },
             );
@@ -1506,6 +1535,28 @@ impl AppState {
         };
         drop(evicted);
         (diff_id, returned_summary)
+    }
+
+    /// Retrieves the cached live [`BulkHashFileStruct`] attached to a live diff session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BulkHashError::DiffNotFound`] if `diff_id` is unknown, or
+    /// [`BulkHashError::InvalidArgument`] if the diff does not have a live snapshot attached.
+    pub fn get_diff_live_snapshot(
+        &self,
+        diff_id: u64,
+    ) -> Result<Arc<BulkHashFileStruct>, BulkHashError> {
+        let store = self.lock_diffs();
+        let entry = store
+            .entries
+            .get(&diff_id)
+            .ok_or(BulkHashError::DiffNotFound(diff_id))?;
+        entry.live_snapshot.as_ref().map(Arc::clone).ok_or_else(|| {
+            BulkHashError::InvalidArgument(format!(
+                "diff {diff_id} does not have an in-memory live snapshot to save"
+            ))
+        })
     }
 
     /// Serializes diff reclassification under `diff_reclassify_lock` so concurrent requests for
@@ -1644,6 +1695,7 @@ impl AppState {
             entry.summary.left_label.clone(),
             entry.summary.right_label.clone(),
             entry.summary.is_live_comparison,
+            entry.live_snapshot.is_some(),
             &diff,
             critical_warning_count,
         );
@@ -1682,6 +1734,7 @@ impl AppState {
             entry.summary.left_label.clone(),
             entry.summary.right_label.clone(),
             entry.summary.is_live_comparison,
+            entry.live_snapshot.is_some(),
             &diff,
             critical_warning_count,
         );

@@ -471,6 +471,11 @@ export const en = {
   "diff.closeDiff": "Close comparison",
   "diff.closeErrorTitle": "Could not close comparison",
   "diff.viewAction": "View",
+  "diff.saveLiveAction": "Save snapshot",
+  "diff.saveLiveAsAction": "Save snapshot as…",
+  "diff.saveLiveSuccessTitle": "Live snapshot saved",
+  "diff.saveLiveSuccessMessage": "Saved to {path}",
+  "diff.saveLiveErrorTitle": "Could not save live snapshot",
 
   // Diff Summary Badges
   "diff.summary.ariaLabel": "Diff summary",

@@ -442,6 +442,28 @@ pub struct SaveSnapshotResponse {
     pub summary: LoadedSnapshotSummary,
 }
 
+/// Request payload for `save_live_diff_snapshot`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SaveLiveDiffSnapshotRequest {
+    pub diff_id: u64,
+    #[serde(default)]
+    pub folder_path: Option<String>,
+    #[serde(default)]
+    pub destination_path: Option<String>,
+    #[serde(default)]
+    pub compression_level: Option<CompressionLevel>,
+}
+
+/// Response payload returned by `save_live_diff_snapshot`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SaveLiveDiffSnapshotResponse {
+    pub diff_id: u64,
+    pub saved_path: String,
+    pub compression_level: CompressionLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_file_size: Option<u64>,
+}
+
 /// Request payload for `get_snapshot_directory`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SnapshotDirectoryRequest {

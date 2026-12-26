@@ -5,6 +5,8 @@
     formatDiffError,
     getDiffStatistics,
     isTauriRuntime,
+    pickSaveSnapshotFile,
+    saveLiveDiffSnapshot,
     type DiffViewMode,
   } from "../../api";
   import { getAppStores } from "../../stores";
@@ -28,7 +30,11 @@
   type ExportModalStep = "choose" | DiffExportFormat;
 
   let closingDiffId = $state<number | null>(null);
+  let savingDiffId = $state<number | null>(null);
+  let savingDiffMode = $state<"default" | "pick" | null>(null);
   let statsCache = $state<Record<number, DiffStatistics>>({});
+
+  const defaultSaveDir = $derived(settings.settings?.default_save_directory?.trim() || null);
   let modalViewMode = $state<DiffViewMode>("unified");
   let modalInspectorOpen = $state(false);
   let exportDiffId = $state<number | null>(null);
@@ -167,6 +173,62 @@
     }
   }
 
+  async function handleSaveLiveSnapshot(
+    diffId: number,
+    suggestedName: string,
+    mode: "default" | "pick",
+  ) {
+    if (savingDiffId !== null || !isTauriRuntime()) {
+      return;
+    }
+
+    let folderPath: string | null = null;
+    let destinationPath: string | null = null;
+
+    if (mode === "default") {
+      folderPath = defaultSaveDir;
+      if (!folderPath) {
+        return;
+      }
+    } else {
+      const sanitizedBase = suggestedName.replace(/[<>:"/\\|?*]+/g, "_").trim() || "snapshot";
+      const result = await pickSaveSnapshotFile({
+        title: i18n.t("diff.saveLiveAsAction"),
+        default_directory: defaultSaveDir ?? undefined,
+        default_file_name: `${sanitizedBase}.hashed`,
+        can_create_directories: true,
+      });
+      if (result.cancelled || !result.path) {
+        return;
+      }
+      destinationPath = result.path;
+    }
+
+    savingDiffId = diffId;
+    savingDiffMode = mode;
+    try {
+      const response = await saveLiveDiffSnapshot({
+        diff_id: diffId,
+        folder_path: folderPath,
+        destination_path: destinationPath,
+      });
+      workspace.notify({
+        tone: "success",
+        title: i18n.t("diff.saveLiveSuccessTitle"),
+        message: i18n.t("diff.saveLiveSuccessMessage", { path: response.saved_path }),
+      });
+    } catch (err) {
+      workspace.notify({
+        tone: "danger",
+        title: i18n.t("diff.saveLiveErrorTitle"),
+        message: formatDiffError(err),
+      });
+    } finally {
+      savingDiffId = null;
+      savingDiffMode = null;
+    }
+  }
+
   async function handleCloseDiff(diffId: number) {
     if (closingDiffId !== null || !isTauriRuntime()) {
       return;
@@ -298,6 +360,81 @@
                     </Badge>
                   {/if}
                 </div>
+
+                {#if diff.is_live_comparison && diff.has_live_snapshot}
+                  {#if defaultSaveDir}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      title={defaultSaveDir}
+                      loading={savingDiffId === diff.diff_id && savingDiffMode === "default"}
+                      disabled={savingDiffId !== null}
+                      onclick={() => void handleSaveLiveSnapshot(diff.diff_id, rightName, "default")}
+                    >
+                      <svg
+                        class="view-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.9"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                        <polyline points="17 21 17 13 7 13 7 21" />
+                        <polyline points="7 3 7 8 15 8" />
+                      </svg>
+                      <span>{i18n.t("diff.saveLiveAction")}</span>
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={savingDiffId === diff.diff_id && savingDiffMode === "pick"}
+                      disabled={savingDiffId !== null}
+                      onclick={() => void handleSaveLiveSnapshot(diff.diff_id, rightName, "pick")}
+                    >
+                      <svg
+                        class="view-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.9"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+                      </svg>
+                      <span>{i18n.t("diff.saveLiveAsAction")}</span>
+                    </Button>
+                  {:else}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={savingDiffId === diff.diff_id && savingDiffMode === "pick"}
+                      disabled={savingDiffId !== null}
+                      onclick={() => void handleSaveLiveSnapshot(diff.diff_id, rightName, "pick")}
+                    >
+                      <svg
+                        class="view-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.9"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                        <polyline points="17 21 17 13 7 13 7 21" />
+                        <polyline points="7 3 7 8 15 8" />
+                      </svg>
+                      <span>{i18n.t("diff.saveLiveAsAction")}</span>
+                    </Button>
+                  {/if}
+                {/if}
 
                 <Button
                   variant="secondary"

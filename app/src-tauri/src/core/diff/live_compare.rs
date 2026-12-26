@@ -211,6 +211,10 @@ pub struct LiveComparisonResult {
     /// Metadata recorded for the live scan (OS, effective algorithm, active scan duration,
     /// timestamp, hashed file count, total bytes, active filters).
     pub live_meta: MetaData,
+    /// Full hashed live directory tree kept in memory so the live scan can be saved as a `.hashed`
+    /// snapshot without re-scanning the folder.
+    #[serde(skip)]
+    pub live_tree: Option<DirectoryNode>,
     /// Effective hash algorithm used during the live scan.
     pub effective_algorithm: HashAlgorithm,
     /// Whether the hash algorithm was inherited from the baseline snapshot (either from metadata
@@ -532,6 +536,7 @@ pub fn compare_snapshot_with_folder_with_options(
         statistics,
         target_path: target_display,
         live_meta,
+        live_tree: Some(live_tree),
         effective_algorithm: resolved.algorithm,
         inherited_algorithm: resolved.inherited_algorithm,
         inherited_ignore_list: resolved.inherited_ignore_list,

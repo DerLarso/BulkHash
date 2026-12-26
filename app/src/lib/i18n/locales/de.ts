@@ -476,6 +476,11 @@ export const de: TranslationCatalog = {
   "diff.closeDiff": "Vergleich schließen",
   "diff.closeErrorTitle": "Vergleich konnte nicht geschlossen werden",
   "diff.viewAction": "Ansehen",
+  "diff.saveLiveAction": "Snapshot speichern",
+  "diff.saveLiveAsAction": "Speichern unter",
+  "diff.saveLiveSuccessTitle": "Live-Snapshot gespeichert",
+  "diff.saveLiveSuccessMessage": "Gespeichert unter {path}",
+  "diff.saveLiveErrorTitle": "Live-Snapshot konnte nicht gespeichert werden",
 
   // Diff Summary Badges
   "diff.summary.ariaLabel": "Diff-Zusammenfassung",
