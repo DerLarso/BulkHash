@@ -1,4 +1,4 @@
-import { hasSnapshotExtension, type AppSettings, type UpdateSettingsRequest } from "../api";
+import { type AppSettings, type UpdateSettingsRequest } from "../api";
 import type {
   AlgorithmDescriptor,
   CompressionPresetDescriptor,
@@ -14,7 +14,7 @@ import type {
 import { normalizePathKey } from "../utils/paths";
 
 /** Output persistence mode for a directory scan. */
-export type ScanSaveMode = "session_only" | "folder" | "exact_file";
+export type ScanSaveMode = "session_only" | "folder";
 
 /** Named quick presets for hidden & system file filtering. */
 export type HiddenFilterPreset = "include_all" | "exclude_hidden" | "exclude_all";
@@ -23,8 +23,8 @@ export type HiddenFilterPreset = "include_all" | "exclude_hidden" | "exclude_all
 export type ScanValidationCode =
   | "missing_target"
   | "missing_save_folder"
-  | "missing_save_file"
-  | "invalid_save_extension"
+  | "missing_custom_name"
+  | "invalid_custom_name"
   | "empty_password"
   | "password_mismatch";
 
@@ -124,7 +124,8 @@ export class ScanConfigStore {
 
   saveMode = $state<ScanSaveMode>("session_only");
   saveFolderPath = $state("");
-  saveFilePath = $state("");
+  useCustomFileName = $state(false);
+  customFileName = $state("");
   storeInSession = $state(true);
 
   compressionLevel = $state<number>(6);
@@ -195,7 +196,8 @@ export class ScanConfigStore {
       this.ignoreCaseInsensitive = false;
       this.saveMode = "session_only";
       this.saveFolderPath = "";
-      this.saveFilePath = "";
+      this.useCustomFileName = false;
+      this.customFileName = "";
       this.storeInSession = true;
       this.compressionLevel = 6;
       this.encryptSnapshot = false;
@@ -226,7 +228,8 @@ export class ScanConfigStore {
 
     const savedDir = settings.default_save_directory?.trim() ?? "";
     this.saveFolderPath = savedDir;
-    this.saveFilePath = "";
+    this.useCustomFileName = false;
+    this.customFileName = "";
     this.saveMode = savedDir ? "folder" : "session_only";
     this.storeInSession = true;
 
@@ -335,14 +338,25 @@ export class ScanConfigStore {
       issues.push("missing_target");
     }
 
-    if (this.saveMode === "folder" && !this.saveFolderPath.trim()) {
-      issues.push("missing_save_folder");
-    } else if (this.saveMode === "exact_file") {
-      const trimmedFile = this.saveFilePath.trim();
-      if (!trimmedFile) {
-        issues.push("missing_save_file");
-      } else if (!hasSnapshotExtension(trimmedFile)) {
-        issues.push("invalid_save_extension");
+    if (this.saveMode === "folder") {
+      if (!this.saveFolderPath.trim()) {
+        issues.push("missing_save_folder");
+      }
+      if (this.useCustomFileName) {
+        const trimmedName = this.customFileName.trim();
+        const stem = trimmedName.toLowerCase().endsWith(".hashed")
+          ? trimmedName.slice(0, -7).trim()
+          : trimmedName;
+        if (!stem) {
+          issues.push("missing_custom_name");
+        } else if (
+          trimmedName.includes("/") ||
+          trimmedName.includes("\\") ||
+          trimmedName === "." ||
+          trimmedName === ".."
+        ) {
+          issues.push("invalid_custom_name");
+        }
       }
     }
 
@@ -392,9 +406,18 @@ export class ScanConfigStore {
     };
 
     if (this.saveMode === "folder") {
-      request.save_to_folder = this.saveFolderPath.trim();
-    } else if (this.saveMode === "exact_file") {
-      request.save_to_path = this.saveFilePath.trim();
+      const folder = this.saveFolderPath.trim();
+      if (this.useCustomFileName && this.customFileName.trim()) {
+        const trimmedName = this.customFileName.trim();
+        const fileName = trimmedName.toLowerCase().endsWith(".hashed")
+          ? trimmedName
+          : `${trimmedName}.hashed`;
+        const sep = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
+        const cleanFolder = folder.replace(/[\\/]+$/, "");
+        request.save_to_path = cleanFolder ? `${cleanFolder}${sep}${fileName}` : `${sep}${fileName}`;
+      } else {
+        request.save_to_folder = folder;
+      }
     }
 
     if (this.savesToDisk) {

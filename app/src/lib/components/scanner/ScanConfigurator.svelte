@@ -3,7 +3,6 @@
     formatDialogError,
     isTauriRuntime,
     pickIgnoreFile,
-    pickSaveSnapshotFile,
     pickSnapshotOutputFolder,
   } from "../../api";
   import type { TranslationKey } from "../../i18n";
@@ -195,51 +194,6 @@
     }
   }
 
-  async function handleBrowseOutputFile() {
-    if (pickingOutput || controlsDisabled) {
-      return;
-    }
-    if (!isTauriRuntime()) {
-      workspace.notify({
-        tone: "info",
-        title: i18n.t("scanner.toast.previewTitle"),
-        message: i18n.t("scanner.toast.previewMessage"),
-      });
-      return;
-    }
-
-    pickingOutput = true;
-    try {
-      const suggestedBase = target ? getBaseName(target.path) : "snapshot";
-      const sanitizedBase = suggestedBase.replace(/[<>:"/\\|?*]+/g, "_").trim() || "snapshot";
-      const defaultDir =
-        (scanConfig.saveFilePath.trim() ? getParentDir(scanConfig.saveFilePath) : "") ||
-        scanConfig.saveFolderPath.trim() ||
-        settings.settings?.default_save_directory?.trim() ||
-        undefined;
-
-      const result = await pickSaveSnapshotFile({
-        title: i18n.t("scanner.config.output.fileLabel"),
-        default_directory: defaultDir,
-        default_file_name: `${sanitizedBase}.hashed`,
-        can_create_directories: true,
-      });
-
-      if (!result.cancelled && result.path) {
-        scanConfig.saveFilePath = result.path;
-        scanConfig.lastError = null;
-      }
-    } catch (err) {
-      workspace.notify({
-        tone: "danger",
-        title: i18n.t("dropzone.browseErrorTitle"),
-        message: formatDialogError(err),
-      });
-    } finally {
-      pickingOutput = false;
-    }
-  }
-
   async function handleAddIgnoreFile() {
     if (pickingIgnore || controlsDisabled) {
       return;
@@ -391,19 +345,6 @@
             <span class="mode-title">{i18n.t("scanner.config.output.modeFolder")}</span>
             <span class="mode-hint">{i18n.t("scanner.config.output.modeFolderHint")}</span>
           </button>
-
-          <button
-            type="button"
-            role="radio"
-            aria-checked={scanConfig.saveMode === "exact_file"}
-            class="mode-card"
-            class:is-selected={scanConfig.saveMode === "exact_file"}
-            disabled={controlsDisabled}
-            onclick={() => selectSaveMode("exact_file")}
-          >
-            <span class="mode-title">{i18n.t("scanner.config.output.modeFile")}</span>
-            <span class="mode-hint">{i18n.t("scanner.config.output.modeFileHint")}</span>
-          </button>
         </div>
 
         {#if scanConfig.saveMode === "folder"}
@@ -431,31 +372,44 @@
               </Button>
             </div>
           </div>
-        {:else if scanConfig.saveMode === "exact_file"}
-          <div class="field-group">
-            <label class="field-label" for="scanner-save-file">
-              {i18n.t("scanner.config.output.fileLabel")}
-            </label>
-            <div class="input-row">
-              <input
-                id="scanner-save-file"
-                type="text"
-                class="text-input mono"
-                disabled={controlsDisabled}
-                placeholder={i18n.t("scanner.config.output.filePlaceholder")}
-                bind:value={scanConfig.saveFilePath}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={pickingOutput}
-                disabled={controlsDisabled || pickingOutput}
-                onclick={() => void handleBrowseOutputFile()}
-              >
-                {i18n.t("scanner.config.output.browseAction")}
-              </Button>
+
+          <div class="toggle-row compact">
+            <div class="toggle-copy">
+              <span class="toggle-label">{i18n.t("scanner.config.output.customNameLabel")}</span>
+              <p class="toggle-hint">{i18n.t("scanner.config.output.customNameHint")}</p>
             </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={scanConfig.useCustomFileName}
+              aria-label={i18n.t("scanner.config.output.customNameLabel")}
+              class="switch"
+              class:is-on={scanConfig.useCustomFileName}
+              disabled={controlsDisabled}
+              onclick={() => {
+                scanConfig.useCustomFileName = !scanConfig.useCustomFileName;
+                scanConfig.lastError = null;
+              }}
+            >
+              <span class="switch-thumb"></span>
+            </button>
           </div>
+
+          {#if scanConfig.useCustomFileName}
+            <div class="field-group">
+              <div class="input-row">
+                <input
+                  id="scanner-custom-name"
+                  type="text"
+                  class="text-input mono"
+                  disabled={controlsDisabled}
+                  placeholder={i18n.t("scanner.config.output.customNamePlaceholder")}
+                  bind:value={scanConfig.customFileName}
+                />
+                <span class="ext-suffix mono">.hashed</span>
+              </div>
+            </div>
+          {/if}
         {/if}
 
         {#if scanConfig.savesToDisk}
@@ -465,11 +419,6 @@
           <div class="field-group">
             <div class="field-header">
               <span class="field-label">{i18n.t("scanner.config.output.compressionLabel")}</span>
-              <Badge tone="neutral">
-                {i18n.t("scanner.config.output.compressionLevelBadge", {
-                  level: scanConfig.compressionLevel,
-                })}
-              </Badge>
             </div>
 
             <div class="compression-row">
@@ -1114,8 +1063,22 @@
   /* Save Mode Cards */
   .mode-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-2);
+  }
+
+  .ext-suffix {
+    padding: 0 var(--space-3);
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   @media (max-width: 720px) {

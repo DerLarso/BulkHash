@@ -205,11 +205,6 @@
         : i18n.t("scanner.targetCard.fileModeHint")}
     >
       {#snippet actions()}
-        <Badge tone="info">
-          {target.kind === "directory"
-            ? i18n.t("common.pathKind.directory")
-            : i18n.t("common.pathKind.file")}
-        </Badge>
         <Button
           variant="ghost"
           size="sm"

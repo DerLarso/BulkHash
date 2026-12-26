@@ -965,36 +965,36 @@
         </div>
 
         <div class="setting-row is-stacked">
-          <div class="setting-row-head">
-            <div class="setting-copy">
-              <span class="setting-label">{i18n.t("settings.diffCard.maxRecentLabel")}</span>
-              <p class="setting-hint">{i18n.t("settings.diffCard.maxRecentHint")}</p>
-            </div>
+          <div class="setting-copy">
+            <span class="setting-label">{i18n.t("settings.diffCard.maxRecentLabel")}</span>
+            <p class="setting-hint">{i18n.t("settings.diffCard.maxRecentHint")}</p>
+          </div>
+          <div class="slider-row">
+            <input
+              type="range"
+              class="range-input"
+              min="0"
+              max="100"
+              step="1"
+              aria-label={i18n.t("settings.diffCard.maxRecentLabel")}
+              value={displayMaxRecent}
+              oninput={(event) => {
+                draftMaxRecent = Math.max(
+                  0,
+                  Math.min(100, Number((event.currentTarget as HTMLInputElement).value)),
+                );
+              }}
+              onchange={(event) => {
+                const next = Math.max(
+                  0,
+                  Math.min(100, Number((event.currentTarget as HTMLInputElement).value)),
+                );
+                draftMaxRecent = null;
+                void savePatch({ max_recent_files: next });
+              }}
+            />
             <span class="value-pill mono">{i18n.formatNumber(displayMaxRecent)}</span>
           </div>
-          <input
-            type="range"
-            class="range-input"
-            min="0"
-            max="100"
-            step="1"
-            aria-label={i18n.t("settings.diffCard.maxRecentLabel")}
-            value={displayMaxRecent}
-            oninput={(event) => {
-              draftMaxRecent = Math.max(
-                0,
-                Math.min(100, Number((event.currentTarget as HTMLInputElement).value)),
-              );
-            }}
-            onchange={(event) => {
-              const next = Math.max(
-                0,
-                Math.min(100, Number((event.currentTarget as HTMLInputElement).value)),
-              );
-              draftMaxRecent = null;
-              void savePatch({ max_recent_files: next });
-            }}
-          />
         </div>
       </div>
     </Card>
@@ -1011,10 +1011,8 @@
         subtitle={i18n.t("settings.notificationsCard.subtitle")}
       >
       {#snippet actions()}
-        {#if notifPermission && notifPermission.supported}
-          {#if notifPermission.granted}
-            <Badge tone="success">{i18n.t("settings.notificationsCard.permissionGranted")}</Badge>
-          {:else if notifPermission.permission === "denied"}
+        {#if notifPermission && notifPermission.supported && !notifPermission.granted}
+          {#if notifPermission.permission === "denied"}
             <Badge tone="danger">{i18n.t("settings.notificationsCard.permissionDenied")}</Badge>
           {:else}
             <Button

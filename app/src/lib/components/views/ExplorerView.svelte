@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { closeSnapshot, formatSnapshotError, getSnapshotDetails, isTauriRuntime } from "../../api";
+  import {
+    closeSnapshot,
+    formatSnapshotError,
+    getSnapshotDetails,
+    isTauriRuntime,
+    pickSnapshotOutputFolder,
+    saveSnapshot,
+  } from "../../api";
   import { getAppStores } from "../../stores";
   import type { SnapshotDetailsResponse } from "../../types";
   import { formatAlgorithmName, getBaseName } from "../../utils/paths";
@@ -14,13 +21,17 @@
     SnapshotMetadataCard,
   } from "../ui";
 
-  const { app, i18n, shortcuts, workspace } = getAppStores();
+  const { app, i18n, settings, shortcuts, workspace } = getAppStores();
 
   let detailsCache = $state<Record<number, SnapshotDetailsResponse>>({});
   let infoSnapshotId = $state<number | null>(null);
   let loadingSnapshotId = $state<number | null>(null);
   let detailsError = $state<string | null>(null);
   let closingSnapshotId = $state<number | null>(null);
+  let savingSnapshotId = $state<number | null>(null);
+  let savingMode = $state<"default" | "pick" | null>(null);
+
+  const defaultSaveDir = $derived(settings.settings?.default_save_directory?.trim() || null);
 
   let detailsRequestSeq = 0;
 
@@ -132,6 +143,54 @@
     }
   }
 
+  async function handleSaveSnapshot(snapshotId: number, mode: "default" | "pick") {
+    if (savingSnapshotId !== null || !isTauriRuntime()) {
+      return;
+    }
+
+    let folderPath: string | null = null;
+    if (mode === "default") {
+      folderPath = defaultSaveDir;
+    } else {
+      folderPath = await pickSnapshotOutputFolder(
+        defaultSaveDir ?? undefined,
+        i18n.t("dialogs.pickSnapshotOutputFolder"),
+      );
+    }
+
+    if (!folderPath) {
+      return;
+    }
+
+    savingSnapshotId = snapshotId;
+    savingMode = mode;
+    try {
+      const response = await saveSnapshot({
+        snapshot_id: snapshotId,
+        folder_path: folderPath,
+        update_source_path: true,
+      });
+      const nextCache = { ...detailsCache };
+      delete nextCache[snapshotId];
+      detailsCache = nextCache;
+      await app.refreshStatus();
+      workspace.notify({
+        tone: "success",
+        title: i18n.t("explorer.saveSuccessTitle"),
+        message: i18n.t("explorer.saveSuccessMessage", { path: response.saved_path }),
+      });
+    } catch (err) {
+      workspace.notify({
+        tone: "danger",
+        title: i18n.t("explorer.saveErrorTitle"),
+        message: formatSnapshotError(err),
+      });
+    } finally {
+      savingSnapshotId = null;
+      savingMode = null;
+    }
+  }
+
   async function handleCloseSnapshot(snapshotId: number) {
     if (closingSnapshotId !== null || !isTauriRuntime()) {
       return;
@@ -218,6 +277,77 @@
             <div class="row-actions">
               {#if snap.source_path}
                 <RevealInExplorerButton path={snap.source_path} variant="icon" />
+              {:else if defaultSaveDir}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  title={defaultSaveDir}
+                  loading={savingSnapshotId === snap.snapshot_id && savingMode === "default"}
+                  disabled={savingSnapshotId !== null}
+                  onclick={() => void handleSaveSnapshot(snap.snapshot_id, "default")}
+                >
+                  <svg
+                    class="info-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                    <polyline points="17 21 17 13 7 13 7 21" />
+                    <polyline points="7 3 7 8 15 8" />
+                  </svg>
+                  <span>{i18n.t("explorer.saveAction")}</span>
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={savingSnapshotId === snap.snapshot_id && savingMode === "pick"}
+                  disabled={savingSnapshotId !== null}
+                  onclick={() => void handleSaveSnapshot(snap.snapshot_id, "pick")}
+                >
+                  <svg
+                    class="info-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+                  </svg>
+                  <span>{i18n.t("explorer.saveToAction")}</span>
+                </Button>
+              {:else}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={savingSnapshotId === snap.snapshot_id && savingMode === "pick"}
+                  disabled={savingSnapshotId !== null}
+                  onclick={() => void handleSaveSnapshot(snap.snapshot_id, "pick")}
+                >
+                  <svg
+                    class="info-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                    <polyline points="17 21 17 13 7 13 7 21" />
+                    <polyline points="7 3 7 8 15 8" />
+                  </svg>
+                  <span>{i18n.t("explorer.saveToFolderAction")}</span>
+                </Button>
               {/if}
 
               <Button

@@ -29,13 +29,6 @@
 
   const isMac = $derived(isMacPlatform(app.info?.platform.os));
 
-  const defaultAlgorithmLabel = $derived(
-    formatAlgorithmName(
-      settings.settings?.default_algorithm ?? app.info?.capabilities.default_algorithm ?? "Blake3",
-      app.info?.capabilities.supported_algorithms,
-    ),
-  );
-
   const recentSnapshots = $derived(
     settings.recentFiles.filter((entry) => entry.kind === "snapshot"),
   );
@@ -264,9 +257,6 @@
   description={i18n.t("dashboard.description")}
 >
   {#snippet actions()}
-    <Badge tone="neutral">
-      <span class="mono">{defaultAlgorithmLabel}</span>
-    </Badge>
     {#if app.connection === "error"}
       <Button variant="secondary" size="sm" onclick={() => void app.bootstrap()}>
         {i18n.t("common.reconnect")}

@@ -2,6 +2,8 @@ import type {
   LoadSnapshotRequest,
   LoadSnapshotResponse,
   LoadedSnapshotSummary,
+  SaveSnapshotRequest,
+  SaveSnapshotResponse,
   SearchSnapshotFilesRequest,
   SearchSnapshotFilesResponse,
   SnapshotDetailsResponse,
@@ -55,6 +57,11 @@ export async function searchSnapshotFiles(
   request: SearchSnapshotFilesRequest,
 ): Promise<SearchSnapshotFilesResponse> {
   return invokeIpc<SearchSnapshotFilesResponse>("search_snapshot_files", { request });
+}
+
+/** Saves an in-memory loaded snapshot archive to disk as a `.hashed` file. */
+export async function saveSnapshot(request: SaveSnapshotRequest): Promise<SaveSnapshotResponse> {
+  return invokeIpc<SaveSnapshotResponse>("save_snapshot", { request });
 }
 
 /** Closes and removes a loaded snapshot session from backend memory. */
