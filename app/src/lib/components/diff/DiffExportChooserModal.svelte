@@ -110,7 +110,6 @@
               </span>
               <div class="format-badges">
                 <span class="ext-pill mono">{i18n.t("diff.exportChooser.markdownExt")}</span>
-                <Badge tone="neutral">{i18n.t("diff.exportChooser.markdownBadge")}</Badge>
               </div>
             </div>
             <strong class="format-title">{i18n.t("diff.exportChooser.markdownTitle")}</strong>
@@ -141,7 +140,6 @@
               </span>
               <div class="format-badges">
                 <span class="ext-pill mono">{i18n.t("diff.exportChooser.htmlExt")}</span>
-                <Badge tone="info">{i18n.t("diff.exportChooser.htmlBadge")}</Badge>
               </div>
             </div>
             <strong class="format-title">{i18n.t("diff.exportChooser.htmlTitle")}</strong>
@@ -171,7 +169,6 @@
               </span>
               <div class="format-badges">
                 <span class="ext-pill mono">{i18n.t("diff.exportChooser.csvExt")}</span>
-                <Badge tone="success">{i18n.t("diff.exportChooser.csvBadge")}</Badge>
               </div>
             </div>
             <strong class="format-title">{i18n.t("diff.exportChooser.csvTitle")}</strong>
@@ -199,7 +196,6 @@
               </span>
               <div class="format-badges">
                 <span class="ext-pill mono">{i18n.t("diff.exportChooser.jsonExt")}</span>
-                <Badge tone="warning">{i18n.t("diff.exportChooser.jsonBadge")}</Badge>
               </div>
             </div>
             <strong class="format-title">{i18n.t("diff.exportChooser.jsonTitle")}</strong>

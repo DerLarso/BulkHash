@@ -653,7 +653,7 @@
   }
 
   .modal-container.is-wide {
-    max-width: min(1440px, calc(100vw - var(--space-10)));
+    max-width: min(1880px, calc(100vw - var(--space-8)));
   }
 
   .status-note {

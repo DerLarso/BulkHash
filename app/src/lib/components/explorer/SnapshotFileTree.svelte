@@ -978,8 +978,8 @@
 
   .tree-viewport {
     position: relative;
-    height: 440px;
-    max-height: 62vh;
+    height: min(68vh, 820px);
+    min-height: 280px;
     overflow-y: auto;
     overflow-x: hidden;
     border: 1px solid var(--border-subtle);

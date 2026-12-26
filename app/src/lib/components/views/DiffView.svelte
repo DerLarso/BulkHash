@@ -623,20 +623,20 @@
   }
 
   .modal-container.is-wide {
-    max-width: min(1280px, calc(100vw - var(--space-8)));
+    max-width: min(1680px, calc(100vw - var(--space-8)));
     transition: max-width var(--transition-base);
   }
 
   .modal-container.is-inspected {
-    max-width: min(1480px, calc(100vw - var(--space-8)));
+    max-width: min(1880px, calc(100vw - var(--space-8)));
   }
 
   .modal-container.is-split {
-    max-width: min(1560px, calc(100vw - var(--space-8)));
+    max-width: min(2100px, calc(100vw - var(--space-8)));
   }
 
   .modal-container.is-split.is-inspected {
-    max-width: min(1760px, calc(100vw - var(--space-8)));
+    max-width: min(2300px, calc(100vw - var(--space-8)));
   }
 
   @keyframes modal-fade-in {

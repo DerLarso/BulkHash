@@ -562,7 +562,7 @@
     flex-direction: column;
     min-width: 0;
     height: 100%;
-    max-height: min(56vh, 520px);
+    max-height: min(68vh, 820px);
     border: 1px solid var(--border-subtle);
     border-top: 3px solid var(--border-strong);
     border-radius: var(--radius-md);

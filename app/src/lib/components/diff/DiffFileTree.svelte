@@ -2844,14 +2844,14 @@
   }
 
   .tree-workspace.is-split .inspector-slot :global(.inspector-panel) {
-    max-height: calc(min(56vh, 520px) + 33px);
+    max-height: calc(min(68vh, 820px) + 33px);
   }
 
   /* ---- Virtualized Tree Viewport ---- */
   .tree-viewport {
     position: relative;
-    height: min(56vh, 520px);
-    min-height: 240px;
+    height: min(68vh, 820px);
+    min-height: 280px;
     overflow-y: auto;
     overflow-x: hidden;
     border: 1px solid var(--border-subtle);
