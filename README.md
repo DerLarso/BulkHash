@@ -12,6 +12,7 @@ Key capabilities:
   * Supports `BLAKE3` (default), `SHA-256`, `SHA-512`, `MD5`, `xxHash64`, `xxHash3`, and `xxHash128`
   * Multithreaded scanning via Rayon with configurable thread count and 256 KiB read buffers
   * Pause, resume, and cancel running scans; filter symlinks, hidden files, and ignore patterns
+  * Inspect scans immediately in memory ("Session only") or write verified `.hashed` archives to disk
   * Optional read-only elevated scanning on Linux (`pkexec`) and Windows (UAC + `SeBackupPrivilege`)
 * **`.hashed` Snapshot Format**
   * ZIP-based container (`meta.json`, `hash.sha256`, and `tree.json` or `tree.enc`) with SHA-256 tamper verification
@@ -19,6 +20,7 @@ Key capabilities:
   * Optional password encryption using **AES-256-GCM** and **Argon2id** (compress-before-encrypt with zeroized secrets)
 * **Diff Engine & Analysis**
   * Compare two `.hashed` snapshots or perform a live comparison of a snapshot against a folder on disk
+  * Save live comparison results directly as a `.hashed` snapshot without rescanning
   * Classifies entries as `unchanged`, `modified`, `added`, `removed`, or `error` with folder status propagation and size/count statistics
   * Built-in duplicate finder and bitrot/integrity check (detects hash mismatches when modification times are unchanged)
 * **Export & Reporting**
@@ -29,7 +31,7 @@ Key capabilities:
 * **Desktop Experience**
   * Six views: Dashboard, Scanner, Explorer, Diff (Unified & Side-by-Side), System Monitor (CPU, RAM, read speed), and Settings
   * Virtual scrolling for large trees (`>100,000` files), real-time search, status filters, file detail inspector, copy-to-clipboard, and reveal in OS file manager
-  * Drag & drop, `.hashed` file association, native dialogs, OS notifications, single-instance handling, Dark/Light/System themes, German & English UI, and keyboard shortcuts (`Mod+1`–`5`, `Mod+,`, `Mod+B`, `Mod+O`, `Mod+F`, `Esc`)
+  * Drag & drop, `.hashed` file association, native dialogs, OS notifications, single-instance handling, Dark/Light/System mode with selectable theme presets (e.g., Catppuccin, Nord, Rosé Pine, Midnight Slate), selectable UI font presets, optional custom window titlebar, German & English UI, and keyboard shortcuts (`Mod+1`–`5`, `Mod+,`, `Mod+B`, `Mod+O`, `Mod+F`, `Esc`)
 
 ## Getting Started
 
@@ -76,6 +78,13 @@ cargo test --workspace
 bun run tauri build
 ```
 
+* **CLI & single-instance usage:** Passing a folder, file, or `.hashed` archive as a command-line argument forwards it to the running BulkHash window (or opens it directly on launch):
+
+```bash
+./BulkHash /path/to/folder
+./BulkHash /path/to/archive.hashed
+```
+
 ## Help
 
 * **Linux native file dialogs:** BulkHash automatically sets `GTK_USE_PORTAL=1` at startup so XDG Desktop Portal dialogs are used when available. If file dialogs behave unexpectedly on your desktop environment, disable it manually:
@@ -84,13 +93,21 @@ bun run tauri build
 GTK_USE_PORTAL=0 ./BulkHash
 ```
 
-* **Linux / Wayland rendering issues (NVIDIA):** If WebKitGTK encounters DMABUF rendering crashes under Wayland, launch with:
+* **Linux / NVIDIA rendering issues:**
+  * On **Wayland**, if WebKitGTK encounters explicit-sync or DMABUF rendering crashes, launch with:
 
 ```bash
 __NV_DISABLE_EXPLICIT_SYNC=1 ./BulkHash
 ```
 
-* **Elevated scans unavailable on Linux:** Elevated read-only scanning requires `pkexec` in `/usr/bin`, `/bin`, or `/usr/local/bin`.
+  * Under **X11 / XWayland** (e.g., `GDK_BACKEND=x11`), if WebKitGTK shows a black window or logs `Failed to create GBM buffer of size ...: Invalid argument`, disable the DMABUF renderer (or run natively under Wayland, which avoids this GBM issue):
+
+```bash
+WEBKIT_DISABLE_DMABUF_RENDERER=1 ./BulkHash
+```
+
+* **Elevated read-only scans:** On Linux, elevated scanning requires `pkexec` in `/usr/bin`, `/bin`, or `/usr/local/bin`. On Windows, it prompts via UAC and uses `SeBackupPrivilege`. In both cases, the elevated worker runs strictly read-only while snapshot files are written by the normal user.
+* **Configuration & settings:** Settings are stored in `~/.config/de.derlarso.BulkHash/settings.json` on Linux and `%APPDATA%\de.derlarso.BulkHash\settings.json` on Windows.
 * **Startup failures:** If BulkHash fails to start, it prints the error to `stderr` and writes a log file named `bulkhash-startup-error-<pid>-<timestamp>.log` to your system temporary directory.
 * **Encrypted snapshots and HTML reports:** Passwords cannot be recovered if lost.
 

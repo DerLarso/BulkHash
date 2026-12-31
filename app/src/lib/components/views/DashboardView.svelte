@@ -80,22 +80,37 @@
 
   const recentSubtitle = $derived.by(() => {
     if (effectiveTab === "directory") {
-      return i18n.t("dashboard.recent.directoryCount", {
-        count: i18n.formatNumber(recentDirectories.length),
-      });
+      return i18n.t(
+        recentDirectories.length === 1
+          ? "dashboard.recent.directoryCountOne"
+          : "dashboard.recent.directoryCount",
+        {
+          count: i18n.formatNumber(recentDirectories.length),
+        },
+      );
     }
     if (recentSnapshots.length === 0) {
       return i18n.t("dashboard.recent.subtitleEmpty");
     }
     if (pinnedSnapshotCount > 0) {
-      return i18n.t("dashboard.recent.subtitleWithPinned", {
-        count: i18n.formatNumber(recentSnapshots.length),
-        pinned: i18n.formatNumber(pinnedSnapshotCount),
-      });
+      return i18n.t(
+        recentSnapshots.length === 1
+          ? "dashboard.recent.subtitleWithPinnedOne"
+          : "dashboard.recent.subtitleWithPinned",
+        {
+          count: i18n.formatNumber(recentSnapshots.length),
+          pinned: i18n.formatNumber(pinnedSnapshotCount),
+        },
+      );
     }
-    return i18n.t("dashboard.recent.subtitleCount", {
-      count: i18n.formatNumber(recentSnapshots.length),
-    });
+    return i18n.t(
+      recentSnapshots.length === 1
+        ? "dashboard.recent.subtitleCountOne"
+        : "dashboard.recent.subtitleCount",
+      {
+        count: i18n.formatNumber(recentSnapshots.length),
+      },
+    );
   });
 
   const scannerShortcut = $derived(shortcuts.formatForDisplay("nav.scanner", i18n.locale, isMac));

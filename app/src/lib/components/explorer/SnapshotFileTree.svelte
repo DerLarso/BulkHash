@@ -653,9 +653,14 @@
                     </Badge>
                   {/if}
                   <span class="meta-dim mono">
-                    {i18n.t("explorer.tree.dirCounts", {
-                      count: i18n.formatNumber(row.subdir.total_file_count),
-                    })}
+                    {i18n.t(
+                      row.subdir.total_file_count === 1
+                        ? "explorer.tree.dirCountsOne"
+                        : "explorer.tree.dirCounts",
+                      {
+                        count: i18n.formatNumber(row.subdir.total_file_count),
+                      },
+                    )}
                   </span>
                   <span class="meta-size mono">
                     {i18n.formatBytes(row.subdir.total_size)}
